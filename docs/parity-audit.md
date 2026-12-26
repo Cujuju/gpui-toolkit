@@ -79,7 +79,8 @@ Check each of these when its phase lands. Record a reason for any that is exclud
   the press and release.
 - **Touch drags:** tiles, dock splitters and rails follow the mouse only.
   [Tile](../crates/cujuju-ui/tests/tiling_view.rs) and [dock](../crates/cujuju-ui/tests/dock_view.rs)
-  tests confirm that touches leave mouse drags and clicks alone. Tracked in
+  tests confirm that a finished touch leaves later mouse drags and clicks alone. A tap made
+  while the mouse drags a splitter ends that drag. Tracked in
   [#12](https://github.com/Cujuju/gpui-toolkit/issues/12).
 - **pattern-workshop, host duties:** as upstream, the host answers meaning checks and delivers
   alerts. Matching blocks its thread, so use trusted expressions and bounded text.
@@ -137,6 +138,13 @@ A fourth review found two more:
 
 - **A tap whose release a row captured left another log's mouse contact held.**
 - **Notices stayed paused after a hovered custom card stopped rendering.**
+
+A fifth review found one more defect, plus an older one tracked in
+[#44](https://github.com/Cujuju/gpui-toolkit/issues/44):
+
+- **A tap whose press a row captured released a mouse held on another log.** Logs now share the
+  tap mark. An element painted before every log can still hide a tap's press. The log then
+  treats the tap's release as the mouse's.
 
 The dock audit found these:
 
