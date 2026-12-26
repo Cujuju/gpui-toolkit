@@ -10,6 +10,7 @@ mod plan;
 mod push;
 mod repair;
 mod resize;
+mod saved;
 mod tree;
 mod workspace;
 
@@ -46,6 +47,7 @@ pub use resize::{
     AlignLayout, GUIDE_SNAP_PX, RESIZE_KEY_STEPS, RESIZE_STEP_RATIO, ResizeGuide, ResizeSnap,
     equalized_shares, nearest_guide, percent_tenths, readout_tenths, resize_guides, resized_shares,
 };
+pub use saved::{load_tree, save_tree};
 pub use tree::{
     CollapseEdge, DOCK_EDGE_SHARE, DockSide, DropZone, InsertionShares, MIN_SHARE_RATIO,
     SlotLocation, SplitDir, TileCollapse, TileNode, TileSlot, TileSplit, canonicalize,
