@@ -502,6 +502,10 @@ fn a_pointer_reported_elsewhere_is_not_over_the_window() {
     assert!(!pointer.over(false));
     pointer.enter(true);
     assert!(pointer.over(true));
+    // X11 reports a returning window under a still pointer without a move.
+    pointer.inside = false;
+    assert!(!pointer.over(false));
+    assert!(pointer.over(true));
     let mut unreported = surface::Pointer::default();
     unreported.enter(false);
     assert!(unreported.over(false));

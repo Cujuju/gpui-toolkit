@@ -36,7 +36,8 @@ pub(super) struct Mount {
 #[derive(Default)]
 pub(super) struct Pointer {
     pub inside: bool,
-    /// Windows and Linux report the window under the pointer. Trust its loss only after a report.
+    /// Windows and Linux report the window under the pointer. X11 also does so without a move.
+    /// Trust its loss only after a report.
     reported: bool,
 }
 
@@ -47,7 +48,9 @@ impl Pointer {
     }
 
     pub fn over(&mut self, hovered: bool) -> bool {
-        self.reported |= hovered;
+        if hovered {
+            self.enter(true);
+        }
         self.inside && (hovered || !self.reported)
     }
 }
