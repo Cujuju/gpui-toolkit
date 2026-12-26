@@ -29,6 +29,24 @@ impl ReturnFocus {
         }
     }
 
+    /// Whether focus could no longer return there once `record` is hidden.
+    pub fn is_lost_with(&self, record: &Record, window: &Window) -> bool {
+        let within = self.within.upgrade();
+        within.is_some_and(|within| std::ptr::eq(&*within, record)) || self.is_lost(window)
+    }
+
+    /// Whether it is off screen, and in no known surface that would bring it back.
+    pub fn is_lost(&self, window: &Window) -> bool {
+        let hidden = |focus: FocusHandle| !focus.is_rendered(window);
+        self.within.strong_count() == 0 && self.handle().is_some_and(hidden)
+    }
+
+    /// Whether it points into a surface newer than `record`.
+    pub fn is_above(&self, record: &Record) -> bool {
+        let within = self.within.upgrade();
+        within.is_some_and(|within| within.order > record.order)
+    }
+
     pub fn handle(&self) -> Option<FocusHandle> {
         self.focus.as_ref()?.upgrade()
     }

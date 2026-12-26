@@ -132,6 +132,9 @@ pub(crate) fn mark_page(page: Page, window: &mut Window, cx: &mut App) {
         return;
     }
     check_reuse(window, cx);
+    if let Page::Root = page {
+        correct_start(window, cx);
+    }
     let rounds = &mut cx.global_mut::<Layers>().rounds;
     if rounds.current > 0 || rounds.search >= page.search() {
         return;
@@ -144,8 +147,25 @@ pub(crate) fn mark_page(page: Page, window: &mut Window, cx: &mut App) {
     mark_next(window, cx);
 }
 
+/// The first surface of a frame counts from its last known round. The root element shows whether
+/// that was wrong, such as after its view has left deferred content.
+fn correct_start(window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let layers = cx.global_mut::<Layers>();
+    if std::mem::take(&mut layers.rounds.current) == 0 {
+        return;
+    }
+    for (_, record) in layers.all_in(id) {
+        if record.placement.declared_now.get() {
+            record.placement.declared.set(0);
+        }
+    }
+    refresh(window, cx);
+}
+
 /// Draws again without reuse if GPUI reused a surface in this frame. Its view may have moved to
-/// other rounds, but it keeps the priorities it had. This needs an element of ours in the frame.
+/// other rounds, but it keeps the priorities it had, and a surface without room stays hidden.
+/// This needs an element of ours in the frame.
 fn check_reuse(window: &Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     let checks = &mut cx.global_mut::<Layers>().rounds.checks;
@@ -156,16 +176,16 @@ fn check_reuse(window: &Window, cx: &mut App) {
     window.defer(cx, move |window, cx| {
         let layers = cx.global_mut::<Layers>();
         layers.rounds.checks.retain(|window| *window != id);
-        let (mut drawn, mut reused) = (0, false);
+        let (mut open, mut reused) = (0, false);
         for (_, record) in layers.all_in(id) {
             let declared = record.placement.declared_now.replace(false);
-            if record.drawn.get() {
-                drawn += 1;
+            if record.drawn.get() || record.placement.suspended.get() {
+                open += 1;
                 reused |= !declared;
             }
         }
         // A single surface has no other to be ordered against.
-        if reused && drawn > 1 {
+        if reused && open > 1 {
             window.refresh();
         }
     });
@@ -192,7 +212,7 @@ pub(super) fn declare(record: &Record, window: &Window, cx: &mut App) -> Option<
     let outer = record.outer.borrow().upgrade();
     let around = outer.map_or(0, |outer| outer.placement.round.get());
     // Until its turn shows whether an ancestor ran early, the real round may be one later.
-    let unsure = marked && known == 0 && around != rounds.current;
+    let unsure = marked && !early && around != rounds.current;
     let first = declared + 1;
     record
         .placement

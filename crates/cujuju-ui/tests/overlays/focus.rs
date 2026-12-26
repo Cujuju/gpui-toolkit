@@ -4,6 +4,7 @@ use crate::rounds::{Stage, stacks};
 use crate::*;
 use cujuju_ui::alert_dialog::AlertDialogOptions;
 use cujuju_ui::popover::{PopoverState, anchored_popover, popover_anchor};
+use std::cell::Cell;
 
 #[gpui::test]
 fn keys_do_not_press_a_button_that_a_newer_popover_covers(cx: &mut TestAppContext) {
@@ -155,4 +156,60 @@ fn confirm_needs_a_line_of_text_in_view(cx: &mut TestAppContext) {
         assert!(!stage.asks(cx));
     }
     assert_eq!(confirmed.first(), Some(&130));
+}
+
+/// The dialog was opened from a field in the first of two popovers, which hide together.
+#[gpui::test]
+fn focus_skips_a_popover_that_stays_hidden(cx: &mut TestAppContext) {
+    for closes in [false, true] {
+        let mut cx = cx.new_app();
+        let hidden = Rc::new([Cell::new(false), Cell::new(false)]);
+        let hide = hidden.clone();
+        let ((stage, page, field), _, cx) = host(
+            &mut cx,
+            |window, cx| {
+                let stage = Stage::new(&[1, 1], window, cx);
+                (stage, cx.focus_handle(), cx.focus_handle())
+            },
+            move |(stage, page, field), _, _| {
+                let part = |i: usize| {
+                    let state = &stage.chains[i][0];
+                    let panel = div()
+                        .size(px(40.))
+                        .when(i == 0, |panel| panel.track_focus(field));
+                    div()
+                        .when(hide[i].get(), |part| part.hidden())
+                        .child(popover_anchor(state, div().size(px(15.))))
+                        .child(anchored_popover(state, panel))
+                };
+                div()
+                    .size_full()
+                    .track_focus(page)
+                    .child(part(0))
+                    .child(part(1))
+                    .child(stage.dialog.clone())
+            },
+        );
+        let is_shown = |i: usize, cx: &mut VisualTestContext| {
+            stage.chains[i][0].read_with(cx, |state, _| state.is_shown())
+        };
+        cx.move_focus(&page);
+        stage.open_all(stacks(2, 1), cx);
+        cx.move_focus(&field);
+        stage.ask(cx);
+        cx.run_until_parked();
+        hidden.iter().for_each(|part| part.set(true));
+        cx.redraw();
+        assert!(!is_shown(0, cx) && !is_shown(1, cx));
+        if closes {
+            let first = stage.chains[0][0].clone();
+            cx.update(|window, cx| first.update(cx, |state, cx| state.close(window, cx)));
+            cx.run_until_parked();
+        }
+        hidden[1].set(false);
+        cx.redraw();
+        assert!(is_shown(1, cx));
+        cx.press("escape");
+        assert!(!stage.asks(cx) && cx.has_focus(&page), "{closes}");
+    }
 }

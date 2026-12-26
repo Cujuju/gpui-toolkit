@@ -42,8 +42,8 @@ Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolki
 - [x] Overlays with a dock: dialogs cover floating panels and end running drags, a held Space leaves no pan behind, popovers and tooltips keep the floating panel they came from, and popovers work in detached panels. [Layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/dock.rs)
 - [x] Hints beside dialogs ([#25](https://github.com/Cujuju/gpui-toolkit/issues/25)): a dialog covers pending and visible hints of the page, including dock hints, disabled menu reasons, key and value tooltips and any GPUI tooltip built with `native_tooltip`. The pattern workshop counts as a dialog. Hints above the dialog and in other windows still show. [Wrapper](crates/cujuju-ui/src/tooltip.rs) and [tests](crates/cujuju-ui/tests/overlays/hint.rs). Editable rows and X11 are checked with phase 4.
 - [x] Surfaces that are open but not drawn ([#36](https://github.com/Cujuju/gpui-toolkit/issues/36)): inside a parent hidden with `display: none`, or while its anchor is clipped, a dialog, popover, menu or tooltip takes no keys and gives focus back. It returns in order when it is drawn again, and a dialog then starts on Cancel. Focus never returns into a hidden surface. A dialog also keeps focus inside after it moves to another window. [Lifecycle](crates/cujuju-ui/src/layer/presence.rs), [tests](crates/cujuju-ui/tests/overlays/hidden.rs) and [return order](crates/cujuju-ui/tests/overlays/returning.rs)
-- [x] Overlapping stacks of nested popovers ([#48](https://github.com/Cujuju/gpui-toolkit/issues/48)): a dialog above them takes its own presses, also when they sit inside another `gpui::deferred`, in a cached view, or opened in the same update. Without a dialog, the panel painted on top takes the press and stays open. Deeper stacks are hidden beneath a dialog instead of covering it. The dialog also covers what the innermost popover defers itself, and popovers in a cached view that moves into deferred content. [Rounds](crates/cujuju-ui/src/layer/rounds.rs), [tests](crates/cujuju-ui/tests/overlays/rounds.rs), [tests without room](crates/cujuju-ui/tests/overlays/room.rs) and [tests with deferred content](crates/cujuju-ui/tests/overlays/clearance.rs)
-- [x] `alert-dialog`: Confirm runs only while the whole button and a line of the text are in view, and neither button takes a key while a newer surface is in front. Focus returns to the page when a surface closes before it is drawn, or beneath a dialog that was opened from it. [Dialog](crates/cujuju-ui/src/alert_dialog.rs), [focus return](crates/cujuju-ui/src/layer/focus.rs) and [tests](crates/cujuju-ui/tests/overlays/focus.rs)
+- [x] Overlapping stacks of nested popovers ([#48](https://github.com/Cujuju/gpui-toolkit/issues/48)): a dialog above them takes its own presses, also when they sit inside another `gpui::deferred`, in a cached view, or opened in the same update. Without a dialog, the panel painted on top takes the press and stays open. Deeper stacks are hidden beneath a dialog instead of covering it. The dialog also covers what the innermost popover defers itself, and popovers in a cached view that moves into deferred content. No press, release or scroll goes past a dialog to what is beneath it. [Rounds](crates/cujuju-ui/src/layer/rounds.rs), [tests](crates/cujuju-ui/tests/overlays/rounds.rs), [tests without room](crates/cujuju-ui/tests/overlays/room.rs) [tests with deferred content](crates/cujuju-ui/tests/overlays/clearance.rs) and [press tests](crates/cujuju-ui/tests/overlays/presses.rs)
+- [x] `alert-dialog`: Confirm runs only while the whole button and a line of the text are in view, and neither button takes a key while a newer surface is in front. A press counts only if it began on that button in the same opening, while the button could act. Focus returns to the page when a surface closes before it is drawn, or beneath a dialog that was opened from it. [Dialog](crates/cujuju-ui/src/alert_dialog.rs), [focus return](crates/cujuju-ui/src/layer/focus.rs), [tests](crates/cujuju-ui/tests/overlays/focus.rs) and [press tests](crates/cujuju-ui/tests/overlays/presses.rs)
 
 The [Surfaces page](playground/src/surfaces.rs) ran natively on Windows 11 in the dark and
 light themes with isolated settings. Window captures confirmed nested popovers, a popover
@@ -64,15 +64,19 @@ but the one painted on top is always the one that takes the press. Nothing older
 a dialog. What has no round left beneath it, such as the ninth popover of one stack, stays open
 but hidden until the dialog closes, and so does what would need an eleventh round. Two limits
 remain, both in content that a host queues with `gpui::deferred`. GPUI still panics when such
-content itself passes ten rounds, for example inside the tenth popover of a stack. Content
-that reaches the ninth round without a popover there, such as when it is deferred twice inside
-the seventh one, can take presses through a dialog.
+content itself passes ten rounds, for example inside the tenth popover of a stack, or when a
+cached view with ten nested popovers moves into deferred content, because GPUI reuses it without
+running any of our code. Content that reaches the ninth round without a popover there, such as
+when it is deferred twice inside the seventh one, can lie above the hit area of a dialog. The
+dialog then ignores a press there, which reaches nothing beneath it either. Its keys still work.
 
 Mount `drag_click_guard` at the window root, as before. Only from there are all ten rounds counted.
-With just an `AlertDialog` at the root, a popover inside eight or more `gpui::deferred` elements
-stays hidden. GPUI reuses a cached view with the order it had, so while two or more surfaces are
+With it, a popover inside nine or more `gpui::deferred` elements may stay hidden. With just an
+`AlertDialog` at the root, that begins at eight, and adding or removing many of them at once around
+open popovers can pass ten rounds or leave a popover hidden until it is opened again. GPUI reuses a cached view with the order it had, so while two or more surfaces are
 open, a frame that reuses one of them is drawn once more without reuse. If the view has moved into
-deferred content, a press between those two frames still follows the old order.
+deferred content, a press between those two frames still follows the old order, but a dialog that
+is on screen lets nothing through.
 
 GPUI does not report whether the system accepted a blur request, so hosts should let users
 turn it off. It also cannot hold back capture listeners, such as `capture_key_down` on a root

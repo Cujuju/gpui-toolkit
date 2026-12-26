@@ -94,10 +94,7 @@ impl Record {
         let mut redirected = Vec::new();
         for record in open.iter().filter(|record| record.order > self.order) {
             let mut target = record.return_focus.borrow_mut();
-            if target
-                .handle()
-                .is_some_and(|focus| !focus.is_rendered(window))
-            {
+            if target.is_lost_with(self, window) {
                 redirected.push(Redirected {
                     record: Rc::downgrade(record),
                     session: record.session.get(),
@@ -214,8 +211,11 @@ fn finish_return(window: &mut Window, cx: &mut App) {
             let newer = redirected.record.upgrade().filter(|newer| {
                 newer.order > record.order && newer.session.get() == redirected.session
             });
-            if let Some(newer) = newer {
-                *newer.return_focus.borrow_mut() = redirected.target;
+            let Some(newer) = newer else { continue };
+            // A surface that returned before this one may have taken its focus back already.
+            let mut target = newer.return_focus.borrow_mut();
+            if !target.is_above(&record) && !redirected.target.is_lost(window) {
+                *target = redirected.target;
             }
         }
         let held = released.held.and_then(|focus| focus.upgrade());

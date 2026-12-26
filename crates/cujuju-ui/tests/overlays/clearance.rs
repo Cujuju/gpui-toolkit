@@ -243,9 +243,75 @@ fn a_popover_deep_in_deferred_content_appears_or_stays_hidden(cx: &mut TestAppCo
                 },
             );
             stage.open_all(setup, cx);
-            // Only the guard counts all ten rounds.
+            // Only the guard counts all ten rounds. After nine, the last may have begun already.
+            let deepest = if guarded { 8 } else { 7 };
             let shown = is_shown(&stage.chains[0][0], cx);
-            assert_eq!(shown, guarded || wrappers < 8, "{wrappers}, {guarded}");
+            assert_eq!(shown, wrappers <= deepest, "{wrappers}, {guarded}");
         }
     }
+}
+
+/// GPUI places the tenth wrapper before our marker of that round, so the count is one short.
+#[gpui::test]
+fn a_popover_stays_hidden_once_its_wrappers_leave_no_round(cx: &mut TestAppContext) {
+    let wrappers = Rc::new(Cell::new(8));
+    let count = wrappers.clone();
+    let (stage, _, cx) = host(
+        cx,
+        |window, cx| Stage::new(&[1], window, cx),
+        move |stage, _, _| {
+            let content = (0..count.get()).fold(stage.draw().into_any_element(), |inner, _| {
+                deferred(inner).into_any_element()
+            });
+            div()
+                .size_full()
+                .child(content)
+                .child(stage.dialog.clone())
+                .child(drag_click_guard())
+        },
+    );
+    stage.open_all(stacks(1, 1), cx);
+    for (count, shown) in [(8, true), (9, true), (10, false), (9, true), (8, true)] {
+        wrappers.set(count);
+        cx.redraw();
+        cx.redraw();
+        assert_eq!(is_shown(&stage.chains[0][0], cx), shown, "{count}");
+    }
+}
+
+#[gpui::test]
+fn a_hidden_popover_returns_once_its_view_leaves_deferred_content(cx: &mut TestAppContext) {
+    let wrappers = Rc::new(Cell::new(8));
+    let count = wrappers.clone();
+    let ((stage, _), page, cx) = host(
+        cx,
+        |window, cx| {
+            let stage = Stage::new(&[1], window, cx);
+            let drawn = stage.clone();
+            let content: Content = Box::new(move |_, _| drawn.draw().into_any_element());
+            (stage, cx.new(|_| Host { content }))
+        },
+        move |(stage, view), _, _| {
+            let view = (0..count.get()).fold(cached(view).into_any_element(), |inner, _| {
+                deferred(inner)
+                    .with_priority(DOCK_PRIORITY)
+                    .into_any_element()
+            });
+            div()
+                .size_full()
+                .child(view)
+                .child(stage.dialog.clone())
+                .child(drag_click_guard())
+        },
+    );
+    stage.open_all(stacks(1, 1), cx);
+    stage.ask(cx);
+    cx.run_until_parked();
+    assert!(!is_shown(&stage.chains[0][0], cx));
+    wrappers.set(0);
+    page.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(is_shown(&stage.chains[0][0], cx));
+    cx.click_on(CONFIRM);
+    assert_eq!(taken(&stage.pressed), ["confirmed"]);
 }

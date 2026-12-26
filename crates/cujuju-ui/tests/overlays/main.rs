@@ -9,6 +9,7 @@ mod hidden;
 mod hint;
 mod menu;
 mod popover;
+mod presses;
 mod returning;
 mod room;
 mod rounds;

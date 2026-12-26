@@ -13,8 +13,9 @@ use focus::ReturnFocus;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AvailableSpace, Bounds, Context, DispatchPhase, Element,
     ElementId, Entity, FocusHandle, Global, GlobalElementId, HitboxBehavior, InspectorElementId,
-    KeystrokeEvent, LayoutId, LongPressEvent, MouseDownEvent, MouseMoveEvent, Pixels, Point,
-    Position, Size, Style, Subscription, Window, WindowId, canvas, point, prelude::*, px, size,
+    KeystrokeEvent, LayoutId, LongPressEvent, MouseDownEvent, MouseEvent, MouseMoveEvent,
+    MousePressureEvent, MouseUpEvent, PinchEvent, Pixels, Point, Position, ScrollEvent, Size,
+    Style, Subscription, TouchDragEvent, Window, WindowId, canvas, point, prelude::*, px, size,
 };
 use presence::{Released, Stage, end_gestures, release_focus};
 pub(crate) use rounds::{Page, mark_page};
@@ -841,9 +842,31 @@ impl Element for FloatingElement {
             });
         }
         if this.visible {
+            if this.layer.record.kind == LayerKind::Modal {
+                stop_at_modal(window);
+            }
             content.paint(window, cx);
         }
     }
+}
+
+/// Ends pointer input at a dialog, also where something placed later lies above its hit area.
+/// Listeners run in reverse, so call before painting the dialog: only what is beneath misses out.
+fn stop_at_modal(window: &mut Window) {
+    fn stop<E: MouseEvent>(window: &mut Window) {
+        window.on_mouse_event(|_: &E, phase, _, cx| {
+            if phase.bubble() {
+                cx.stop_propagation();
+            }
+        });
+    }
+    stop::<MouseDownEvent>(window);
+    stop::<MouseUpEvent>(window);
+    stop::<MousePressureEvent>(window);
+    stop::<ScrollEvent>(window);
+    stop::<PinchEvent>(window);
+    stop::<TouchDragEvent>(window);
+    stop::<LongPressEvent>(window);
 }
 
 pub(crate) fn rect(bounds: Bounds<Pixels>) -> Rect {
