@@ -1,7 +1,6 @@
 use super::*;
 use gpui::{
-    ClickEvent, Context, FocusHandle, Keystroke, TestAppContext, WindowVisibility, div, prelude::*,
-    size,
+    ClickEvent, Context, FocusHandle, TestAppContext, WindowVisibility, div, prelude::*, size,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -103,28 +102,6 @@ fn latest_result_wins_auto_reset_keeps_value_manual_reset_invalidates(cx: &mut T
     action.read_with(cx, |a, _| {
         assert_eq!((a.status, a.result, a.error), (Status::Idle, None, None))
     });
-}
-
-#[test]
-fn hotkeys_match_aliases_and_exact_modifiers() {
-    for (combo, key) in [
-        ("Control + SHIFT+k", "shift-ctrl-k"),
-        ("option+Command+return", "cmd-alt-enter"),
-        ("esc", "escape"),
-        ("space", "space"),
-        ("arrowup", "up"),
-        ("down", "down"),
-        ("shift+plus", "shift-+"),
-    ] {
-        assert!(
-            Hotkey::new(combo).matches(&Keystroke::parse(key).unwrap()),
-            "{combo}"
-        );
-    }
-    let key = Keystroke::parse("ctrl-k").unwrap();
-    for combo in ["k", "ctrl", "ctrl+shift+k", "cmd+k", ""] {
-        assert!(!Hotkey::new(combo).matches(&key));
-    }
 }
 
 #[test]

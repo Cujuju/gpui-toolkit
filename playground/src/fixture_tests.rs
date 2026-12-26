@@ -126,11 +126,16 @@ fn disposal_stops_the_parent_click_but_the_next_press_works(cx: &mut gpui::TestA
     impl Render for Parent {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             div()
-                .id("parent")
                 .size_full()
+                .pl_8()
                 .child(cujuju_ui::hooks::drag_click_guard())
-                .children(self.child.clone())
-                .on_click(cx.listener(|s, _, _, _| s.clicks += 1))
+                .child(
+                    div()
+                        .id("parent")
+                        .size_full()
+                        .children(self.child.clone())
+                        .on_click(cx.listener(|s, _, _, _| s.clicks += 1)),
+                )
         }
     }
     let (parent, cx) = cx.add_window_view(|w, cx| Parent {
@@ -151,6 +156,33 @@ fn disposal_stops_the_parent_click_but_the_next_press_works(cx: &mut gpui::TestA
     log.read_with(cx, |s, _| assert!(s.events()[0].1.starts_with("Dispose")));
     cx.simulate_mouse_up(q, MouseButton::Left, Modifiers::none());
     parent.read_with(cx, |s, _| assert_eq!(s.clicks, 0));
+    cx.simulate_mouse_down(point(px(1.), q.y), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(q, MouseButton::Left, Modifiers::none());
+    parent.read_with(cx, |s, _| assert_eq!(s.clicks, 0, "unrelated release"));
     cx.simulate_click(q, Modifiers::none());
     parent.read_with(cx, |s, _| assert_eq!(s.clicks, 1));
+}
+
+#[gpui::test]
+fn overlay_blocks_touch_drag(cx: &mut gpui::TestAppContext) {
+    struct Covered(Entity<Fixtures>);
+    impl Render for Covered {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(self.0.clone())
+                .child(div().absolute().inset_0().occlude())
+        }
+    }
+    let (v, cx) = cx.add_window_view(|w, cx| Covered(cx.new(|cx| Fixtures::new(w, cx))));
+    cx.run_until_parked();
+    let position = cx.debug_bounds("drag").unwrap().center();
+    cx.simulate_event(TouchEvent {
+        id: TouchId(1),
+        phase: TouchPhase::Started,
+        position,
+        force: None,
+        predicted_position: None,
+    });
+    v.read_with(cx, |s, cx| assert!(!s.0.read(cx).drag.active()));
 }

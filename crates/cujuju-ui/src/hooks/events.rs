@@ -39,9 +39,16 @@ impl Hotkey {
     }
 
     /// Use with GPUI capture or bubble listeners for either key phase.
-    pub fn matches(&self, stroke: &Keystroke) -> bool {
+    pub fn matches(&self, stroke: &Keystroke, window: &Window) -> bool {
+        let mut modifiers = stroke.modifiers;
+        // GPUI folds Shift into printable symbols on macOS. The window still tracks the physical modifier.
+        if let Ok(ch) = stroke.key.parse::<char>()
+            && !ch.is_ascii_alphabetic()
+        {
+            modifiers.shift |= window.modifiers().shift;
+        }
         !self.key.is_empty()
-            && self.modifiers == stroke.modifiers
+            && self.modifiers == modifiers
             && (stroke.key.eq_ignore_ascii_case(&self.key)
                 || stroke.key_char.as_ref().is_some_and(|c| {
                     c.to_lowercase() == self.key || (self.key == "space" && c == " ")
@@ -55,7 +62,7 @@ impl Hotkey {
         prevent_default: bool,
         window: &mut Window,
     ) -> bool {
-        if !enabled || !self.matches(stroke) {
+        if !enabled || !self.matches(stroke, window) {
             return false;
         }
         if prevent_default {
@@ -204,4 +211,57 @@ pub fn observe_window<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
         .detach();
     cx.observe_window_appearance(window, |_, _, cx| cx.notify())
         .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Hotkey;
+    use gpui::{Keystroke, TestAppContext};
+
+    #[gpui::test]
+    fn hotkeys_match_aliases_and_exact_modifiers(cx: &mut TestAppContext) {
+        cx.add_empty_window().update(|w, _| {
+            for (combo, key) in [
+                ("Control + SHIFT+k", "shift-ctrl-k"),
+                ("option+Command+return", "cmd-alt-enter"),
+                ("esc", "escape"),
+                ("space", "space"),
+                ("arrowup", "up"),
+                ("down", "down"),
+                ("shift+plus", "shift-+"),
+            ] {
+                assert!(
+                    Hotkey::new(combo).matches(&Keystroke::parse(key).unwrap(), w),
+                    "{combo}"
+                );
+            }
+            let key = Keystroke::parse("ctrl-k").unwrap();
+            for combo in ["k", "ctrl", "ctrl+shift+k", "cmd+k", ""] {
+                assert!(!Hotkey::new(combo).matches(&key, w));
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn shifted_symbols_match_only_when_shift_is_held(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|w, _| {
+            for (name, symbol) in [("plus", "+"), ("?", "?")] {
+                let stroke = Keystroke {
+                    key: symbol.into(),
+                    key_char: Some(symbol.into()),
+                    ..Default::default()
+                };
+                let key = Hotkey::new(&format!("shift+{name}"));
+                w.set_modifiers(gpui::Modifiers::none());
+                assert!(!key.handle(&stroke, true, false, w));
+                w.set_modifiers(gpui::Modifiers::shift());
+                assert!(key.handle(&stroke, true, false, w));
+                assert!(!Hotkey::new(name).handle(&stroke, true, false, w));
+                assert!(
+                    !Hotkey::new(&format!("ctrl+shift+{name}")).handle(&stroke, true, false, w)
+                );
+            }
+        });
+    }
 }

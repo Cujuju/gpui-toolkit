@@ -53,8 +53,9 @@ fn setting(name: &str, default: &str) -> Option<Setting<String>> {
     if cfg!(test) {
         return None;
     }
-    let base = std::env::var_os("APPDATA")
-        .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
+    let configured = |key: &str| std::env::var_os(key).filter(|path| !path.is_empty());
+    let base = configured("APPDATA")
+        .or_else(|| configured("XDG_CONFIG_HOME"))
         .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|p| p.join(".config")))?;
     Some(Setting::load(

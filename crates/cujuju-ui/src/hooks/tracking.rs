@@ -53,9 +53,9 @@ pub fn drag_target<T: DragTarget>(cx: &Context<T>) -> impl IntoElement + use<T> 
     let view = cx.weak_entity();
     canvas(
         |bounds, w, _| w.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-        move |bounds, hit, w, _| {
+        move |_, hit, w, _| {
             let weak = view.clone();
-            let mask = w.content_mask().bounds;
+            let target = hit.id;
             w.on_mouse_event(move |e: &MouseDownEvent, phase, w, cx| {
                 if !phase.capture() {
                     return;
@@ -130,10 +130,7 @@ pub fn drag_target<T: DragTarget>(cx: &Context<T>) -> impl IntoElement + use<T> 
                 }
                 view.update(cx, |s, cx| {
                     match e.phase {
-                        TouchPhase::Started
-                            if bounds.intersect(&mask).contains(&e.position)
-                                && !s.drag().active() =>
-                        {
+                        TouchPhase::Started if target.is_hovered(w) && !s.drag().active() => {
                             w.prevent_default();
                             cx.stop_propagation();
                             s.drag().press(false);
@@ -170,7 +167,9 @@ impl gpui::Global for OrphanReleases {}
 
 /// Mount once at the window root to intercept releases after a drag view unmounts.
 pub fn drag_click_guard() -> impl IntoElement {
-    canvas(
+    // GPUI clears pending presses in capture order. Intercept after that cleanup, before bubble dispatches clicks.
+    const AFTER_CLICK_TARGETS: usize = usize::MAX;
+    let guard = canvas(
         |_, _, _| (),
         |_, _, w, cx| {
             if !cx.has_global::<OrphanReleases>() {
@@ -200,5 +199,6 @@ pub fn drag_click_guard() -> impl IntoElement {
     .absolute()
     .top_0()
     .left_0()
-    .size_full()
+    .size_full();
+    gpui::deferred(guard).with_priority(AFTER_CLICK_TARGETS)
 }
