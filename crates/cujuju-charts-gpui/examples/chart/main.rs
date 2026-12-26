@@ -6,7 +6,8 @@
 //! ```
 //!
 //! Options: `--idle` stops the ticks, `--tick-ms <n>` sets their interval, `--tick-seconds <n>`
-//! ends them early, `--seconds <n>` quits after printing measurements once a second, and `--shot <file.png>` saves a picture first.
+//! ends them early, `--seconds <n>` quits after printing measurements once a second, `--focused`
+//! measures in a window that takes the focus, and `--shot <file.png>` saves a picture first.
 
 mod cone;
 mod feed;
@@ -32,6 +33,7 @@ const DEFAULT_TICK: Duration = Duration::from_millis(250);
 struct Args {
     grid: bool,
     idle: bool,
+    focused: bool,
     tick: Option<Duration>,
     tick_for: Option<Duration>,
     seconds: Option<u64>,
@@ -59,6 +61,7 @@ impl Args {
                 "--tick-seconds" => {
                     args.tick_for = Some(Duration::from_secs(value().parse().expect("seconds")));
                 }
+                "--focused" => args.focused = true,
                 "--seconds" => args.seconds = Some(value().parse().expect("seconds")),
                 "--shot" => args.shot = Some(value()),
                 other => panic!("unknown option {other}"),
@@ -130,13 +133,14 @@ impl Render for Grid {
 fn main() {
     let args = Args::parse();
     gpui_platform::application().run(move |cx: &mut App| {
-        let measuring = args.seconds.is_some();
+        // Unfocused windows redraw at most 30 times a second.
+        let aside = args.seconds.is_some() && !args.focused;
         let bounds = Bounds::new(point(px(40.0), px(60.0)), size(px(1600.0), px(1000.0)));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             // Measurements must not take the keyboard from whatever is being used.
-            focus: !measuring,
-            kind: if measuring {
+            focus: !aside,
+            kind: if aside {
                 WindowKind::PopUp
             } else {
                 WindowKind::Normal
@@ -154,8 +158,11 @@ fn main() {
         let args = args.clone();
         cx.spawn(async move |cx| {
             let window = window.await.expect("window");
-            if args.seconds.is_none() && args.shot.is_none() {
+            let measuring = args.seconds.is_some() || args.shot.is_some();
+            if args.focused || !measuring {
                 cx.update(|cx| cx.activate(true));
+            }
+            if !measuring {
                 return;
             }
             for _ in 0..args.seconds.unwrap_or(1) {
