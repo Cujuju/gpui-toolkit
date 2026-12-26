@@ -477,8 +477,9 @@ pub struct ContextMenu {
     position: Point<Pixels>,
     levels: Vec<Level>,
     timer: Option<Task<()>>,
-    /// The control that the last touch began on, with the id of its level.
-    touched: Option<(usize, Stop)>,
+    /// The control that the last touch began on, with the id of its level and the appearance of the
+    /// menu that it belongs to.
+    touched: Option<(usize, Stop, usize)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -807,9 +808,17 @@ impl ContextMenu {
 
     /// Whether a click began on the control it ends on, with the left button. GPUI sends the press
     /// of a tap only once the touch ends, when another control may be under it.
-    fn takes_click(&self, level: usize, stop: Stop, click: &ClickEvent, window: &Window) -> bool {
+    fn takes_click(
+        &mut self,
+        level: usize,
+        stop: Stop,
+        click: &ClickEvent,
+        window: &Window,
+    ) -> bool {
+        let began = Some((level, stop, self.layer.appearance()));
+        let touched = self.touched.take();
         let tapped = window.last_input_was_touch() && !matches!(click, ClickEvent::Keyboard(_));
-        click.standard_click() && (!tapped || self.touched == Some((level, stop)))
+        click.standard_click() && (!tapped || touched == began)
     }
 
     fn activate(
@@ -914,7 +923,8 @@ fn note_touch(menu: WeakEntity<ContextMenu>, level: usize, stop: Stop) -> impl I
     watch_touch(move |inside, _, cx| {
         menu.update(cx, |menu, _| {
             let level = menu.levels.get(level).filter(|_| inside);
-            menu.touched = level.map(|level| (level.id, stop));
+            let appearance = menu.layer.appearance();
+            menu.touched = level.map(|level| (level.id, stop, appearance));
         })
         .ok();
     })
@@ -1029,7 +1039,10 @@ impl ContextMenu {
                         item.when_some(focus, |item, focus| item.track_focus(&focus))
                             .child(note_touch(this.downgrade(), level, (row, 0)))
                             .on_click(move |click: &ClickEvent, window, cx| {
-                                if !this.read(cx).takes_click(id, (row, 0), click, window) {
+                                let takes = this.update(cx, |menu, _| {
+                                    menu.takes_click(id, (row, 0), click, window)
+                                });
+                                if !takes {
                                     return;
                                 }
                                 Self::activate(&this, &action, keep, window, cx);
@@ -1161,8 +1174,10 @@ impl ContextMenu {
                                 item.when_some(focus, |item, focus| item.track_focus(&focus))
                                     .child(note_touch(this.downgrade(), level, (row, index)))
                                     .on_click(move |click: &ClickEvent, window, cx| {
-                                        let menu = this.read(cx);
-                                        if !menu.takes_click(id, (row, index), click, window) {
+                                        let takes = this.update(cx, |menu, _| {
+                                            menu.takes_click(id, (row, index), click, window)
+                                        });
+                                        if !takes {
                                             return;
                                         }
                                         Self::activate(&this, &action, false, window, cx);
@@ -1254,6 +1269,7 @@ impl ContextMenu {
         let max_height =
             submenu_max_height(rect(bounds), MARGIN, self.levels[index].search.is_some());
         let (this, pressed) = (cx.entity(), cx.weak_entity());
+        let menu = cx.weak_entity();
         let panel = div()
             .id(("level", level.id))
             .debug_selector(move || format!("menu-level-{index}"))
@@ -1264,7 +1280,14 @@ impl ContextMenu {
             .min_w(self.options.min_width)
             .max_w((bounds.size.width - px(MARGIN * 2.)).max(px(0.)))
             .max_h(px(max_height))
-            .child(list);
+            .relative()
+            .child(list)
+            // Also forgets the last touch where no row that could act is left to do so.
+            .child(watch_touch(move |inside, _, cx| {
+                if !inside {
+                    menu.update(cx, |menu, _| menu.touched = None).ok();
+                }
+            }));
 
         let position_at = self.position;
         let level_panel = floating(&self.layer, panel, move |measured, window, cx| {

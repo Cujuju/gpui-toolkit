@@ -43,6 +43,12 @@ impl HeldKeys {
         self.watched.remove(key);
     }
 
+    /// Call when `keys` may have gone down or up unseen.
+    pub fn doubt(&mut self, keys: &[&str]) {
+        let doubted = keys.iter().map(|key| ((*key).to_owned(), false));
+        self.watched.extend(doubted);
+    }
+
     /// Call when releases may go unseen from now on.
     pub fn lose_sight(&mut self) {
         self.watched
@@ -75,6 +81,16 @@ mod tests {
         let press = keys.press("enter", true);
         assert_eq!(press, KeyPress::Unsure);
         assert!(press.is_repeat(Some(true)) && !press.is_repeat(Some(false)));
+    }
+
+    #[test]
+    fn a_key_that_went_down_unseen_is_not_new() {
+        let mut keys = HeldKeys::default();
+        keys.doubt(&["enter"]);
+        assert_eq!(keys.press("space", true), KeyPress::New);
+        assert_eq!(keys.press("enter", true), KeyPress::Unsure);
+        keys.release("enter");
+        assert_eq!(keys.press("enter", true), KeyPress::New);
     }
 
     /// X11 reports every repeat as a new press.

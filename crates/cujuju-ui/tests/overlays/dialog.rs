@@ -362,6 +362,7 @@ fn listening_page(
     cx: &mut TestAppContext,
 ) -> ((Dialog, Dialog, FocusHandle, Log), &mut VisualTestContext) {
     cx.update(|cx| {
+        cujuju_ui::hooks::track_activation_keys(cx);
         cx.bind_keys(
             ["ctrl-k", "enter", "space", "escape", "tab", "a"]
                 .map(|key| gpui::KeyBinding::new(key, PageShortcut, None)),

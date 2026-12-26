@@ -8,6 +8,7 @@ use cujuju_ui::{
     hooks::{DragEnd, DragTarget, PointerDrag, drag_click_guard, drag_target, observe_drag},
 };
 use gpui::{MouseButton, TouchEvent, TouchId, TouchPhase};
+use std::cell::Cell;
 
 const CONFIRM: &str = "alert-dialog-confirm";
 const CANCEL: &str = "alert-dialog-cancel";
@@ -360,4 +361,99 @@ fn a_tap_that_ends_on_another_control_runs_neither(cx: &mut TestAppContext) {
     let button = cx.bounds("menu-Right").center();
     tap(button, cx);
     assert_eq!(taken(&log), ["Right"]);
+}
+
+/// The page sees the second touch begin, while the dialog is hidden.
+#[gpui::test]
+fn a_touch_that_began_while_the_dialog_was_hidden_does_not_confirm(cx: &mut TestAppContext) {
+    let ((stage, hidden), _, cx) = host(
+        cx,
+        |window, cx| (Stage::new(&[], window, cx), Rc::new(Cell::new(false))),
+        |(stage, hidden), _, _| {
+            div().size_full().child(
+                div()
+                    .when(hidden.get(), |d| d.hidden())
+                    .child(stage.dialog.clone()),
+            )
+        },
+    );
+    stage.ask(cx);
+    cx.run_until_parked();
+    let at = cx.bounds(CONFIRM).center();
+    touch(TouchPhase::Started, at, cx);
+    touch(TouchPhase::Cancelled, at, cx);
+    hidden.set(true);
+    cx.redraw();
+    assert!(!cx.shows(CONFIRM));
+    touch(TouchPhase::Started, at, cx);
+    hidden.set(false);
+    cx.redraw();
+    assert_eq!(cx.bounds(CONFIRM).center(), at);
+    touch(TouchPhase::Ended, at, cx);
+    assert!(
+        taken(&stage.pressed).is_empty(),
+        "touch from page confirmed"
+    );
+}
+
+#[gpui::test]
+fn a_touch_that_began_while_the_menu_was_hidden_runs_nothing(cx: &mut TestAppContext) {
+    let ((menu, hidden), _, cx) = host(
+        cx,
+        |window, cx| {
+            (
+                cx.new(|cx| ContextMenu::new(window, cx)),
+                Rc::new(Cell::new(false)),
+            )
+        },
+        |(menu, hidden), _, _| {
+            div()
+                .size_full()
+                .child(div().when(hidden.get(), |d| d.hidden()).child(menu.clone()))
+        },
+    );
+    let log = Log::default();
+    show(&menu, &log, "Delete", cx);
+    let at = cx.bounds("menu-Delete").center();
+    touch(TouchPhase::Started, at, cx);
+    touch(TouchPhase::Cancelled, at, cx);
+    hidden.set(true);
+    cx.redraw();
+    assert!(!cx.shows("menu-Delete"));
+    touch(TouchPhase::Started, at, cx);
+    hidden.set(false);
+    cx.redraw();
+    assert_eq!(cx.bounds("menu-Delete").center(), at);
+    touch(TouchPhase::Ended, at, cx);
+    assert!(taken(&log).is_empty(), "touch from page ran Delete");
+}
+
+#[gpui::test]
+fn a_tap_on_a_disabled_row_does_not_run_one_that_takes_its_place(cx: &mut TestAppContext) {
+    let (menu, cx) = menu(cx);
+    let log = Log::default();
+    let seen = log.clone();
+    let shown = Rc::new(Cell::new(true));
+    let visible = shown.clone();
+    let item = MenuItem::new("Delete", move |_, _| note(&seen, "Delete"))
+        .when(move |_| visible.get())
+        .keep_open();
+    let options = ContextMenuOptions::new([
+        item.into(),
+        MenuItem::new("Disabled", |_, _| {}).disabled(true).into(),
+    ]);
+    cx.update(|window, cx| menu.update(cx, |m, cx| m.open(at(100., 100.), options, window, cx)));
+    cx.run_until_parked();
+    let p = cx.bounds("menu-Delete").center();
+    tap(p, cx);
+    assert_eq!(taken(&log), ["Delete"]);
+    shown.set(false);
+    cx.redraw();
+    assert!(!cx.shows("menu-Delete"));
+    assert!(cx.bounds("menu-Disabled").contains(&p));
+    touch(TouchPhase::Started, p, cx);
+    shown.set(true);
+    cx.redraw();
+    touch(TouchPhase::Ended, p, cx);
+    assert!(taken(&log).is_empty(), "tap from disabled item ran Delete");
 }

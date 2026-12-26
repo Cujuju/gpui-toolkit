@@ -281,3 +281,38 @@ fn a_dialog_in_a_reused_view_can_move_into_deferred_content(cx: &mut TestAppCont
         assert_eq!(taken(&stage.pressed), ["confirmed"], "{wrappers}");
     }
 }
+
+/// GPUI starts the drag only once the pointer has moved some way.
+#[gpui::test]
+fn a_drag_pressed_before_a_dialog_opens_does_not_start_beneath_it(cx: &mut TestAppContext) {
+    let (s, _, cx) = host(
+        cx,
+        |window, cx| Stage::new(&[], window, cx),
+        |s, _, _| {
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("source")
+                        .size(px(100.))
+                        .on_drag((), |_, _, _, cx| {
+                            cx.new(|_| Host {
+                                content: Box::new(|_, _| div().into_any_element()),
+                            })
+                        }),
+                )
+                .child(s.dialog.clone())
+                .child(drag_click_guard())
+        },
+    );
+    hold(at(30., 30.), MouseButton::Left, cx);
+    s.ask(cx);
+    cx.run_until_parked();
+    assert!(cx.shows(CONFIRM));
+    assert!(!cx.update(|_, cx| cx.has_active_drag()));
+    cx.simulate_mouse_move(at(70., 70.), Some(MouseButton::Left), Modifiers::default());
+    assert!(
+        !cx.update(|_, cx| cx.has_active_drag()),
+        "page drag started under modal"
+    );
+}

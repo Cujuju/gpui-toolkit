@@ -155,6 +155,7 @@ impl Record {
     fn hide(&self) {
         self.set_stage(Stage::Hidden);
         self.drawn.set(false);
+        self.absences.set(self.absences.get() + 1);
         self.bounds.borrow_mut().clear();
         self.owner.borrow().set_bounds(Vec::new());
     }

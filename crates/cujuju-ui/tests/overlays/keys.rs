@@ -2,7 +2,7 @@
 
 use crate::rounds::{Stage, stacks, stage};
 use crate::*;
-use cujuju_ui::hooks::track_held_space;
+use cujuju_ui::hooks::{track_activation_keys, track_held_space};
 use cujuju_ui::{
     alert_dialog::{AlertDialog, AlertDialogOptions, Confirm},
     popover::{PopoverState, anchored_popover, popover_anchor},
@@ -294,6 +294,7 @@ fn a_key_released_between_openings_acts_again(cx: &mut TestAppContext) {
 fn a_bound_key_never_reaches_the_page_through_a_dialog(cx: &mut TestAppContext) {
     for is_tracked in [false, true] {
         let mut cx = cx.new_app();
+        cx.update(track_activation_keys);
         cx.update(|cx| cx.bind_keys([KeyBinding::new("enter", PageShortcut, None)]));
         let (stage, keys, cx) = closed_by_enter(is_tracked, &mut cx);
         key_up("enter", cx);
@@ -311,4 +312,124 @@ fn a_bound_key_never_reaches_the_page_through_a_dialog(cx: &mut TestAppContext) 
         }
         assert!(taken(&keys).iter().all(|key| key != "page"));
     }
+}
+
+/// A page where Enter opens a dialog that asks to remove something. `is_lazy` creates that dialog,
+/// the first of the app, only then. A binding runs before any key listener.
+fn opened_by_enter(is_lazy: bool, is_bound: bool, cx: &mut TestAppContext) {
+    for on_confirm in [false, true] {
+        let mut cx = cx.new_app();
+        if is_bound {
+            cx.update(|cx| cx.bind_keys([KeyBinding::new("enter", PageShortcut, None)]));
+        }
+        let ((page, slot, log), _, cx) = host(
+            &mut cx,
+            |window, cx| {
+                let first = (!is_lazy).then(|| cx.new(|cx| AlertDialog::new(window, cx)));
+                (
+                    cx.focus_handle(),
+                    Rc::new(RefCell::new(first)),
+                    Log::default(),
+                )
+            },
+            move |(page, slot, log), _, _| {
+                let shown = slot.borrow().clone();
+                let (slot, log) = (slot.clone(), log.clone());
+                let open = Rc::new(move |window: &mut Window, cx: &mut App| {
+                    let mut slot = slot.borrow_mut();
+                    let dialog =
+                        slot.get_or_insert_with(|| cx.new(|cx| AlertDialog::new(window, cx)));
+                    let log = log.clone();
+                    let options = AlertDialogOptions::new("Remove?").on_confirm(move |_, _| {
+                        note(&log, "confirmed");
+                        Confirm::Done
+                    });
+                    dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
+                    window.refresh();
+                });
+                let bound = open.clone();
+                let page = div().size(px(20.)).track_focus(page);
+                let page = if is_bound {
+                    page.on_action(move |_: &PageShortcut, window, cx| bound(window, cx))
+                } else {
+                    page.on_key_down(move |_, window, cx| open(window, cx))
+                };
+                track_held_space(div().size_full().child(page).children(shown))
+            },
+        );
+        cx.move_focus(&page);
+        key_down("enter", false, cx);
+        let dialog = slot.borrow().clone().unwrap();
+        let is_open =
+            |cx: &mut VisualTestContext| dialog.read_with(cx, |dialog, _| dialog.is_shown());
+        assert!(is_open(cx));
+        if on_confirm {
+            cx.press("tab");
+        }
+        key_down("enter", true, cx);
+        key_down("enter", true, cx);
+        assert!(is_open(cx) && taken(&log).is_empty(), "{on_confirm}");
+        key_up("enter", cx);
+        cx.press("enter");
+        assert!(!is_open(cx));
+        assert_eq!(taken(&log).len(), usize::from(on_confirm));
+    }
+}
+
+#[gpui::test]
+fn the_key_that_creates_the_first_dialog_does_not_act_in_it(cx: &mut TestAppContext) {
+    opened_by_enter(true, false, cx);
+    opened_by_enter(true, true, cx);
+}
+
+#[gpui::test]
+fn the_key_that_opens_a_dialog_does_not_act_in_it(cx: &mut TestAppContext) {
+    opened_by_enter(false, false, cx);
+    opened_by_enter(false, true, cx);
+}
+
+/// No key was seen before. With a page binding, only an app that tracked keys from its start can
+/// tell that this one is new.
+#[gpui::test]
+fn the_first_press_of_an_app_acts(cx: &mut TestAppContext) {
+    for (is_tracked, is_bound) in [(true, true), (true, false), (false, true), (false, false)] {
+        for key in ["enter", "space"] {
+            let mut cx = cx.new_app();
+            cx.update(|cx| {
+                if is_tracked {
+                    track_activation_keys(cx);
+                }
+                if is_bound {
+                    cx.bind_keys([KeyBinding::new(key, PageShortcut, None)]);
+                }
+            });
+            let (stage, cx) = stage(stacks(0, 0), &mut cx);
+            stage.ask(cx);
+            cx.run_until_parked();
+            cx.press("tab");
+            cx.press(key);
+            let acts = is_tracked || !is_bound;
+            assert_eq!(taken(&stage.pressed).len(), usize::from(acts), "{key}");
+            if !acts {
+                cx.press(key);
+                assert_eq!(taken(&stage.pressed), ["confirmed"], "{key}");
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn a_key_that_went_down_elsewhere_does_not_confirm(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(stacks(0, 0), cx);
+    stage.ask(cx);
+    cx.run_until_parked();
+    cx.press("tab");
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    key_down("enter", true, cx);
+    assert!(taken(&stage.pressed).is_empty() && stage.asks(cx));
+    key_up("enter", cx);
+    cx.press("enter");
+    assert_eq!(taken(&stage.pressed), ["confirmed"]);
 }

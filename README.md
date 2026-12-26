@@ -59,7 +59,8 @@ entities you own so moves preserve it. Subscribe to `TilingEvent` to save the la
 floating, pinning and separate windows. Change it with `edit` and `configure`. Save `settings()`
 on `DockViewEvent` and hand it back to `restore`. A lazy panel's builder runs inside the dock's
 update, so it must not read the dock. Wrap the window's root element in `track_held_space` so
-holding Space pans a scrolling rail, and dialogs see Enter and Space released on the page.
+holding Space pans a scrolling rail, and dialogs see Enter and Space released on the page. Also call
+`track_activation_keys` while the app starts, so that dialogs can tell a new press from a held key.
 
 [Popovers](crates/cujuju-ui/src/popover.rs), [menus](crates/cujuju-ui/src/context_menu.rs),
 [dialogs](crates/cujuju-ui/src/alert_dialog.rs) and [tooltips](crates/cujuju-ui/src/tooltip.rs)

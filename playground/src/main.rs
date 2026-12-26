@@ -246,6 +246,7 @@ impl Render for Playground {
     }
 }
 fn bind_keys(cx: &mut App) {
+    cujuju_ui::hooks::track_activation_keys(cx);
     cujuju_ui::input::bind_input_keys(cx);
     cx.bind_keys([
         KeyBinding::new("tab", Next, None),

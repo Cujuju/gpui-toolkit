@@ -2,9 +2,9 @@
 
 use crate::{
     layer::{
-        Layer, LayerKind, Overlay, Page, current_press, floating, is_activation, is_bound,
-        lose_sight_of_keys, mark_page, marks_repeats, overlay_probe, watch_escape, watch_keys,
-        watch_release, watch_touch,
+        Layer, LayerKind, Overlay, Page, current_press, doubt_keys, floating, is_activation,
+        is_bound, mark_page, marks_repeats, overlay_probe, watch_escape, watch_keys, watch_release,
+        watch_touch,
     },
     theme::theme,
 };
@@ -161,11 +161,14 @@ pub struct AlertDialog {
     /// The button that the pointer went down on, in this opening and while it could act.
     pressed: Option<Button>,
     /// The same for a touch. GPUI sends its press only once it ends.
-    touched: Option<Button>,
+    /// With the appearance of the dialog that it belongs to.
+    touched: Option<(Button, usize)>,
     /// The button that the key being handled presses, unless its listener finds that it repeats.
     unsure: Option<Button>,
     /// Keeps focus inside, in the window that shows the dialog.
-    _containment: Subscription,
+    _containment: [Subscription; 2],
+    /// Whether another window or app had the keyboard since.
+    was_left: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -200,6 +203,7 @@ impl AlertDialog {
             pressed: None,
             touched: None,
             unsure: None,
+            was_left: false,
             _containment: Self::contain_focus(&scope, window, cx),
             _subscriptions: subscriptions,
         }
@@ -209,11 +213,16 @@ impl AlertDialog {
         scope: &FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Subscription {
-        cx.on_focus_out(scope, window, |this, event, window, cx| {
-            if !window.is_window_active() {
-                lose_sight_of_keys(cx);
+    ) -> [Subscription; 2] {
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            let is_active = window.is_window_active();
+            // Both, since another window of this app may have seen some of the keys meanwhile.
+            if !is_active || this.was_left {
+                doubt_keys(cx);
             }
+            this.was_left = !is_active;
+        });
+        let focus = cx.on_focus_out(scope, window, |this, event, window, cx| {
             // Focus may move to a surface opened later. Focus events also fire when the window
             // itself is deactivated.
             if this.is_in_front(window)
@@ -222,7 +231,8 @@ impl AlertDialog {
             {
                 window.focus(&previous, cx);
             }
-        })
+        });
+        [activation, focus]
     }
 
     /// Focus events belong to one window, so follow the dialog into another.
@@ -268,7 +278,8 @@ impl AlertDialog {
 
     fn press(&mut self, button: Button, window: &Window) {
         let touched = self.touched.take();
-        let began_here = !window.last_input_was_touch() || touched == Some(button);
+        let began_here =
+            !window.last_input_was_touch() || touched == Some((button, self.layer.appearance()));
         self.pressed = (began_here && self.can_act(button)).then_some(button);
     }
 
@@ -631,7 +642,7 @@ impl Render for AlertDialog {
                     if !inside {
                         dialog.touched = None;
                     } else if dialog.can_act(button) {
-                        dialog.touched = Some(button);
+                        dialog.touched = Some((button, dialog.layer.appearance()));
                     }
                 });
             })

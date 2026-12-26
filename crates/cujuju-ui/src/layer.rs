@@ -20,9 +20,10 @@ use gpui::{
     WindowId, canvas, point, prelude::*, px, size,
 };
 use keys::Keys;
+pub use keys::track_activation_keys;
 pub(crate) use keys::{
-    current_press, is_activation, is_bound, lose_sight_of_keys, marks_repeats, release_key,
-    watch_keys,
+    current_press, doubt_keys, is_activation, is_bound, lose_sight_of_keys, marks_repeats,
+    release_key, watch_keys,
 };
 use presence::{Released, Stage, end_gestures, release_focus};
 pub(crate) use rounds::{Page, mark_page};
@@ -63,6 +64,8 @@ struct Record {
     /// Changes with each opening and each window, unlike `order`, which also changes when a
     /// dialog comes to the front.
     session: Cell<usize>,
+    /// How often it has left the screen.
+    absences: Cell<usize>,
     /// Set once a frame has shown which surface is around it.
     in_tree: Cell<bool>,
     placement: Placement,
@@ -232,6 +235,7 @@ impl Layer {
             close: Box::new(close),
             outer: RefCell::default(),
             drawn: Cell::default(),
+            absences: Cell::default(),
             kind,
             order: Cell::default(),
             session: Cell::default(),
@@ -454,6 +458,11 @@ impl Layer {
     /// False while closed, or while this surface or one around it is out of view.
     pub fn is_drawn(&self) -> bool {
         self.record.is_drawn()
+    }
+
+    /// Changes when the surface leaves the screen. A touch that began before belongs elsewhere.
+    pub fn appearance(&self) -> usize {
+        self.record.absences.get()
     }
 
     /// True while closed, hidden or beneath a dialog.
@@ -886,6 +895,12 @@ fn stop_at_modal(window: &mut Window) {
             }
         });
     }
+    // GPUI starts a drag that was pressed earlier on such a move. Others still end hovering.
+    window.on_mouse_event(|event: &MouseMoveEvent, phase, _, cx| {
+        if phase.bubble() && event.pressed_button.is_some() {
+            cx.stop_propagation();
+        }
+    });
     stop::<MouseDownEvent>(window);
     stop::<MouseUpEvent>(window);
     stop::<MousePressureEvent>(window);

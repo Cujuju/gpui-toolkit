@@ -6,6 +6,7 @@ mod space;
 mod timing;
 mod tracking;
 
+pub use crate::layer::track_activation_keys;
 pub use drag::*;
 pub use escape::*;
 pub use events::*;

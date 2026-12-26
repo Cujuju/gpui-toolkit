@@ -15,16 +15,38 @@ pub(super) struct Keys {
     is_watching: bool,
 }
 
-/// Whether a key presses the focused button.
+/// The keys that press a focused button.
+const ACTIVATION: [&str; 2] = ["enter", "space"];
+
 pub(crate) fn is_activation(key: &str) -> bool {
-    matches!(key, "enter" | "space")
+    ACTIVATION.contains(&key)
+}
+
+/// Follows Enter and Space from now on. Call once while the app starts, before it opens a window.
+///
+/// Otherwise the first dialog starts this, when either key may be down already. That dialog then
+/// ignores the first press of a key if it cannot tell the press from a repeat.
+pub fn track_activation_keys(cx: &mut App) {
+    start_watching(cx);
 }
 
 /// Call before intercepting keys, since interceptors run in the order they were added.
 pub(crate) fn watch_keys(cx: &mut App) {
+    if start_watching(cx) {
+        doubt_keys(cx);
+    }
+}
+
+/// Call when Enter or Space may have gone down or up unseen, such as while a window was inactive.
+pub(crate) fn doubt_keys(cx: &mut App) {
+    cx.default_global::<Layers>().keys.held.doubt(&ACTIVATION);
+}
+
+/// Returns whether this was the first call.
+fn start_watching(cx: &mut App) -> bool {
     let keys = &mut cx.default_global::<Layers>().keys;
     if std::mem::replace(&mut keys.is_watching, true) {
-        return;
+        return false;
     }
     cx.intercept_keystrokes(|event, window, cx| {
         let key = &event.keystroke.key;
@@ -35,6 +57,7 @@ pub(crate) fn watch_keys(cx: &mut App) {
         }
     })
     .detach();
+    true
 }
 
 /// Keys go to what has focus, so a surface sees the release only while it holds focus.
@@ -73,7 +96,7 @@ pub(crate) fn release_key(key: &str, cx: &mut App) {
     }
 }
 
-/// Call when focus may leave a surface or its window, where a release would go unseen.
+/// Call when focus may leave a surface, after which a release would go unseen.
 pub(crate) fn lose_sight_of_keys(cx: &mut App) {
     cx.default_global::<Layers>().keys.held.lose_sight();
 }
