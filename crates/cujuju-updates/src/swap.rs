@@ -5,10 +5,10 @@ pub(crate) const RELAUNCH: &str = "relaunch";
 
 /// The update is copied into a new folder beside the app, so a failed copy leaves the app alone. The
 /// app is then set aside there. Only the app that was running is deleted or started again.
-/// Arguments: pid, target, staged, platform, a bundle's executable, the target's inode, relaunch or
-/// empty, then flags. Standard input holds the target open, so no other file can get its inode.
-pub(crate) const SWAP_SCRIPT: &str = r#"pid=$1 target=$2 staged=$3 platform=$4 executable=$5 installed=$6 relaunch=$7
-shift 7
+/// Arguments: pid, target, staged, platform, a bundle's executable, the target's inode and checksums,
+/// relaunch or empty, then flags. Standard input holds the target open, so its inode isn't reused.
+pub(crate) const SWAP_SCRIPT: &str = r#"pid=$1 target=$2 staged=$3 platform=$4 executable=$5 installed=$6 seen=$7 relaunch=$8
+shift 8
 is_app() {
     case $platform in
     linux) [ -f "$1" ] && ! [ -L "$1" ] ;;
@@ -46,7 +46,6 @@ is_app "$target" || exit 1
 link=
 [ ! -L "$target" ] || link=$(readlink "$target")
 is_same "$target" || exit 1
-seen=$(contents "$target") || exit 1
 while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
 aside=$(mktemp -d "$target.old.XXXXXX") || exit 1
 old=$aside/app new=$aside/new copied=yes

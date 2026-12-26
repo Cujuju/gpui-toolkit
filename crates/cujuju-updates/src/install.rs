@@ -194,13 +194,13 @@ pub(crate) fn apply(
             }
         }
         InstallTarget::Swap(installed) => {
-            installed.check_unchanged()?;
+            let contents = installed.verified_contents()?;
             let path = &installed.path;
             let mut args: Vec<OsString> = vec!["-c".into(), SWAP_SCRIPT.into(), SHELL.into()];
             args.extend([pid.to_string().into(), path.into(), staged.into()]);
             args.push(installed.platform.as_str().into());
             args.push((&installed.executable).into());
-            args.push(installed.inode().to_string().into());
+            args.extend([installed.inode().to_string().into(), contents.into()]);
             args.push(relaunch.map_or("", |_| RELAUNCH).into());
             args.extend_from_slice(relaunch.unwrap_or_default());
             launcher.start(Path::new(SHELL), &args, installed.hold()?)

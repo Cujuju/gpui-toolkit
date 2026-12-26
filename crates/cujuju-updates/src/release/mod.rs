@@ -12,13 +12,15 @@ use crate::{
     Result, UpdatePlatform,
     bundle::{plist_names_version, runnable_executable},
     error::bail,
-    hash::sha512_file,
+    hash::{github_digest, sha512},
     index::parse_index,
     signing::{SignedFields, generate_key_pair, parse_private_key, parse_public_key},
     version::Version,
 };
 pub(crate) use pack::build_index;
+use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs::{self, File, TryLockError},
     io::Write,
     path::{Path, PathBuf},
@@ -154,11 +156,17 @@ fn lock_dist(dist: &Path) -> Result<DistLock> {
 /// Signs one platform's updates and writes their indexes and packs to `dist`.
 pub fn build_manifest(config: &ReleaseConfig, platform: UpdatePlatform) -> Result<UpdateManifest> {
     let _lock = lock_dist(&config.dist)?;
-    sign_updates(config, platform)
+    Ok(sign_updates(config, platform)?.manifest)
+}
+
+struct SignedUpdates {
+    manifest: UpdateManifest,
+    /// GitHub's digest of each index and pack by asset name, taken from the signed bytes.
+    digests: BTreeMap<String, String>,
 }
 
 /// `build_manifest` for a caller that holds the lock.
-fn sign_updates(config: &ReleaseConfig, platform: UpdatePlatform) -> Result<UpdateManifest> {
+fn sign_updates(config: &ReleaseConfig, platform: UpdatePlatform) -> Result<SignedUpdates> {
     check_platforms(config)?;
     let Some((_, archs)) = config.archs.iter().find(|(p, _)| *p == platform) else {
         bail!(
@@ -179,18 +187,20 @@ fn sign_updates(config: &ReleaseConfig, platform: UpdatePlatform) -> Result<Upda
             config.key_file.display()
         );
     }
-    let mut files = Vec::new();
+    let (mut files, mut digests) = (Vec::new(), BTreeMap::new());
     for arch in archs {
         let source = config
             .dist
             .join((config.update_source)(platform, arch, version));
         check_source(&source, platform, arch, version)?;
-        let index = build_index(&source, platform, arch, &config.dist)?;
-        check_asset_name(&index.pack)?;
+        let built = build_index(&source, platform, arch, &config.dist)?;
+        check_asset_name(&built.index.pack)?;
         let name = platform.index_name(arch);
         // Installed apps read the index the same way.
-        parse_index(&fs::read(config.dist.join(&name))?)?;
-        let (size, sha512) = sha512_file(&config.dist.join(&name))?;
+        parse_index(&built.bytes)?;
+        let (size, sha512) = (built.bytes.len() as u64, sha512(&built.bytes));
+        digests.insert(built.index.pack, built.pack_digest);
+        digests.insert(name.clone(), github_digest(&Sha256::digest(&built.bytes)));
         let fields = SignedFields {
             context: &config.signature_context,
             version,
@@ -211,10 +221,13 @@ fn sign_updates(config: &ReleaseConfig, platform: UpdatePlatform) -> Result<Upda
             signature,
         });
     }
-    Ok(UpdateManifest {
-        version: version.clone(),
-        platform,
-        files,
+    Ok(SignedUpdates {
+        manifest: UpdateManifest {
+            version: version.clone(),
+            platform,
+            files,
+        },
+        digests,
     })
 }
 

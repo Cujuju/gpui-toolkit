@@ -42,13 +42,13 @@ pub(crate) fn sha512_reader(reader: impl Read) -> Result<(u64, String)> {
     Ok((size, base64(hash)))
 }
 
-/// The digest GitHub reports for a release asset with this file's contents.
-pub(crate) fn github_digest(path: &Path) -> Result<String> {
-    let (_, hash) = digest::<Sha256>(File::open(path)?)?;
-    let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(format!("sha256:{hex}"))
+/// The digest GitHub reports for a release asset.
+pub(crate) fn github_digest(sha256: &[u8]) -> String {
+    let hex: String = sha256.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("sha256:{hex}")
 }
 
-pub(crate) fn sha512_file(path: &Path) -> Result<(u64, String)> {
-    sha512_reader(File::open(path)?)
+pub(crate) fn github_file_digest(path: &Path) -> Result<String> {
+    let (_, hash) = digest::<Sha256>(File::open(path)?)?;
+    Ok(github_digest(&hash))
 }

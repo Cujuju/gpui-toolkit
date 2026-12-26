@@ -434,6 +434,32 @@ fn a_file_that_changes_before_its_upload_withholds_the_manifest() {
 }
 
 #[test]
+fn files_repackaged_after_signing_are_never_uploaded() {
+    for platform in PLATFORMS {
+        let archs = config(Path::new(""), platform).archs[0].1.clone();
+        let index = platform.index_name(&archs[0]);
+        let pack = match platform {
+            UpdatePlatform::Darwin => format!("update-darwin-{}.pack", archs[0]).into(),
+            _ => source(platform, &archs[0]),
+        };
+        for name in [pack, index.into(), platform.manifest_name().into()] {
+            let (dir, mut config, gh) = fixture(platform, true);
+            let signed = dir.path().join(name);
+            // Runs between signing and the first upload.
+            config.extra_files = Box::new(move |_, _| {
+                let mut bytes = fs::read(&signed).unwrap();
+                bytes.push(0);
+                fs::write(&signed, bytes).unwrap();
+                Vec::new()
+            });
+            let error = message(nightly(&config, platform, &gh, false));
+            assert!(error.contains("changed after it was signed"), "{error}");
+            assert!(gh.writes.borrow().is_empty());
+        }
+    }
+}
+
+#[test]
 fn paths_that_gh_would_misread_are_never_uploaded() {
     let platform = UpdatePlatform::Win32;
     let (dir, mut config, gh) = fixture(platform, false);

@@ -1,6 +1,6 @@
 //! Runs the real swap helper on disposable apps.
 use super::*;
-use crate::launch::SystemLauncher;
+use crate::{installed::contents, launch::SystemLauncher};
 use std::{
     os::unix::fs::MetadataExt,
     process::{Child, Command, ExitStatus, Stdio},
@@ -65,12 +65,18 @@ fn script(pid: u32, target: &Path, staged: &Path, kind: [&str; 2]) -> Command {
     let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
     let inode = fs::symlink_metadata(target).map_or(0, |metadata| metadata.ino());
     let held = File::open(target).ok();
+    let platform = if kind == LINUX {
+        UpdatePlatform::Linux
+    } else {
+        UpdatePlatform::Darwin
+    };
+    let contents = contents(platform, target, Path::new(kind[1])).unwrap_or_default();
     let mut command = Command::new(SHELL);
     command
         .args(["-c", SWAP_SCRIPT, SHELL, &pid.to_string()])
         .args([target, staged])
         .args(kind)
-        .args([&inode.to_string(), RELAUNCH, "flag"])
+        .args([&inode.to_string(), &contents, RELAUNCH, "flag"])
         .stdin(held.map_or_else(Stdio::null, Stdio::from))
         .env("PATH", path);
     command
@@ -284,7 +290,9 @@ fn whatever_replaces_the_app_survives() {
                 }
             }
             // The same folder or file with new contents.
-            scope.spawn(move || refuses_after(kind, true, true, reinstall(kind)));
+            for waiting in [true, false] {
+                scope.spawn(move || refuses_after(kind, true, waiting, reinstall(kind)));
+            }
         }
     });
 }
@@ -323,7 +331,9 @@ fn swap_app_image(lose_staged: bool, expected: &str) {
         ..host(UpdatePlatform::Linux, "/tmp/mount/app")
     };
     let target = install_target(&host, "App").unwrap();
-    let index = build_index(&path, UpdatePlatform::Linux, "x64", dir.path()).unwrap();
+    let index = build_index(&path, UpdatePlatform::Linux, "x64", dir.path())
+        .unwrap()
+        .index;
     let rebuilt = RebuiltUpdate {
         path: path.clone(),
         entries: index.entries,
@@ -399,7 +409,9 @@ fn swap_bundle(lose_staged: bool, expected: &str) {
     let exe = installed.join("Contents/MacOS/App");
     let host = host(UpdatePlatform::Darwin, exe);
     let target = install_target(&host, "App").unwrap();
-    let index = build_index(&path, UpdatePlatform::Darwin, "arm64", &root).unwrap();
+    let index = build_index(&path, UpdatePlatform::Darwin, "arm64", &root)
+        .unwrap()
+        .index;
     let rebuilt = RebuiltUpdate {
         path: path.clone(),
         entries: index.entries,

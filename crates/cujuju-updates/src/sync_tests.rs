@@ -45,7 +45,7 @@ impl Fixture {
         build(&source, &changed);
         build(&seed, &original);
         let dist = dir.path();
-        let index = build_index(&source, platform, "x64", dist).unwrap();
+        let index = build_index(&source, platform, "x64", dist).unwrap().index;
         let pack = match platform {
             UpdatePlatform::Darwin => dist.join(&index.pack),
             _ => source.clone(),

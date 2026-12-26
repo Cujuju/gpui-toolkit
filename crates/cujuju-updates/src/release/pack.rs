@@ -2,9 +2,10 @@ use crate::{
     Error, Result, UpdatePlatform,
     chunker::chunk_file,
     error::bail,
-    hash::sha512_file,
+    hash::{base64, github_digest},
     index::{IndexChunk, IndexEntry, UpdateIndex, compress},
 };
+use sha2::{Digest, Sha256, Sha512};
 use std::{
     collections::HashMap,
     fs::{self, File, Metadata},
@@ -47,6 +48,7 @@ fn collect(file: PathBuf, path: String, found: &mut Vec<(String, PathBuf)>) -> R
 struct Pack {
     file: File,
     offset: u64,
+    digest: Sha256,
     known: HashMap<String, usize>,
 }
 
@@ -59,6 +61,7 @@ impl Pack {
         let compressed = packed.len() < data.len();
         let stored = if compressed { &packed } else { data };
         self.file.write_all(stored)?;
+        self.digest.update(stored);
         self.known.insert(hash.clone(), chunks.len());
         chunks.push(IndexChunk {
             hash,
@@ -72,21 +75,31 @@ impl Pack {
     }
 }
 
+pub(crate) struct BuiltIndex {
+    pub index: UpdateIndex,
+    /// The index file as written.
+    pub bytes: Vec<u8>,
+    /// GitHub's digest of the pack, taken from the bytes that were indexed.
+    pub pack_digest: String,
+}
+
 /// Writes the index, and a pack for bundles, to `dist`.
 pub(crate) fn build_index(
     source: &Path,
     platform: UpdatePlatform,
     arch: &str,
     dist: &Path,
-) -> Result<UpdateIndex> {
+) -> Result<BuiltIndex> {
     let name = utf8(Path::new(source.file_name().unwrap_or_default()))?;
     let mut index = UpdateIndex::new(name.clone());
     let mut pack = None;
+    let mut source_digest = Sha256::new();
     if fs::symlink_metadata(source)?.is_dir() {
         index.pack = format!("update-{}-{arch}.pack", platform.as_str());
         pack = Some(Pack {
             file: File::create(dist.join(&index.pack))?,
             offset: 0,
+            digest: Sha256::new(),
             known: HashMap::new(),
         });
     }
@@ -103,10 +116,15 @@ pub(crate) fn build_index(
             IndexEntry::Dir { path, mode }
         } else if metadata.is_file() {
             let mut chunks = Vec::new();
+            // One read gives the chunks and hashes, so they describe the same contents.
+            let (mut size, mut contents) = (0, Sha512::new());
             chunk_file(&file, |chunk, data| {
+                size += chunk.length;
+                contents.update(data);
                 chunks.push(match &mut pack {
                     Some(pack) => pack.add(chunk.hash, data, &mut index.chunks)?,
                     None => {
+                        source_digest.update(data);
                         index.chunks.push(IndexChunk {
                             hash: chunk.hash,
                             offset: chunk.offset,
@@ -119,7 +137,7 @@ pub(crate) fn build_index(
                 });
                 Ok(())
             })?;
-            let (size, sha512) = sha512_file(&file)?;
+            let sha512 = base64(contents.finalize());
             IndexEntry::File {
                 path,
                 mode,
@@ -133,6 +151,12 @@ pub(crate) fn build_index(
         index.entries.push(entry);
     }
     let json = serde_json::to_vec(&index).map_err(|error| Error::new(error.to_string()))?;
-    fs::write(dist.join(platform.index_name(arch)), compress(&json)?)?;
-    Ok(index)
+    let bytes = compress(&json)?;
+    fs::write(dist.join(platform.index_name(arch)), &bytes)?;
+    let pack_digest = pack.map_or(source_digest, |pack| pack.digest).finalize();
+    Ok(BuiltIndex {
+        index,
+        bytes,
+        pack_digest: github_digest(&pack_digest),
+    })
 }

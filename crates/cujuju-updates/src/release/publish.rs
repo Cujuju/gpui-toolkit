@@ -1,16 +1,18 @@
 use super::{
-    ReleaseConfig, UpdateManifest, check_asset_name, check_platforms, lock_dist, sign_updates,
+    ReleaseConfig, SignedUpdates, UpdateManifest, check_asset_name, check_platforms, lock_dist,
+    sign_updates,
 };
 use crate::{
     Error, Result, UpdatePlatform,
     error::bail,
-    hash::github_digest,
+    hash::{github_digest, github_file_digest},
     index::parse_index,
     manifest::{ASSET_UPLOADED, UPDATE_PLATFORMS},
     version::Version,
 };
 use cujuju_core::process::{CommandError, CommandRunner, display_command};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -160,9 +162,16 @@ struct Upload {
     digest: String,
 }
 
-fn uploads(files: BTreeMap<String, PathBuf>) -> Result<BTreeMap<String, Upload>> {
+/// Refuses files that are no longer the ones that were signed.
+fn uploads(
+    files: BTreeMap<String, PathBuf>,
+    signed: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, Upload>> {
     let upload = |(name, path): (String, PathBuf)| {
-        let digest = github_digest(&path)?;
+        let digest = github_file_digest(&path)?;
+        if signed.get(&name).is_some_and(|signed| *signed != digest) {
+            bail!("{name} changed after it was signed; finish packaging and run this again");
+        }
         Ok((name, Upload { path, digest }))
     };
     files.into_iter().map(upload).collect()
@@ -236,15 +245,20 @@ pub fn nightly(
 ) -> Result<()> {
     assert_publishable(commands)?;
     let _lock = lock_dist(&config.dist)?;
-    let manifest = sign_updates(config, platform)?;
+    let SignedUpdates {
+        manifest,
+        mut digests,
+    } = sign_updates(config, platform)?;
     let dist = &config.dist;
     let manifest_name = platform.manifest_name();
     let manifest_file = dist.join(&manifest_name);
     let json = serde_json::to_string_pretty(&manifest).map_err(|e| Error::new(e.to_string()))?;
-    fs::write(&manifest_file, format!("{json}\n"))?;
+    let json = format!("{json}\n");
+    fs::write(&manifest_file, &json)?;
+    digests.insert(manifest_name.clone(), github_digest(&Sha256::digest(&json)));
 
-    let assets = uploads(payloads(config, &manifest)?)?;
-    let manifest_asset = uploads(BTreeMap::from([(manifest_name, manifest_file)]))?;
+    let assets = uploads(payloads(config, &manifest)?, &digests)?;
+    let manifest_asset = uploads(BTreeMap::from([(manifest_name, manifest_file)]), &digests)?;
 
     let version = &config.version;
     let tag = format!("v{version}");

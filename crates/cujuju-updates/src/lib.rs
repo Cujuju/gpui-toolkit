@@ -3,6 +3,7 @@
 
 mod bundle;
 mod chunker;
+mod cksum;
 mod error;
 mod feed;
 #[cfg(test)]

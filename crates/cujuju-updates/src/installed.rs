@@ -2,6 +2,7 @@
 use crate::{
     Result,
     bundle::{INFO_PLIST, identifier},
+    cksum::cksum,
     error::bail,
     manifest::UpdatePlatform,
 };
@@ -16,7 +17,16 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Stamp {
     inode: u64,
-    written: Option<(u64, SystemTime)>,
+    written: Option<Written>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Written {
+    size: u64,
+    modified: Option<SystemTime>,
+    /// Unix change time. Copying tools can restore the modification time but not this.
+    #[cfg(unix)]
+    changed: (i64, i64),
 }
 
 impl Stamp {
@@ -26,14 +36,16 @@ impl Stamp {
         // Swaps run on Unix only. Elsewhere the size and time are enough for tests.
         #[cfg(not(unix))]
         let inode = 0;
-        let written = metadata
-            .is_file()
-            .then(|| metadata.modified().ok())
-            .flatten();
-        Self {
-            inode,
-            written: written.map(|time| (metadata.len(), time)),
-        }
+        let written = metadata.is_file().then(|| Written {
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            changed: {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.ctime(), metadata.ctime_nsec())
+            },
+        });
+        Self { inode, written }
     }
 }
 
@@ -86,6 +98,16 @@ fn look(platform: UpdatePlatform, path: &Path, executable: &Path) -> Result<Seen
     Ok(seen)
 }
 
+/// Checksums in the form the swap script prints: an AppImage, or a bundle's plist and executable.
+pub(crate) fn contents(platform: UpdatePlatform, path: &Path, executable: &Path) -> Result<String> {
+    let sum = |file: &Path| cksum(File::open(file)?);
+    if platform != UpdatePlatform::Darwin {
+        return sum(path);
+    }
+    let plist = sum(&path.join(INFO_PLIST))?;
+    Ok(format!("{plist}\n{}", sum(&path.join(executable))?))
+}
+
 impl InstalledApp {
     pub fn open(platform: UpdatePlatform, path: PathBuf, executable: PathBuf) -> Result<Self> {
         let seen = look(platform, &path, &executable)?;
@@ -106,8 +128,16 @@ impl InstalledApp {
         })
     }
 
-    /// Refuses to replace anything but the app that is running.
-    pub fn check_unchanged(&self) -> Result<()> {
+    /// The running app's checksums. Refuses anything else at its path.
+    pub fn verified_contents(&self) -> Result<String> {
+        self.check_unchanged()?;
+        let contents = contents(self.platform, &self.path, &self.executable)?;
+        // Again, so a change while reading can't pass as the app.
+        self.check_unchanged()?;
+        Ok(contents)
+    }
+
+    fn check_unchanged(&self) -> Result<()> {
         if look(self.platform, &self.path, &self.executable)? != self.seen {
             let path = self.path.display();
             bail!("{path} changed while the app was running; open it again to update");

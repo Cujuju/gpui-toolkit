@@ -62,7 +62,9 @@ fn only_a_file_is_replaced_as_the_app_image() {
     let path = dir.path().join("New.AppImage");
     let staged = |text: &str| {
         fs::write(&path, text).unwrap();
-        let index = build_index(&path, UpdatePlatform::Linux, "x64", dir.path()).unwrap();
+        let index = build_index(&path, UpdatePlatform::Linux, "x64", dir.path())
+            .unwrap()
+            .index;
         let entries = index.entries;
         let path = path.clone();
         stage(
@@ -298,7 +300,9 @@ fn bundle(version: &str) -> (TempDir, RebuiltUpdate) {
     write_bundle(&path, &plist(version));
     #[cfg(unix)]
     std::os::unix::fs::symlink("MacOS/App", path.join("Contents/current")).unwrap();
-    let index = build_index(&path, UpdatePlatform::Darwin, "arm64", dir.path()).unwrap();
+    let index = build_index(&path, UpdatePlatform::Darwin, "arm64", dir.path())
+        .unwrap()
+        .index;
     let entries = index.entries;
     (dir, RebuiltUpdate { path, entries })
 }
@@ -374,6 +378,10 @@ fn an_app_with_an_identifier_accepts_only_that_identifier() {
     assert!(error.contains("unreadable"), "{error}");
 }
 
+/// Longer than the clock step some file systems use for change times.
+#[cfg(unix)]
+const CHANGE_TIME_STEP: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// The running app is 1.0.0 and the staged update is 1.2.3 in every case.
 #[test]
 fn an_app_changed_since_launch_is_never_replaced() {
@@ -409,9 +417,23 @@ fn an_app_changed_since_launch_is_never_replaced() {
     fs::write(&installed, "1.0.0").unwrap();
     let app = InstalledApp::open(UpdatePlatform::Linux, installed.clone(), PathBuf::new());
     let app = app.unwrap();
-    app.check_unchanged().unwrap();
+    app.verified_contents().unwrap();
     fs::write(&installed, "1.5.0 is newer").unwrap();
-    app.check_unchanged().unwrap_err();
+    app.verified_contents().unwrap_err();
+
+    // `cp -p` can keep the size and modification time.
+    #[cfg(unix)]
+    {
+        fs::write(&installed, "1.0.0").unwrap();
+        let app = InstalledApp::open(UpdatePlatform::Linux, installed.clone(), PathBuf::new());
+        let modified = fs::metadata(&installed).unwrap().modified().unwrap();
+        std::thread::sleep(CHANGE_TIME_STEP);
+        fs::write(&installed, "1.5.0").unwrap();
+        let file = File::options().write(true).open(&installed).unwrap();
+        file.set_modified(modified).unwrap();
+        assert_eq!(file.metadata().unwrap().modified().unwrap(), modified);
+        app.unwrap().verified_contents().unwrap_err();
+    }
 }
 
 #[test]
@@ -507,7 +529,9 @@ fn an_app_image_that_lost_its_permission_never_replaces_the_app() {
     fs::write(&path, "image").unwrap();
     fs::write(dir.path().join("App.AppImage"), "installed").unwrap();
     set_mode(&path, 0o644).unwrap();
-    let index = build_index(&path, UpdatePlatform::Linux, "x64", dir.path()).unwrap();
+    let index = build_index(&path, UpdatePlatform::Linux, "x64", dir.path())
+        .unwrap()
+        .index;
     let entries = index.entries;
     let installed = dir.path().join("App.AppImage");
     let app = InstalledApp::open(UpdatePlatform::Linux, installed, PathBuf::new());
@@ -579,12 +603,13 @@ fn swaps_pass_paths_as_arguments_not_shell_text() {
         unreachable!();
     };
     let inode = app.inode().to_string();
+    let contents = app.verified_contents().unwrap();
     let executable = "Contents/MacOS/App";
     let expected = [
-        "/bin/sh", "42", target, staged, "darwin", executable, &inode, "relaunch",
+        "/bin/sh", "42", target, staged, "darwin", executable, &inode, &contents, "relaunch",
     ];
-    assert_eq!(args[2..10], os(&expected));
-    assert_eq!(args[10..], flags);
+    assert_eq!(args[2..11], os(&expected));
+    assert_eq!(args[11..], flags);
     #[cfg(unix)]
     {
         let stdin = launcher.stdin.lock().unwrap();
