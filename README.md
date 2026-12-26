@@ -2,7 +2,7 @@
 
 Native Rust controls and workspace tools built directly on [GPUI](https://gpui.rs/).
 The playground hosts shared input and window interactions, clipping and
-gesture fixtures, and a controlled tri-state filter.
+gesture fixtures, a controlled tri-state filter, and tiling and docking workspaces.
 
 ## Run the playground
 
@@ -18,8 +18,11 @@ cargo run --locked -p playground
 - **Clipping & gestures** puts a floating panel inside narrow and scrolling
   parents. Try Escape during a drag and check that only the cancellation is logged.
 - **Tri-state filters** starts with one neutral, one included and one excluded value.
+- **Workspace** has three sections. **Tiles** docks, swaps, tabs, folds and resizes tiles.
+  **Dock** floats, pins and reorders panels, and opens them in their own windows.
+  **Path columns** opens a column for each choice, with breadcrumbs above.
 
-The last page, appearance and note are saved as separate JSON files under
+The last page, appearance, note and dock layout are saved as separate JSON files under
 `cujuju-playground` in the user configuration directory (APPDATA, XDG_CONFIG_HOME
 or the home directory's .config). The event log stays in memory and uses UTC.
 
@@ -43,11 +46,20 @@ call `observe_drag` at construction, capture `escape_drag` before dismissal hand
 and put `drag_target` last in a relative container. Mount `drag_click_guard()` once
 at the window root so releases after unmount cannot activate parent controls.
 
+[`TilingWorkspace`](crates/cujuju-ui/src/tiling/mod.rs) owns a layout tree and draws each tile
+through your closure. Call `start_move` from a header's mouse down, and keep tile content in
+entities you own so moves preserve it. Subscribe to `TilingEvent` to save the layout.
+
+[`Dock`](crates/cujuju-ui/src/dock/mod.rs) holds panels as views, so their state survives
+floating, pinning and separate windows. Change it with `edit` and `configure`. Save `settings()`
+on `DockViewEvent` and hand it back to `restore`. A lazy panel's builder runs inside the dock's
+update, so it must not read the dock.
+
 ## Workspace
 
 - [cujuju-core](crates/cujuju-core/src/lib.rs) holds editing, settings and filter models.
 - [cujuju-ui](crates/cujuju-ui/src/lib.rs) provides GPUI controls, theme tokens and hooks.
-- [cujuju-workspace](crates/cujuju-workspace/src/tab_strip.rs) decides when tab labels fold and reopen.
+- [cujuju-workspace](crates/cujuju-workspace/src/lib.rs) holds the tiling, dock and tab folding models.
 - [playground](playground/src/main.rs) hosts the native demo and GPUI interaction tests.
 
 The [port register](PORT.md) tracks remaining behavior and verification for each source package.
