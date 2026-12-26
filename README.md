@@ -24,8 +24,10 @@ cargo run --locked -p playground
 - **Workspace** has three sections. **Tiles** docks, swaps, tabs, folds and resizes tiles.
   **Dock** floats, pins and reorders panels, and opens them in their own windows.
   **Path columns** opens a column for each choice, with breadcrumbs above.
+- **Surfaces** shows popovers, a context menu, confirmations, tooltips and the menu tint.
+  Open the blurred window to compare desktop blur with the solid fallback.
 
-The last page, appearance, note and dock layout are saved as separate JSON files under
+The last page, appearance, note, dock layout and menu tint are saved as separate JSON files under
 `cujuju-playground` in the user configuration directory (APPDATA, XDG_CONFIG_HOME
 or the home directory's .config). The event log stays in memory and uses UTC.
 
@@ -58,6 +60,11 @@ floating, pinning and separate windows. Change it with `edit` and `configure`. S
 on `DockViewEvent` and hand it back to `restore`. A lazy panel's builder runs inside the dock's
 update, so it must not read the dock. Wrap the window's root element in `track_held_space` so
 holding Space pans a scrolling rail.
+
+[Popovers](crates/cujuju-ui/src/popover.rs), [menus](crates/cujuju-ui/src/context_menu.rs),
+[dialogs](crates/cujuju-ui/src/alert_dialog.rs) and [tooltips](crates/cujuju-ui/src/tooltip.rs)
+draw above clipping parents, close from the front and return focus. Keep each state entity in
+your view. Render dialogs and context menus as children of the root view.
 
 ### App updates
 

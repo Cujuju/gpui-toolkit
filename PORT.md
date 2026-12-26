@@ -27,12 +27,29 @@ Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolki
 
 ## [2. Surfaces and overlays](https://github.com/Cujuju/gpui-toolkit/issues/3)
 
-- [ ] `glass` — panel and menu palettes, adjustable tint, settings controls, blur and opaque fallback.
-- [ ] `glass-menu` — title, header actions, close control and scrollable content.
-- [ ] `anchored-popover` — eight placements, clamping, anchor exclusion, nested ownership and dismissal veto.
-- [ ] `alert-dialog` — Cancel focus, focus containment and return, backdrop immunity and pending confirmation.
-- [ ] `context-menu` — cursor placement, nested hover timing, keyboard navigation, sliders, checks and button rows.
-- [ ] `kv-tooltip` — key/value rows, hover intent, delayed dismissal, anchored placement and stable edge clamping.
+- [x] `glass`: panel and menu palettes, host overrides, readable ink on light and dark tints, five presets, tint sliders and saved values. [Surfaces](crates/cujuju-ui/src/glass.rs), [tint model and tests](crates/cujuju-core/src/glass.rs) and [GPUI tests](crates/cujuju-ui/tests/overlays/glass.rs)
+- [x] `glass`: platform check, request for window blur and opaque fallback. [Surfaces](crates/cujuju-ui/src/glass.rs), [tests](crates/cujuju-ui/tests/overlays/glass.rs) and [live toggle](playground/src/surfaces.rs)
+- [ ] `glass`: confirm by eye that the desktop is blurred behind a window on Windows, macOS and Linux.
+- [x] `glass-menu`: title, long title, header actions, close control, plain surface, pinned content, footer and scrolling body. [Menu shell](crates/cujuju-ui/src/glass.rs) and [tests](crates/cujuju-ui/tests/overlays/glass.rs)
+- [x] `anchored-popover`: eight placements, centering, side anchors, clamping, reserved edges and anchor exclusion. [Popover](crates/cujuju-ui/src/popover.rs), [placement tests](crates/cujuju-core/src/overlay/placement.rs) and [GPUI tests](crates/cujuju-ui/tests/overlays/popover.rs)
+- [x] `anchored-popover`: nested ownership, dismissal veto, focus return, one shown callback per opening, and hiding while the anchor is clipped. [Popover](crates/cujuju-ui/src/popover.rs), [layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/popover.rs)
+- [x] `alert-dialog`: Cancel focus, focus containment and return, accessible name and description, and no pointer or key input reaching the page. [Dialog](crates/cujuju-ui/src/alert_dialog.rs) and [tests](crates/cujuju-ui/tests/overlays/dialog.rs)
+- [x] `alert-dialog`: pending, failed and retried confirmation, and results that arrive after closing. [Dialog](crates/cujuju-ui/src/alert_dialog.rs) and [tests](crates/cujuju-ui/tests/overlays/dialog.rs)
+- [x] `context-menu`: cursor placement, reserved edges, checks, disabled reasons, button rows, sliders, headers and custom rows. [Menu](crates/cujuju-ui/src/context_menu.rs) and [tests](crates/cujuju-ui/tests/overlays/menu.rs)
+- [x] `context-menu`: nested hover timing, diagonal travel, flipped submenus, search and keyboard navigation. [Hover model](crates/cujuju-core/src/overlay/submenu.rs) and [tests](crates/cujuju-ui/tests/overlays/menu.rs)
+- [x] `kv-tooltip`: key/value rows, hover intent, delayed dismissal, keyboard focus, frozen values, anchored placement and stable edge clamping. [Tooltip](crates/cujuju-ui/src/tooltip.rs), [intent model](crates/cujuju-core/src/overlay/hover.rs) and [tests](crates/cujuju-ui/tests/overlays/tooltip.rs)
+
+The [Surfaces page](playground/src/surfaces.rs) ran natively on Windows 11 in the dark and
+light themes with isolated settings. Window captures confirmed nested popovers, a popover
+opened from a clipped list, submenus, search, slider keys, pending, failed and retried
+confirmation, focus return, tooltips and the saved tint. Input was posted to the window as
+messages. The remote session had no visible desktop, so captures show translucent surfaces
+in the blurred window but not the blur itself. macOS and Linux were not run in this phase.
+
+GPUI blurs only what lies behind a window. Menus inside a window are therefore opaque, and
+blur strength and backdrop saturation have no controls, though saved values are kept.
+Surfaces beneath an open dialog are inert, so a press in the dialog does not dismiss them.
+Menus also move with the Up, Down, Home and End keys. Hosts store the tint JSON themselves.
 
 ## [3. Workspace](https://github.com/Cujuju/gpui-toolkit/issues/4)
 
