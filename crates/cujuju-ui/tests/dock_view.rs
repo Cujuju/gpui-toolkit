@@ -1280,3 +1280,344 @@ fn touch_dispatch_on_rails_and_splitters_leaves_mouse_drags_intact(cx: &mut Test
     release(wider, cx);
     assert!(bounds("panel-a", cx).size.width > before);
 }
+
+fn a11y_tree(cx: &mut VisualTestContext) -> serde_json::Value {
+    cx.refresh().unwrap();
+    cx.run_until_parked();
+    let json = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("accessibility tree is active");
+    serde_json::from_str(&json).expect("valid a11y tree json")
+}
+
+fn a11y_nodes<'a>(tree: &'a serde_json::Value, element_id: &str) -> Vec<&'a serde_json::Value> {
+    let target = format!("Name(\"{element_id}\")");
+    tree["nodes"]
+        .as_object()
+        .expect("a11y nodes map")
+        .values()
+        .filter(|node| node["element_id"].as_str() == Some(target.as_str()))
+        .collect()
+}
+
+fn a11y_node<'a>(tree: &'a serde_json::Value, element_id: &str) -> &'a serde_json::Value {
+    let matches = a11y_nodes(tree, element_id);
+    assert_eq!(
+        matches.len(),
+        1,
+        "expected exactly one a11y node for {element_id}, got {}",
+        matches.len()
+    );
+    matches[0]
+}
+
+fn accesskit_id(node: &serde_json::Value) -> String {
+    node["accesskit_id"]
+        .as_str()
+        .expect("node has accesskit_id")
+        .to_owned()
+}
+
+#[gpui::test]
+fn rail_tabs_and_panels_expose_stable_accessibility_semantics(cx: &mut TestAppContext) {
+    let options = DockOptions {
+        policy: OpenPolicy::Single,
+        ..columns()
+    };
+    let (host, cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
+    cx.simulate_accessibility_activation();
+
+    let closed = a11y_tree(cx);
+    let strip = a11y_node(&closed, "rail-strip");
+    assert_eq!(strip["aria"]["role"], "TabList");
+    assert_eq!(strip["aria"]["orientation"], "Vertical");
+    assert_eq!(strip["aria"]["label"], "Panels");
+
+    let tab_a = a11y_node(&closed, "activator-a");
+    let tab_b = a11y_node(&closed, "activator-b");
+    let tab_a_id = accesskit_id(tab_a);
+    let tab_b_id = accesskit_id(tab_b);
+    assert_eq!(tab_a["aria"]["role"], "Tab");
+    assert_eq!(tab_a["aria"]["label"], "Panel a");
+    assert_eq!(tab_a["aria"]["selected"], false);
+    assert!(tab_a["aria"].get("expanded").is_none());
+    assert_eq!(tab_b["aria"]["selected"], false);
+    assert!(a11y_nodes(&closed, "content-a").is_empty());
+    assert!(a11y_nodes(&closed, "content-b").is_empty());
+
+    click("activator-a", cx);
+    let open_a = a11y_tree(cx);
+    let tab_a = a11y_node(&open_a, "activator-a");
+    assert_eq!(accesskit_id(tab_a), tab_a_id);
+    assert_eq!(tab_a["aria"]["selected"], true);
+    assert!(tab_a["aria"].get("expanded").is_none());
+    let panel_a = a11y_node(&open_a, "content-a");
+    let panel_a_id = accesskit_id(panel_a);
+    assert_eq!(panel_a["aria"]["role"], "TabPanel");
+    assert_eq!(panel_a["aria"]["label"], "Panel a");
+    let title_a = a11y_node(&open_a, "title-a");
+    assert_eq!(title_a["aria"]["role"], "Button");
+    assert_eq!(title_a["aria"]["label"], "Panel a");
+    assert_eq!(title_a["aria"]["expanded"], true);
+    assert!(a11y_nodes(&open_a, "content-b").is_empty());
+
+    click("activator-b", cx);
+    let open_b = a11y_tree(cx);
+    assert_eq!(a11y_node(&open_b, "activator-a")["aria"]["selected"], false);
+    assert!(a11y_nodes(&open_b, "content-a").is_empty());
+    let tab_b = a11y_node(&open_b, "activator-b");
+    assert_eq!(accesskit_id(tab_b), tab_b_id);
+    assert_eq!(tab_b["aria"]["selected"], true);
+    assert_eq!(a11y_node(&open_b, "content-b")["aria"]["role"], "TabPanel");
+
+    // Reopening a panel keeps the same AccessKit node ID.
+    click("activator-a", cx);
+    let reopened_a = a11y_tree(cx);
+    assert_eq!(
+        accesskit_id(a11y_node(&reopened_a, "content-a")),
+        panel_a_id
+    );
+
+    // Single policy without a rail divider still keeps a pinned tab selected beside another open tab.
+    edit(&host, cx, |state| state.toggle_pin("a"));
+    click("activator-b", cx);
+    let single_with_pin = a11y_tree(cx);
+    assert_eq!(
+        a11y_node(&single_with_pin, "activator-a")["aria"]["selected"],
+        true
+    );
+    assert_eq!(
+        a11y_node(&single_with_pin, "activator-b")["aria"]["selected"],
+        true
+    );
+    assert_eq!(
+        accesskit_id(a11y_node(&single_with_pin, "content-a")),
+        panel_a_id
+    );
+    assert_eq!(
+        a11y_node(&single_with_pin, "content-b")["aria"]["role"],
+        "TabPanel"
+    );
+    edit(&host, cx, |state| {
+        state.toggle_pin("a");
+        state.set_open("b", false);
+    });
+
+    // Unpinning with a rail divider returns A to the rail while keeping both A and B open.
+    edit(&host, cx, |state| {
+        state.options.rail_divider = Some(true);
+        state.toggle_pin("a");
+    });
+    click("activator-b", cx);
+    edit(&host, cx, |state| state.toggle_pin("a"));
+    let unpinned_with_divider = a11y_tree(cx);
+    assert_eq!(
+        a11y_node(&unpinned_with_divider, "activator-a")["aria"]["selected"],
+        true
+    );
+    assert_eq!(
+        a11y_node(&unpinned_with_divider, "activator-b")["aria"]["selected"],
+        true
+    );
+    edit(&host, cx, |state| {
+        state.options.rail_divider = None;
+        state.set_open("b", false);
+    });
+
+    // Multi policy allows both tabs selected and both panels present.
+    edit(&host, cx, |state| {
+        state.options.policy = OpenPolicy::Multi;
+        state.set_open("b", true);
+    });
+    let multi = a11y_tree(cx);
+    assert_eq!(a11y_node(&multi, "activator-a")["aria"]["selected"], true);
+    assert_eq!(a11y_node(&multi, "activator-b")["aria"]["selected"], true);
+    assert_eq!(a11y_node(&multi, "content-a")["aria"]["role"], "TabPanel");
+    assert_eq!(a11y_node(&multi, "content-b")["aria"]["role"], "TabPanel");
+
+    // Updating panel metadata updates both tab and panel labels with stable IDs.
+    dock(&host, cx).update(cx, |dock, cx| {
+        dock.update_panel(
+            "a",
+            |look| {
+                look.title = "Explorer".into();
+                look.count = Some("3".into());
+                look.badge = Some(Badge::Danger);
+            },
+            cx,
+        );
+    });
+    let updated = a11y_tree(cx);
+    let tab_a = a11y_node(&updated, "activator-a");
+    let panel_a = a11y_node(&updated, "content-a");
+    assert_eq!(accesskit_id(tab_a), tab_a_id);
+    assert_eq!(accesskit_id(panel_a), panel_a_id);
+    assert_eq!(tab_a["aria"]["label"], "Explorer, 3, danger");
+    assert_eq!(panel_a["aria"]["label"], "Explorer");
+
+    // Pinning without auto-hide keeps the rail tab with its pinned label; enabling auto-hide
+    // moves the activator to the column title while keeping the panel node and its ID.
+    edit(&host, cx, |state| state.toggle_pin("a"));
+    let pinned_rail = a11y_tree(cx);
+    let pinned_tab_a = a11y_node(&pinned_rail, "activator-a");
+    assert_eq!(accesskit_id(pinned_tab_a), tab_a_id);
+    assert_eq!(pinned_tab_a["aria"]["label"], "Explorer, 3, danger, pinned");
+    assert_eq!(
+        accesskit_id(a11y_node(&pinned_rail, "content-a")),
+        panel_a_id
+    );
+    edit(&host, cx, |state| state.options.auto_hide = true);
+    let pinned = a11y_tree(cx);
+    assert!(a11y_nodes(&pinned, "activator-a").is_empty());
+    let title_a = a11y_node(&pinned, "title-a");
+    assert_eq!(title_a["aria"]["role"], "Button");
+    assert_eq!(title_a["aria"]["expanded"], true);
+    assert_eq!(title_a["aria"]["label"], "Explorer, 3, danger, pinned");
+    let pinned_panel_a = a11y_node(&pinned, "content-a");
+    assert_eq!(pinned_panel_a["aria"]["role"], "TabPanel");
+    assert_eq!(accesskit_id(pinned_panel_a), panel_a_id);
+
+    // Vertical orientation uses disclosure buttons with expanded state and Region panels.
+    edit(&host, cx, |state| {
+        state.options.orientation = Orientation::Vertical;
+    });
+    let vertical = a11y_tree(cx);
+    let header_a = a11y_node(&vertical, "activator-a");
+    assert_eq!(header_a["aria"]["role"], "Button");
+    assert_eq!(header_a["aria"]["expanded"], true);
+    assert!(header_a["aria"].get("selected").is_none());
+    assert_eq!(a11y_node(&vertical, "content-a")["aria"]["role"], "Region");
+
+    edit(&host, cx, |state| state.set_open("a", false));
+    let vertical_closed = a11y_tree(cx);
+    assert_eq!(
+        a11y_node(&vertical_closed, "activator-a")["aria"]["expanded"],
+        false
+    );
+    assert!(a11y_nodes(&vertical_closed, "content-a").is_empty());
+}
+
+#[gpui::test]
+fn hidden_removed_floated_and_detached_panels_keep_valid_a11y_trees(cx: &mut TestAppContext) {
+    // Overflowed rail tabs disappear behind more-panels while open panels stay valid, and
+    // returning from overflow restores the same AccessKit node ID.
+    let (host, cx) = open(
+        columns(),
+        DockLook::default(),
+        specs(&["a", "b", "c", "d", "e", "f", "g", "h"]),
+        cx,
+    );
+    cx.simulate_resize(size(px(900.), px(900.)));
+    cx.simulate_accessibility_activation();
+    let full_rail = a11y_tree(cx);
+    let tab_h_id = accesskit_id(a11y_node(&full_rail, "activator-h"));
+
+    cx.simulate_resize(size(px(900.), px(160.)));
+    edit(&host, cx, |state| state.set_open("h", true));
+    let overflowed = a11y_tree(cx);
+    assert!(a11y_nodes(&overflowed, "activator-h").is_empty());
+    let more = a11y_node(&overflowed, "more-panels");
+    assert_eq!(more["aria"]["role"], "Button");
+    assert_eq!(more["aria"]["expanded"], false);
+    let panel_h = a11y_node(&overflowed, "content-h");
+    let panel_h_id = accesskit_id(panel_h);
+    assert_eq!(panel_h["aria"]["role"], "TabPanel");
+    assert_eq!(panel_h["aria"]["label"], "Panel h");
+
+    cx.simulate_resize(size(px(900.), px(900.)));
+    let restored_rail = a11y_tree(cx);
+    assert_eq!(
+        accesskit_id(a11y_node(&restored_rail, "activator-h")),
+        tab_h_id
+    );
+    assert_eq!(
+        accesskit_id(a11y_node(&restored_rail, "content-h")),
+        panel_h_id
+    );
+
+    // Removing a panel removes both its rail tab and its panel node.
+    dock(&host, cx).update(cx, |dock, cx| {
+        dock.remove_panel("h", cx);
+        dock.remove_panel("a", cx);
+    });
+    let removed = a11y_tree(cx);
+    assert!(a11y_nodes(&removed, "content-h").is_empty());
+    assert!(a11y_nodes(&removed, "activator-a").is_empty());
+
+    // Floated (flyout) panel exposes Dialog + TabPanel with stable IDs across reopen and clears on Escape.
+    edit(&host, cx, |state| {
+        state.options = floating();
+    });
+    click("activator-b", cx);
+    let floated = a11y_tree(cx);
+    let tab_b = a11y_node(&floated, "activator-b");
+    assert_eq!(tab_b["aria"]["role"], "Tab");
+    assert_eq!(tab_b["aria"]["selected"], true);
+    assert!(tab_b["aria"].get("expanded").is_none());
+    let dialog_b = a11y_node(&floated, "flyout-b");
+    let dialog_b_id = accesskit_id(dialog_b);
+    assert_eq!(dialog_b["aria"]["role"], "Dialog");
+    assert_eq!(dialog_b["aria"]["label"], "Panel b");
+    let panel_b = a11y_node(&floated, "content-b");
+    let flyout_panel_b_id = accesskit_id(panel_b);
+    assert_eq!(panel_b["aria"]["role"], "TabPanel");
+    assert_eq!(panel_b["aria"]["label"], "Panel b");
+
+    press("escape", cx);
+    let dismissed = a11y_tree(cx);
+    assert_eq!(
+        a11y_node(&dismissed, "activator-b")["aria"]["selected"],
+        false
+    );
+    assert!(a11y_nodes(&dismissed, "flyout-b").is_empty());
+    assert!(a11y_nodes(&dismissed, "content-b").is_empty());
+
+    click("activator-b", cx);
+    let refloated = a11y_tree(cx);
+    assert_eq!(accesskit_id(a11y_node(&refloated, "flyout-b")), dialog_b_id);
+    assert_eq!(
+        accesskit_id(a11y_node(&refloated, "content-b")),
+        flyout_panel_b_id
+    );
+    press("escape", cx);
+
+    // Detached panel leaves no duplicate TabPanel in the main window and exposes a Region in its own window.
+    edit(&host, cx, |state| {
+        state.options = columns();
+        state.set_open("b", true);
+    });
+    let docked = a11y_tree(cx);
+    let docked_b_id = accesskit_id(a11y_node(&docked, "content-b"));
+
+    click("detach-b", cx);
+    let main_detached = a11y_tree(cx);
+    assert_eq!(
+        a11y_node(&main_detached, "activator-b")["aria"]["selected"],
+        true
+    );
+    assert!(a11y_nodes(&main_detached, "content-b").is_empty());
+    let attach = a11y_node(&main_detached, "attach-b");
+    assert_eq!(attach["aria"]["role"], "Button");
+    assert_eq!(attach["aria"]["label"], "Dock this panel");
+
+    let windows = cx.windows();
+    assert_eq!(windows.len(), 2);
+    let detached_window = windows
+        .into_iter()
+        .find(|window| *window != cx.window_handle())
+        .expect("detached window");
+    let mut detached_cx = VisualTestContext::from_window(detached_window, cx);
+    detached_cx.simulate_accessibility_activation();
+    let detached_tree = a11y_tree(&mut detached_cx);
+    let detached_content = a11y_node(&detached_tree, "detached-content");
+    assert_eq!(detached_content["aria"]["role"], "Region");
+    assert_eq!(detached_content["aria"]["label"], "Panel b");
+
+    // Redocking restores content-b in the main window with the same stable AccessKit node ID.
+    click("detach-b", cx);
+    let redocked = a11y_tree(cx);
+    let panel_b = a11y_node(&redocked, "content-b");
+    assert_eq!(panel_b["aria"]["role"], "TabPanel");
+    assert_eq!(panel_b["aria"]["label"], "Panel b");
+    assert_eq!(accesskit_id(panel_b), docked_b_id);
+}

@@ -121,6 +121,8 @@ impl Dock {
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector)
             .role(Role::Button)
+            .aria_expanded(true)
+            .aria_label(self.spoken_label(id))
             .flex()
             .flex_1()
             .min_w_0()

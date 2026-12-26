@@ -63,8 +63,20 @@ second contacts on tiles, dividers, rails and splitters leave mouse drags and cl
 intact. A Debian X11 (`Xvfb`) probe and [dock_view](crates/cujuju-ui/tests/dock_view.rs) confirmed
 GPUI 0.3.0 X11 repeats report `is_held: false`: without reactivation a spent Space stays spent,
 while a repeat after deactivation and reactivation re-arms panning and lets release click the
-focused control. Hosts draw peeking content from the tile's `peek` box. Full macOS and Linux
-desktop runs remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
+focused control. Hosts draw peeking content from the tile's `peek` box. GPUI accessibility tree
+tests in [dock_view.rs](crates/cujuju-ui/tests/dock_view.rs) verify via
+`Window::debug_a11y_tree_json()` stable AccessKit IDs, spoken labels, `TabList`, `Tab` (`selected`
+without `expanded`), `TabPanel` and `Region` nodes, column title buttons, overflowed and removed
+panels, floated flyout dialogs, and detached window regions. The rail `TabList` also sets AccessKit
+`multiselectable` via `A11ySubtreeBuilder::parent_node()` whenever multiple rail tabs can be
+selected concurrently (`OpenPolicy::Multi`, multiple open rail tabs, or pinnable tabs without a
+rail divider), though GPUI 0.3.0's debug JSON serializer omits `multiselectable`. Native `controls`
+relations from rail tabs to real panel nodes remain blocked by GPUI 0.3.0
+(`GlobalElementId::accesskit_node_id` and `A11ySubtreeBuilder::parent_id` are private,
+`StatefulInteractiveElement` has no `aria_controls`, rail prepaint precedes trailing columns and
+deferred flyouts, and `repair_tree_update` does not prune dangling `controls` targets) and stay
+tracked in [#19](https://github.com/Cujuju/gpui-toolkit/issues/19). Full macOS and Linux desktop
+runs remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
 
 ## [4. Controls and flyouts](https://github.com/Cujuju/gpui-toolkit/issues/5)
 

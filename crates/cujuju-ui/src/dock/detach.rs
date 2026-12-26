@@ -6,8 +6,8 @@ use crate::tiling::{length, number};
 use cujuju_workspace::dock::WindowGeometry;
 use gpui::{
     AnyView, App, AppContext, Bounds, Context, DisplayId, FocusHandle, IntoElement, KeyDownEvent,
-    Pixels, Render, ScrollHandle, SharedString, Subscription, WeakEntity, Window, WindowBounds,
-    WindowHandle, WindowOptions, div, point, prelude::*, size,
+    Pixels, Render, Role, ScrollHandle, SharedString, Subscription, WeakEntity, Window,
+    WindowBounds, WindowHandle, WindowOptions, div, point, prelude::*, size,
 };
 
 pub(super) struct Detached {
@@ -59,6 +59,10 @@ impl Render for DetachedPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme(cx);
         let selector = format!("detached-{}", self.id);
+        let title = self
+            .dock
+            .read_with(cx, |dock, _| dock.title(&self.id))
+            .unwrap_or_else(|_| self.id.clone().into());
         div()
             .debug_selector(move || selector)
             .track_focus(&self.focus)
@@ -83,6 +87,8 @@ impl Render for DetachedPanel {
             .child(
                 div()
                     .id("detached-content")
+                    .role(Role::Region)
+                    .aria_label(title)
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -304,7 +310,10 @@ impl Dock {
         if let Some(handle) = self.detached.get(id).and_then(|detached| detached.window) {
             cx.defer(move |cx| {
                 handle
-                    .update(cx, |_, window, _| window.set_window_title(&title))
+                    .update(cx, |_, window, cx| {
+                        window.set_window_title(&title);
+                        cx.notify();
+                    })
                     .ok();
             });
         }
