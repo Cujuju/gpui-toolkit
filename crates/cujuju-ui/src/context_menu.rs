@@ -1,0 +1,1242 @@
+//! A menu opened at a point, with submenus, sliders, checks and button rows.
+
+use crate::{
+    glass::{GlassMenuPalette, glass_menu, host_palette, menu_palette},
+    hooks::floating_bounds,
+    input::TextInput,
+    layer::{
+        Layer, LayerKind, Overlay, extent, floating, overlay_probe, position, rect, watch_escape,
+    },
+    slider::slider,
+    theme::theme,
+};
+use cujuju_core::overlay::{
+    PointerSample, SubmenuHover, place_at_point, place_submenu, submenu_max_height,
+};
+use gpui::{
+    AnyElement, App, Bounds, ClickEvent, Context, DispatchPhase, ElementId, Entity, FocusHandle,
+    Focusable, Hsla, KeyDownEvent, MouseMoveEvent, Pixels, Point, Role, ScrollHandle, SharedString,
+    Stateful, Subscription, Task, WeakEntity, Window, canvas, div, prelude::*, px,
+};
+use std::{collections::HashMap, ops::RangeInclusive, rc::Rc};
+
+const MARGIN: f32 = 4.;
+const MIN_WIDTH: f32 = 160.;
+const ROW_PADDING_X: f32 = 12.;
+const ROW_PADDING_Y: f32 = 5.;
+const ICON_WIDTH: f32 = 16.;
+const CHECK_WIDTH: f32 = 14.;
+const DISABLED_OPACITY: f32 = 0.45;
+
+type Action = Rc<dyn Fn(&mut Window, &mut App)>;
+type Icon = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
+type Flag = Rc<dyn Fn(&App) -> bool>;
+type RenderRow = Rc<dyn Fn(&CustomRow, &mut Window, &mut App) -> AnyElement>;
+type RenderHeader = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+#[derive(Clone)]
+pub struct MenuItem {
+    label: SharedString,
+    on_click: Action,
+    danger: bool,
+    disabled: bool,
+    disabled_reason: Option<SharedString>,
+    icon: Option<Icon>,
+    keep_open: bool,
+    when: Option<Flag>,
+    checked: Option<Flag>,
+    shortcut: Option<SharedString>,
+}
+
+impl MenuItem {
+    pub fn new(
+        label: impl Into<SharedString>,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            on_click: Rc::new(on_click),
+            danger: false,
+            disabled: false,
+            disabled_reason: None,
+            icon: None,
+            keep_open: false,
+            when: None,
+            checked: None,
+            shortcut: None,
+        }
+    }
+
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Explains why a disabled item is unavailable, on hover and to screen readers.
+    pub fn disabled_reason(mut self, reason: impl Into<SharedString>) -> Self {
+        self.disabled_reason = Some(reason.into());
+        self
+    }
+
+    /// Built on every render, so an icon can follow state. Return `None` to omit it.
+    pub fn icon(
+        mut self,
+        icon: impl Fn(&mut Window, &mut App) -> Option<AnyElement> + 'static,
+    ) -> Self {
+        self.icon = Some(Rc::new(icon));
+        self
+    }
+
+    /// Leaves the menu open after a click.
+    pub fn keep_open(mut self) -> Self {
+        self.keep_open = true;
+        self
+    }
+
+    /// Hides the item while this returns false.
+    pub fn when(mut self, when: impl Fn(&App) -> bool + 'static) -> Self {
+        self.when = Some(Rc::new(when));
+        self
+    }
+
+    /// Shows a check mark while this returns true and keeps its space otherwise.
+    pub fn checked(mut self, checked: impl Fn(&App) -> bool + 'static) -> Self {
+        self.checked = Some(Rc::new(checked));
+        self
+    }
+
+    /// A hint at the right of the row. The host binds the key.
+    pub fn shortcut(mut self, shortcut: impl Into<SharedString>) -> Self {
+        self.shortcut = Some(shortcut.into());
+        self
+    }
+}
+
+#[derive(Clone)]
+pub struct MenuSlider {
+    label: SharedString,
+    range: RangeInclusive<f32>,
+    step: f32,
+    unit: SharedString,
+    value: Rc<dyn Fn(&App) -> f32>,
+    on_change: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    when: Option<Flag>,
+}
+
+impl MenuSlider {
+    pub fn new(
+        label: impl Into<SharedString>,
+        range: RangeInclusive<f32>,
+        value: impl Fn(&App) -> f32 + 'static,
+        on_change: impl Fn(f32, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            range,
+            step: 1.,
+            unit: SharedString::default(),
+            value: Rc::new(value),
+            on_change: Rc::new(on_change),
+            when: None,
+        }
+    }
+
+    pub fn step(mut self, step: f32) -> Self {
+        self.step = step;
+        self
+    }
+
+    pub fn unit(mut self, unit: impl Into<SharedString>) -> Self {
+        self.unit = unit.into();
+        self
+    }
+
+    pub fn when(mut self, when: impl Fn(&App) -> bool + 'static) -> Self {
+        self.when = Some(Rc::new(when));
+        self
+    }
+}
+
+#[derive(Clone)]
+pub struct Submenu {
+    label: SharedString,
+    icon: Option<Icon>,
+    entries: Rc<[MenuEntry]>,
+    searchable: bool,
+    disabled: bool,
+}
+
+impl Submenu {
+    pub fn new(
+        label: impl Into<SharedString>,
+        entries: impl IntoIterator<Item = MenuEntry>,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            icon: None,
+            entries: entries.into_iter().collect(),
+            searchable: false,
+            disabled: false,
+        }
+    }
+
+    pub fn icon(
+        mut self,
+        icon: impl Fn(&mut Window, &mut App) -> Option<AnyElement> + 'static,
+    ) -> Self {
+        self.icon = Some(Rc::new(icon));
+        self
+    }
+
+    /// Limits the height and adds a search field.
+    pub fn searchable(mut self) -> Self {
+        self.searchable = true;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+#[derive(Clone)]
+pub struct MenuButton {
+    label: SharedString,
+    on_click: Action,
+    disabled: bool,
+    icon: Option<Icon>,
+}
+
+impl MenuButton {
+    pub fn new(
+        label: impl Into<SharedString>,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            on_click: Rc::new(on_click),
+            disabled: false,
+            icon: None,
+        }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn icon(
+        mut self,
+        icon: impl Fn(&mut Window, &mut App) -> Option<AnyElement> + 'static,
+    ) -> Self {
+        self.icon = Some(Rc::new(icon));
+        self
+    }
+}
+
+#[derive(Clone)]
+pub enum MenuEntry {
+    Item(MenuItem),
+    Divider,
+    Slider(MenuSlider),
+    Submenu(Submenu),
+    /// Buttons side by side. Pressing one closes the menu.
+    Buttons(Vec<MenuButton>),
+    /// Host content, which may place a trigger for its own submenu.
+    Custom {
+        render: RenderRow,
+        submenu: Option<Submenu>,
+    },
+}
+
+impl MenuEntry {
+    pub fn custom(
+        render: impl Fn(&CustomRow, &mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        Self::Custom {
+            render: Rc::new(render),
+            submenu: None,
+        }
+    }
+
+    /// `render` places the trigger with `CustomRow::submenu_trigger`.
+    pub fn custom_with_submenu(
+        submenu: Submenu,
+        render: impl Fn(&CustomRow, &mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        Self::Custom {
+            render: Rc::new(render),
+            submenu: Some(submenu),
+        }
+    }
+
+    fn visible(&self, cx: &App) -> bool {
+        let when = match self {
+            Self::Item(item) => &item.when,
+            Self::Slider(slider) => &slider.when,
+            _ => &None,
+        };
+        when.as_ref().is_none_or(|when| when(cx))
+    }
+
+    /// Search keeps entries without a label because it cannot judge them.
+    fn matches(&self, query: &str) -> bool {
+        let label = match self {
+            Self::Divider => return false,
+            Self::Item(item) => &item.label,
+            Self::Slider(slider) => &slider.label,
+            Self::Submenu(submenu) => &submenu.label,
+            Self::Buttons(_) | Self::Custom { .. } => return true,
+        };
+        label.to_lowercase().contains(query)
+    }
+
+    fn submenu(&self) -> Option<&Submenu> {
+        match self {
+            Self::Submenu(submenu) => Some(submenu),
+            Self::Custom { submenu, .. } => submenu.as_ref(),
+            _ => None,
+        }
+    }
+}
+
+impl From<MenuItem> for MenuEntry {
+    fn from(item: MenuItem) -> Self {
+        Self::Item(item)
+    }
+}
+
+impl From<MenuSlider> for MenuEntry {
+    fn from(slider: MenuSlider) -> Self {
+        Self::Slider(slider)
+    }
+}
+
+impl From<Submenu> for MenuEntry {
+    fn from(submenu: Submenu) -> Self {
+        Self::Submenu(submenu)
+    }
+}
+
+#[derive(Clone)]
+pub struct ContextMenuOptions {
+    entries: Rc<[MenuEntry]>,
+    header: Option<RenderHeader>,
+    min_width: Pixels,
+    solid: bool,
+    on_close: Option<Action>,
+}
+
+impl ContextMenuOptions {
+    pub fn new(entries: impl IntoIterator<Item = MenuEntry>) -> Self {
+        Self {
+            entries: entries.into_iter().collect(),
+            header: None,
+            min_width: px(MIN_WIDTH),
+            solid: false,
+            on_close: None,
+        }
+    }
+
+    /// Host content above the entries.
+    pub fn header(
+        mut self,
+        header: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        self.header = Some(Rc::new(header));
+        self
+    }
+
+    pub fn min_width(mut self, width: Pixels) -> Self {
+        self.min_width = width;
+        self
+    }
+
+    /// Uses the host surface instead of the menu tint. Submenus follow.
+    pub fn solid(mut self) -> Self {
+        self.solid = true;
+        self
+    }
+
+    /// Runs after the menu closes for any reason.
+    pub fn on_close(mut self, listener: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_close = Some(Rc::new(listener));
+        self
+    }
+}
+
+/// A focusable control: its entry, then its place within a button row.
+type Stop = (usize, usize);
+
+/// The root menu or one open submenu.
+struct Level {
+    entries: Rc<[MenuEntry]>,
+    search: Option<Entity<TextInput>>,
+    scroll: ScrollHandle,
+    /// Scroll position when this level's submenu opened.
+    submenu_scroll: Point<Pixels>,
+    hover: SubmenuHover,
+    bounds: Option<Bounds<Pixels>>,
+    triggers: HashMap<usize, Bounds<Pixels>>,
+    stops: HashMap<Stop, FocusHandle>,
+    _search_changed: Option<Subscription>,
+}
+
+impl Level {
+    fn new(entries: Rc<[MenuEntry]>) -> Self {
+        Self {
+            entries,
+            search: None,
+            scroll: ScrollHandle::new(),
+            submenu_scroll: Point::default(),
+            hover: SubmenuHover::default(),
+            bounds: None,
+            triggers: HashMap::new(),
+            stops: HashMap::new(),
+            _search_changed: None,
+        }
+    }
+
+    fn shown(&self, cx: &App) -> Vec<usize> {
+        let query = self
+            .search
+            .as_ref()
+            .map(|input| input.read(cx).text().trim().to_lowercase())
+            .unwrap_or_default();
+        (0..self.entries.len())
+            .filter(|&row| {
+                let entry = &self.entries[row];
+                entry.visible(cx) && (query.is_empty() || entry.matches(&query))
+            })
+            .collect()
+    }
+
+    /// Enabled controls from top to bottom.
+    fn enabled_stops(&self, cx: &App) -> Vec<Stop> {
+        let mut stops = Vec::new();
+        for row in self.shown(cx) {
+            match &self.entries[row] {
+                MenuEntry::Item(item) if !item.disabled => stops.push((row, 0)),
+                MenuEntry::Slider(_) => stops.push((row, 0)),
+                MenuEntry::Buttons(buttons) => stops.extend(
+                    (0..buttons.len())
+                        .filter(|&index| !buttons[index].disabled)
+                        .map(|index| (row, index)),
+                ),
+                entry if entry.submenu().is_some_and(|submenu| !submenu.disabled) => {
+                    stops.push((row, 0));
+                }
+                _ => {}
+            }
+        }
+        stops
+    }
+}
+
+/// Render this entity inside the root view. It draws only while open.
+pub struct ContextMenu {
+    layer: Layer,
+    focus: FocusHandle,
+    options: ContextMenuOptions,
+    position: Point<Pixels>,
+    levels: Vec<Level>,
+    timer: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl ContextMenu {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let subscriptions = Vec::from(watch_escape(cx));
+        Self {
+            layer: Layer::new(LayerKind::Panel, window, cx),
+            focus: cx.focus_handle(),
+            options: ContextMenuOptions::new([]),
+            position: Point::default(),
+            levels: Vec::new(),
+            timer: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.layer.is_open()
+    }
+
+    /// Opens at a window position, or replaces the entries and position of an open menu.
+    pub fn open(
+        &mut self,
+        position: Point<Pixels>,
+        options: ContextMenuOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.levels = vec![Level::new(options.entries.clone())];
+        self.options = options;
+        self.position = position;
+        self.timer = None;
+        self.layer.open(window, cx);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Moves an open menu. Its submenus close.
+    pub fn move_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.position != position {
+            self.position = position;
+            self.set_submenu(0, None, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_open() {
+            return;
+        }
+        self.levels.clear();
+        self.timer = None;
+        self.layer.close();
+        self.layer.restore_focus(&self.focus, window, cx);
+        if let Some(on_close) = self.options.on_close.clone() {
+            window.defer(cx, move |window, cx| on_close(window, cx));
+        }
+        cx.notify();
+    }
+
+    fn stop(&mut self, level: usize, stop: Stop, cx: &mut Context<Self>) -> Option<FocusHandle> {
+        let level = self.levels.get_mut(level)?;
+        let handle = level.stops.entry(stop);
+        Some(
+            handle
+                .or_insert_with(|| cx.focus_handle().tab_stop(true))
+                .clone(),
+        )
+    }
+
+    fn set_submenu(&mut self, level: usize, row: Option<usize>, cx: &mut Context<Self>) {
+        if let Some(menu) = self.levels.get_mut(level) {
+            menu.hover.set(row);
+            self.sync_levels(level, cx);
+        }
+    }
+
+    /// Rebuilds the levels below `level` when its open submenu has changed.
+    fn sync_levels(&mut self, level: usize, cx: &mut Context<Self>) {
+        let Some(menu) = self.levels.get(level) else {
+            return;
+        };
+        let submenu = menu
+            .hover
+            .active()
+            .and_then(|row| menu.entries.get(row)?.submenu().cloned());
+        let current = self.levels.get(level + 1).map(|child| &child.entries);
+        let unchanged = match (&submenu, current) {
+            (Some(submenu), Some(current)) => Rc::ptr_eq(&submenu.entries, current),
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
+        self.levels.truncate(level + 1);
+        if let Some(submenu) = submenu {
+            let offset = self.levels[level].scroll.offset();
+            self.levels[level].submenu_scroll = offset;
+            let mut child = Level::new(submenu.entries);
+            if submenu.searchable {
+                let input = cx.new(|cx| TextInput::new("", cx));
+                child._search_changed = Some(cx.observe(&input, |_, _, cx| cx.notify()));
+                child.search = Some(input);
+            }
+            self.levels.push(child);
+        }
+        cx.notify();
+    }
+
+    fn open_submenu(
+        &mut self,
+        level: usize,
+        row: usize,
+        keyboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_submenu(level, Some(row), cx);
+        let Some(child) = self.levels.get(level + 1) else {
+            return;
+        };
+        if let Some(search) = &child.search {
+            let focus = search.focus_handle(cx);
+            window.focus(&focus, cx);
+        } else if keyboard && let Some(&first) = child.enabled_stops(cx).first() {
+            self.focus_stop(level + 1, first, window, cx);
+        }
+    }
+
+    fn focus_stop(
+        &mut self,
+        level: usize,
+        stop: Stop,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(focus) = self.stop(level, stop, cx) {
+            window.focus(&focus, cx);
+            let shown = self.levels[level].shown(cx);
+            if let Some(item) = shown.iter().position(|row| *row == stop.0) {
+                self.levels[level].scroll.scroll_to_item(item);
+            }
+            cx.notify();
+        }
+    }
+
+    fn pointer_moved(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.layer.is_inert(cx) {
+            return;
+        }
+        let point = event.position;
+        let owned = self.layer.is_uncovered(point, cx);
+        let over = self
+            .levels
+            .iter()
+            .rposition(|level| owned && level.bounds.is_some_and(|b| b.contains(&point)));
+        let now = cx.background_executor().now();
+        for index in 0..self.levels.len() {
+            let Some(level) = self.levels.get(index) else {
+                break;
+            };
+            let enabled = level.enabled_stops(cx);
+            let trigger = level
+                .triggers
+                .iter()
+                .find(|(row, bounds)| {
+                    over == Some(index) && bounds.contains(&point) && enabled.contains(&(**row, 0))
+                })
+                .map(|(row, _)| *row);
+            let flyout = self.levels.get(index + 1).and_then(|child| child.bounds);
+            let sample = PointerSample {
+                position: (point.x.into(), point.y.into()),
+                trigger,
+                over_menu: over == Some(index),
+                over_flyout: over.is_some_and(|over| over > index),
+                flyout: flyout.map(rect),
+                now,
+            };
+            let before = level.hover.active();
+            self.levels[index].hover.pointer_moved(sample);
+            let after = self.levels[index].hover.active();
+            self.sync_levels(index, cx);
+            if after != before
+                && let Some(search) = self
+                    .levels
+                    .get(index + 1)
+                    .and_then(|child| child.search.clone())
+            {
+                let focus = search.focus_handle(cx);
+                window.focus(&focus, cx);
+            }
+        }
+        self.schedule_aim(window, cx);
+    }
+
+    /// Wakes when the pointer has rested too long on the way to a submenu.
+    fn schedule_aim(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let deadline = self
+            .levels
+            .iter()
+            .filter_map(|level| level.hover.deadline())
+            .min();
+        self.timer = deadline.map(|deadline| {
+            let wait = deadline.saturating_duration_since(cx.background_executor().now());
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update_in(cx, |this, window, cx| {
+                    let now = cx.background_executor().now();
+                    for index in 0..this.levels.len() {
+                        if let Some(level) = this.levels.get_mut(index) {
+                            level.hover.tick(now);
+                            this.sync_levels(index, cx);
+                        }
+                    }
+                    this.schedule_aim(window, cx);
+                })
+                .ok();
+            })
+        });
+    }
+
+    /// The deepest level that holds focus, or the root menu.
+    fn focused_level(&self, window: &Window, cx: &App) -> usize {
+        self.levels
+            .iter()
+            .rposition(|level| {
+                level.stops.values().any(|focus| focus.is_focused(window))
+                    || level
+                        .search
+                        .as_ref()
+                        .is_some_and(|input| input.focus_handle(cx).is_focused(window))
+            })
+            .unwrap_or_default()
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let index = self.focused_level(window, cx);
+        let Some(level) = self.levels.get(index) else {
+            return;
+        };
+        let stops = level.enabled_stops(cx);
+        let current = stops.iter().position(|stop| {
+            level
+                .stops
+                .get(stop)
+                .is_some_and(|focus| focus.is_focused(window))
+        });
+        let searching = level
+            .search
+            .as_ref()
+            .is_some_and(|input| input.focus_handle(cx).is_focused(window));
+        let last = stops.len().checked_sub(1);
+        let next = match event.keystroke.key.as_str() {
+            "down" => current.map_or(Some(0), |at| Some((at + 1) % stops.len())),
+            "up" => current.map_or(last, |at| at.checked_sub(1).or(last)),
+            "home" if !searching => Some(0),
+            "end" if !searching => last,
+            "right" if !searching => {
+                let row = current.map(|at| stops[at].0);
+                let opens = row.filter(|row| level.entries[*row].submenu().is_some());
+                if let Some(row) = opens {
+                    self.open_submenu(index, row, true, window, cx);
+                    cx.stop_propagation();
+                }
+                return;
+            }
+            "left" if !searching && index > 0 => {
+                let parent = index - 1;
+                let row = self.levels[parent].hover.active();
+                self.set_submenu(parent, None, cx);
+                if let Some(row) = row {
+                    self.focus_stop(parent, (row, 0), window, cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
+            _ => return,
+        };
+        cx.stop_propagation();
+        if let Some(stop) = next.and_then(|next| stops.get(next)) {
+            self.focus_stop(index, *stop, window, cx);
+        }
+    }
+
+    fn activate(
+        this: &Entity<Self>,
+        action: &Action,
+        keep: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        action(window, cx);
+        this.update(cx, |menu, cx| {
+            if keep {
+                cx.notify();
+            } else {
+                menu.close(window, cx);
+            }
+        });
+    }
+}
+
+impl Focusable for ContextMenu {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Overlay for ContextMenu {
+    fn layer(&self) -> &Layer {
+        &self.layer
+    }
+
+    fn focus_scopes(&self) -> Vec<FocusHandle> {
+        vec![self.focus.clone()]
+    }
+
+    fn escape(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
+        this.update(cx, |menu, cx| menu.close(window, cx));
+    }
+}
+
+/// Lets host content open a submenu from inside a custom row.
+pub struct CustomRow {
+    menu: WeakEntity<ContextMenu>,
+    level: usize,
+    row: usize,
+    submenu: Option<Submenu>,
+    open: bool,
+    focus: Option<FocusHandle>,
+    palette: GlassMenuPalette,
+}
+
+impl CustomRow {
+    /// Wraps `content` in the row's submenu trigger. Use it at most once per row.
+    pub fn submenu_trigger(&self, content: impl IntoElement) -> AnyElement {
+        let (Some(submenu), Some(focus)) = (&self.submenu, &self.focus) else {
+            return content.into_any_element();
+        };
+        submenu_trigger(
+            self.menu.clone(),
+            self.level,
+            self.row,
+            submenu,
+            self.open,
+            focus,
+            self.palette,
+        )
+        .child(content)
+        .into_any_element()
+    }
+}
+
+fn row_base(
+    id: impl Into<ElementId>,
+    palette: GlassMenuPalette,
+    disabled: bool,
+) -> Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
+        .px(px(ROW_PADDING_X))
+        .py(px(ROW_PADDING_Y))
+        .map(|row| {
+            if disabled {
+                row.opacity(DISABLED_OPACITY)
+            } else {
+                row.cursor_pointer()
+                    .hover(move |style| style.bg(palette.surface_raised))
+                    .focus(move |style| style.bg(palette.surface_raised))
+            }
+        })
+}
+
+fn submenu_trigger(
+    menu: WeakEntity<ContextMenu>,
+    level: usize,
+    row: usize,
+    submenu: &Submenu,
+    open: bool,
+    focus: &FocusHandle,
+    palette: GlassMenuPalette,
+) -> Stateful<gpui::Div> {
+    let measured = menu.clone();
+    row_base(("submenu", row), palette, submenu.disabled)
+        .relative()
+        .role(Role::MenuItem)
+        .aria_label(submenu.label.clone())
+        .aria_expanded(open)
+        .when(open, |trigger| trigger.bg(palette.surface_raised))
+        .when(!submenu.disabled, |trigger| {
+            trigger
+                .track_focus(focus)
+                .on_click(move |event: &ClickEvent, window, cx| {
+                    // Opening a submenu is not a click on the host row around it.
+                    cx.stop_propagation();
+                    let keyboard = matches!(event, ClickEvent::Keyboard(_));
+                    menu.update(cx, |menu, cx| {
+                        menu.open_submenu(level, row, keyboard, window, cx);
+                    })
+                    .ok();
+                })
+        })
+        .child(overlay_probe(move |bounds, _, cx| {
+            measured
+                .update(cx, |menu, _| {
+                    if let Some(level) = menu.levels.get_mut(level) {
+                        level.triggers.insert(row, bounds);
+                    }
+                })
+                .ok();
+        }))
+}
+
+fn icon_slot(icon: AnyElement) -> impl IntoElement {
+    div()
+        .flex_none()
+        .w(px(ICON_WIDTH))
+        .flex()
+        .justify_center()
+        .child(icon)
+}
+
+impl ContextMenu {
+    fn palette(&self, cx: &App) -> GlassMenuPalette {
+        if self.options.solid {
+            host_palette(cx)
+        } else {
+            menu_palette(cx)
+        }
+    }
+
+    fn render_entry(
+        &mut self,
+        level: usize,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = self.palette(cx);
+        let this = cx.entity();
+        let entry = self.levels[level].entries[row].clone();
+        let open = self.levels[level].hover.active() == Some(row);
+        match entry {
+            MenuEntry::Divider => div()
+                .my_1()
+                .h(px(1.))
+                .flex_none()
+                .bg(palette.border)
+                .into_any_element(),
+            MenuEntry::Item(item) => {
+                let danger: Hsla = theme(cx).red.into();
+                let icon = item.icon.as_ref().and_then(|icon| icon(window, cx));
+                let checked = item.checked.as_ref().map(|checked| checked(cx));
+                let focus = self.stop(level, (row, 0), cx);
+                let reason = item.disabled_reason.clone().filter(|_| item.disabled);
+                let label = item.label.clone();
+                let selector = label.clone();
+                let (action, keep) = (item.on_click.clone(), item.keep_open);
+                let content = row_base(("item", row), palette, item.disabled)
+                    .debug_selector(move || format!("menu-{selector}"))
+                    .role(if checked.is_some() {
+                        Role::MenuItemCheckBox
+                    } else {
+                        Role::MenuItem
+                    })
+                    .aria_label(label.clone())
+                    .when_some(checked, |item, checked| item.aria_toggled(checked.into()))
+                    .when_some(item.shortcut.clone(), |item, keys| {
+                        item.aria_keyshortcuts(keys)
+                    })
+                    .when_some(reason.clone(), |item, reason| item.aria_description(reason))
+                    .when(item.danger, |item| item.text_color(danger))
+                    .when(!item.disabled, |item| {
+                        item.when_some(focus, |item, focus| item.track_focus(&focus))
+                            .on_click(move |_, window, cx| {
+                                Self::activate(&this, &action, keep, window, cx);
+                            })
+                    })
+                    .children(icon.map(icon_slot))
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .children(item.shortcut.clone().map(|keys| {
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(palette.text_muted)
+                            .child(keys)
+                    }))
+                    .children(checked.map(|checked| {
+                        div()
+                            .flex_none()
+                            .w(px(CHECK_WIDTH))
+                            .when(checked, |slot| slot.child("✓"))
+                    }));
+                match reason {
+                    Some(reason) => content
+                        .tooltip(move |_, cx| cx.new(|_| Reason(reason.clone())).into())
+                        .into_any_element(),
+                    None => content.into_any_element(),
+                }
+            }
+            MenuEntry::Slider(item) => {
+                let value = (item.value)(cx);
+                let focus = self
+                    .stop(level, (row, 0), cx)
+                    .unwrap_or_else(|| cx.focus_handle());
+                let menu_focus = self.focus.clone();
+                let on_change = item.on_change.clone();
+                let control = slider(
+                    ("control", row),
+                    item.label.clone(),
+                    value,
+                    item.range.clone(),
+                    move |value, window, cx| {
+                        on_change(value, window, cx);
+                        this.update(cx, |_, cx| cx.notify());
+                    },
+                )
+                .step(item.step)
+                .without_vertical_keys()
+                .track_focus(&focus);
+                let selector = item.label.clone();
+                div()
+                    .id(("slider", row))
+                    .debug_selector(move || format!("menu-{selector}"))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px(px(ROW_PADDING_X))
+                    .py(px(ROW_PADDING_Y))
+                    // Arrow keys adjust the slider under the pointer without a click.
+                    .on_hover(move |hovered, window, cx| {
+                        if *hovered {
+                            window.focus(&focus, cx);
+                        } else if focus.is_focused(window) {
+                            window.focus(&menu_focus, cx);
+                        }
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .gap_4()
+                            .child(item.label.clone())
+                            .child(
+                                div()
+                                    .text_color(palette.text_secondary)
+                                    .child(format!("{value}{}", item.unit)),
+                            ),
+                    )
+                    .child(control)
+                    .into_any_element()
+            }
+            MenuEntry::Submenu(submenu) => {
+                let Some(focus) = self.stop(level, (row, 0), cx) else {
+                    return div().into_any_element();
+                };
+                let icon = submenu.icon.as_ref().and_then(|icon| icon(window, cx));
+                let selector = submenu.label.clone();
+                submenu_trigger(
+                    this.downgrade(),
+                    level,
+                    row,
+                    &submenu,
+                    open,
+                    &focus,
+                    palette,
+                )
+                .debug_selector(move || format!("menu-{selector}"))
+                .children(icon.map(icon_slot))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(submenu.label.clone()),
+                )
+                .child(div().flex_none().text_color(palette.text_muted).child("›"))
+                .into_any_element()
+            }
+            MenuEntry::Buttons(buttons) => {
+                let buttons: Vec<_> = buttons
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, button)| {
+                        let focus = self.stop(level, (row, index), cx);
+                        let icon = button.icon.as_ref().and_then(|icon| icon(window, cx));
+                        let (this, action) = (this.clone(), button.on_click.clone());
+                        let selector = button.label.clone();
+                        row_base(("button", index), palette, button.disabled)
+                            .debug_selector(move || format!("menu-{selector}"))
+                            .role(Role::MenuItem)
+                            .aria_label(button.label.clone())
+                            .flex_1()
+                            .justify_center()
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(palette.border)
+                            .when(!button.disabled, |item| {
+                                item.when_some(focus, |item, focus| item.track_focus(&focus))
+                                    .on_click(move |_, window, cx| {
+                                        Self::activate(&this, &action, false, window, cx);
+                                    })
+                            })
+                            .children(icon.map(icon_slot))
+                            .child(button.label)
+                    })
+                    .collect();
+                div()
+                    .id(("buttons", row))
+                    .flex()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .children(buttons)
+                    .into_any_element()
+            }
+            MenuEntry::Custom { render, submenu } => {
+                let focus = submenu
+                    .as_ref()
+                    .and_then(|_| self.stop(level, (row, 0), cx));
+                let custom = CustomRow {
+                    menu: this.downgrade(),
+                    level,
+                    row,
+                    submenu,
+                    open,
+                    focus,
+                    palette,
+                };
+                div()
+                    .id(("custom", row))
+                    .child(render(&custom, window, cx))
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn render_level(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = self.palette(cx);
+        let bounds = floating_bounds(window, cx);
+        let rows = self.levels[index].shown(cx);
+        self.levels[index].triggers.clear();
+        let entries: Vec<_> = rows
+            .into_iter()
+            .map(|row| self.render_entry(index, row, window, cx))
+            .collect();
+        let level = &self.levels[index];
+        let search = level.search.clone();
+        let empty = entries.is_empty() && search.is_some();
+        let header = self
+            .options
+            .header
+            .clone()
+            .filter(|_| index == 0)
+            .map(|header| header(window, cx));
+
+        let list = glass_menu(("menu", index))
+            .when(self.options.solid, |menu| menu.plain())
+            .track_scroll(&self.levels[index].scroll)
+            .when_some(header, |menu, header| menu.title_element(header))
+            .when_some(search, |menu, search| {
+                menu.pinned(div().p_2().bg(palette.chrome_bg).child(search))
+            })
+            .children(entries)
+            .when(empty, |menu| {
+                menu.child(
+                    div()
+                        .px(px(ROW_PADDING_X))
+                        .py(px(ROW_PADDING_Y))
+                        .text_color(palette.text_muted)
+                        .child("No matches"),
+                )
+            });
+        let max_height =
+            submenu_max_height(rect(bounds), MARGIN, self.levels[index].search.is_some());
+        let (this, pressed) = (cx.entity(), cx.weak_entity());
+        let panel = div()
+            .id(("level", index))
+            .debug_selector(move || format!("menu-level-{index}"))
+            .role(Role::Menu)
+            .flex()
+            .flex_col()
+            .min_w(self.options.min_width)
+            .max_w((bounds.size.width - px(MARGIN * 2.)).max(px(0.)))
+            .max_h(px(max_height))
+            .child(list);
+
+        let position_at = self.position;
+        let level_panel = floating(&self.layer, panel, move |measured, window, cx| {
+            let bounds = rect(floating_bounds(window, cx));
+            let size = extent(measured);
+            this.update(cx, |menu, _| {
+                let origin = if index == 0 {
+                    let point = (position_at.x.into(), position_at.y.into());
+                    place_at_point(point, size, bounds, MARGIN)
+                } else {
+                    let parent = menu.levels.get(index - 1)?;
+                    let trigger = parent.triggers.get(&parent.hover.active()?)?;
+                    let parent = rect(parent.bounds?);
+                    place_submenu(trigger.top().into(), parent, size, bounds, MARGIN)
+                };
+                let origin = position(origin);
+                menu.levels.get_mut(index)?.bounds = Some(Bounds::new(origin, measured));
+                Some(origin)
+            })
+        });
+        let level_panel = level_panel.part(index);
+        if index > 0 {
+            return level_panel.into_any_element();
+        }
+        level_panel
+            .on_outside_press(move |_, window, cx| {
+                pressed.update(cx, |menu, cx| menu.close(window, cx)).ok();
+            })
+            .into_any_element()
+    }
+}
+
+struct Reason(SharedString);
+
+impl Render for Reason {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme(cx);
+        div()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.surface)
+            .text_color(palette.text)
+            .text_xs()
+            .child(self.0.clone())
+    }
+}
+
+impl Render for ContextMenu {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.is_open() {
+            return div().absolute().into_any_element();
+        }
+        // A flyout beside a row that has scrolled away would point at the wrong entry.
+        let scrolled = self.levels.iter().position(|level| {
+            level.hover.active().is_some() && level.scroll.offset() != level.submenu_scroll
+        });
+        if let Some(level) = scrolled {
+            self.set_submenu(level, None, cx);
+        }
+        let levels: Vec<_> = (0..self.levels.len())
+            .map(|index| self.render_level(index, window, cx))
+            .collect();
+        let this = cx.entity();
+        let watch = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        this.update(cx, |menu, cx| menu.pointer_moved(event, window, cx));
+                    }
+                });
+            },
+        )
+        .absolute();
+        // Deferred levels keep this node as their parent, so focus in any of them is inside it.
+        div()
+            .absolute()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|menu, event, window, cx| {
+                menu.key_down(event, window, cx);
+            }))
+            .children(levels)
+            .child(watch)
+            .into_any_element()
+    }
+}

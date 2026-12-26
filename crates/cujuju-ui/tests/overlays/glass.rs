@@ -1,0 +1,177 @@
+use crate::*;
+use cujuju_core::glass::{MenuTintKnobs, MenuTintPreset};
+use cujuju_ui::{
+    glass::{
+        GlassBackdrop, GlassMenuOverrides, GlassStyle, glass_menu, menu_palette, menu_tint_section,
+        set_window_blur, window_blur_supported,
+    },
+    slider::slider,
+};
+
+const HEADER: &str = "glass-menu-header";
+const CLOSE: &str = "glass-menu-close";
+
+#[gpui::test]
+fn the_header_appears_only_when_it_has_something_to_show(cx: &mut TestAppContext) {
+    let cases: [(&str, fn() -> cujuju_ui::glass::GlassMenu, bool); 5] = [
+        ("nothing", || glass_menu("menu"), false),
+        ("empty title", || glass_menu("menu").title(""), false),
+        ("title", || glass_menu("menu").title("Filters"), true),
+        ("action", || glass_menu("menu").header_action(div()), true),
+        ("close", || glass_menu("menu").on_close(|_, _| {}), true),
+    ];
+    for (name, menu, expected) in cases {
+        let mut cx = cx.new_app();
+        let (_, _, cx) = host(&mut cx, |_, _| (), move |_, _, _| menu());
+        assert_eq!(cx.shows(HEADER), expected, "{name}");
+    }
+}
+
+#[gpui::test]
+fn a_long_title_leaves_room_for_the_controls(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let (closed, _, cx) = host(
+        cx,
+        |_, _| log.clone(),
+        |closed, _, _| {
+            let closed = closed.clone();
+            place(100., 100., 200., 150.).flex().flex_col().child(
+                glass_menu("menu")
+                    .title("A title far too long for a menu this narrow to hold")
+                    .header_action(div().debug_selector(|| "action".into()).size(px(20.)))
+                    .on_close(move |_, _| note(&closed, "closed"))
+                    .children((0..20).map(|_| div().h(px(30.)).flex_none()))
+                    .footer(div().debug_selector(|| "footer".into()).h(px(20.))),
+            )
+        },
+    );
+    let (action, close) = (cx.bounds("action"), cx.bounds(CLOSE));
+    assert!(action.right() <= close.left() && close.right() <= px(300.));
+    assert!(cx.bounds(HEADER).size.height < px(50.));
+    // The body scrolls, so the footer stays in view.
+    assert!(cx.bounds("footer").bottom() <= px(250.));
+    cx.click_on(CLOSE);
+    assert_eq!(taken(&closed), ["closed"]);
+}
+
+#[gpui::test]
+fn ink_stays_readable_on_light_and_dark_tints(cx: &mut TestAppContext) {
+    let (_, _, cx) = host(cx, |_, _| (), |_, _, _| div());
+    cx.update(|_, cx| {
+        let ink = |darken: f32, cx: &mut App| {
+            let knobs = MenuTintKnobs {
+                darken,
+                alpha: 100.,
+                ..GlassStyle::current(cx).knobs
+            };
+            let overrides = GlassMenuOverrides::default();
+            GlassStyle { knobs, overrides }.apply(cx);
+            menu_palette(cx).text.l
+        };
+        assert_eq!(ink(95., cx), 1.);
+        let light = cujuju_ui::theme::Theme {
+            surface: gpui::rgb(0xffffff),
+            ..cujuju_ui::theme::theme(cx)
+        };
+        cx.set_global(light);
+        assert_eq!(ink(0., cx), 0.);
+
+        let custom = GlassMenuOverrides {
+            text: Some(gpui::red()),
+            ..Default::default()
+        };
+        let knobs = GlassStyle::current(cx).knobs;
+        GlassStyle {
+            knobs,
+            overrides: custom,
+        }
+        .apply(cx);
+        assert_eq!(menu_palette(cx).text, gpui::red());
+    });
+}
+
+#[gpui::test]
+fn blur_falls_back_to_an_opaque_backdrop(cx: &mut TestAppContext) {
+    let (_, _, cx) = host(cx, |_, _| (), |_, _, _| div());
+    cx.update(|window, _| {
+        assert_eq!(set_window_blur(false, window), GlassBackdrop::Opaque);
+        let expected = if window_blur_supported() {
+            GlassBackdrop::WindowBlur
+        } else {
+            GlassBackdrop::Opaque
+        };
+        assert_eq!(set_window_blur(true, window), expected);
+    });
+}
+
+#[gpui::test]
+fn presets_and_sliders_change_the_shared_tint(cx: &mut TestAppContext) {
+    let changes = Rc::new(RefCell::new(Vec::<MenuTintKnobs>::new()));
+    let (changes, _, cx) = host(
+        cx,
+        |_, _| changes.clone(),
+        |changes, _, _| {
+            let changes = changes.clone();
+            div()
+                .w(px(400.))
+                .child(menu_tint_section(move |knobs, _, _| {
+                    changes.borrow_mut().push(knobs)
+                }))
+        },
+    );
+    for preset in MenuTintPreset::ALL {
+        cx.click_on(preset.name());
+        let knobs = cx.update(|_, cx| GlassStyle::current(cx).knobs);
+        assert_eq!(knobs, preset.knobs());
+        assert_eq!(changes.borrow().last(), Some(&knobs));
+    }
+}
+
+#[gpui::test]
+fn a_slider_follows_presses_drags_and_keys(cx: &mut TestAppContext) {
+    let ((value, focus), view, cx) = host(
+        cx,
+        |_, cx| (Rc::new(RefCell::new(0.5_f32)), cx.focus_handle()),
+        |(value, focus), window, _| {
+            let write = value.clone();
+            let _ = window;
+            place(100., 100., 214., 20.).child(
+                slider(
+                    "size",
+                    "Size",
+                    *value.borrow(),
+                    0. ..=2.,
+                    move |next, window, _| {
+                        *write.borrow_mut() = next;
+                        window.refresh();
+                    },
+                )
+                .step(0.1)
+                .track_focus(focus),
+            )
+        },
+    );
+    let _ = view;
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_down(at(207., 110.), left, Modifiers::default());
+    assert_eq!(*value.borrow(), 1.);
+    cx.simulate_mouse_move(at(600., 400.), left, Modifiers::default());
+    assert_eq!(*value.borrow(), 2.);
+    cx.simulate_mouse_up(at(600., 400.), left, Modifiers::default());
+    cx.move_to(110., 110.);
+    assert_eq!(*value.borrow(), 2.);
+    assert!(cx.has_focus(&focus));
+    for (key, expected) in [
+        ("right", 2.),
+        ("left", 1.9),
+        ("down", 1.8),
+        ("up", 1.9),
+        ("home", 0.),
+        ("end", 2.),
+    ] {
+        cx.simulate_keystrokes(key);
+        assert_eq!(*value.borrow(), expected, "{key}");
+    }
+    let tree = cx.accessible();
+    assert!(tree.contains("slider") && tree.contains("Size"), "{tree}");
+}
