@@ -24,6 +24,7 @@ mod sync;
 mod updater;
 mod verify;
 mod version;
+mod windows_guard;
 
 pub use error::{Error, Result};
 pub use feed::{Request, Response, Transport, UpdateChannel};

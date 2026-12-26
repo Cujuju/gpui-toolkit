@@ -41,8 +41,19 @@ struct DryRun(Mutex<Vec<String>>);
 impl DryRun {
     fn record(&self, program: &Path, args: &[OsString]) -> io::Result<()> {
         let name = program.file_name().unwrap_or_default();
-        let words = std::iter::once(name).chain(args.iter().map(OsString::as_os_str));
-        let words: Vec<_> = words.map(|word| word.to_string_lossy()).collect();
+        let mut words = vec![name.to_string_lossy().into_owned()];
+        let mut iter = args.iter();
+        while let Some(arg) = iter.next() {
+            let text = arg.to_string_lossy();
+            if text == "-EncodedCommand" {
+                words.push(text.into_owned());
+                if iter.next().is_some() {
+                    words.push("<windows-update-guard>".into());
+                }
+            } else {
+                words.push(text.into_owned());
+            }
+        }
         self.0.lock().unwrap().push(words.join(" "));
         Ok(())
     }

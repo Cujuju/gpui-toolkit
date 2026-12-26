@@ -108,7 +108,11 @@ impl Fixture {
             host: Host {
                 platform: Some(UpdatePlatform::Win32),
                 arch: "x64".into(),
-                exe: dir.path().join("App.exe"),
+                exe: {
+                    let exe = dir.path().join("App.exe");
+                    fs::write(&exe, "installed 0.1.0").unwrap();
+                    exe
+                },
                 appimage: None,
             },
         };
@@ -148,6 +152,14 @@ impl Fixture {
     }
     fn launches(&self) -> Vec<(PathBuf, Vec<OsString>)> {
         self.world.launches.lock().unwrap().clone()
+    }
+    fn launched_installer(&self, index: usize) -> (PathBuf, String) {
+        let launches = self.launches();
+        let payload = crate::windows_guard::decode_guard_payload(&launches[index].1);
+        (
+            PathBuf::from(payload["staged"].as_str().unwrap()),
+            payload["installer_args"].as_str().unwrap().into(),
+        )
     }
     fn statuses(&self) -> Vec<UpdateStatus> {
         let events = self.events.try_iter();
@@ -213,8 +225,11 @@ fn an_update_is_found_downloaded_staged_and_installed_with_a_relaunch() {
     );
     f.updater.quit_and_install();
     assert_eq!(*f.world.quits.lock().unwrap(), 1);
-    let args = ["--updated", "/S", "--force-run"].map(OsString::from);
-    assert_eq!(f.launches(), [(f.staged("0.2.0"), args.to_vec())]);
+    assert_eq!(f.launches().len(), 1);
+    assert_eq!(
+        f.launched_installer(0),
+        (f.staged("0.2.0"), "--updated /S --force-run".into())
+    );
 }
 
 #[test]
@@ -239,14 +254,17 @@ fn a_plain_quit_installs_only_when_enabled_or_armed() {
     f.updater.check();
     f.world.install_on_quit.store(true, Ordering::Relaxed);
     f.updater.handle_quit();
-    let silent = ["--updated", "/S"].map(OsString::from).to_vec();
-    assert_eq!(f.launches(), [(f.staged("0.2.0"), silent)]);
+    assert_eq!(f.launches().len(), 1);
+    assert_eq!(
+        f.launched_installer(0),
+        (f.staged("0.2.0"), "--updated /S".into())
+    );
 
     let f = Fixture::new().automatic();
     f.updater.check();
     f.updater.install_on_quit(true);
     f.updater.handle_quit();
-    assert_eq!(f.launches()[0].1.last().unwrap(), "--force-run");
+    assert_eq!(f.launched_installer(0).1, "--updated /S --force-run");
 }
 
 #[test]
@@ -378,7 +396,7 @@ fn a_ready_event_means_cleanup_is_over_and_a_new_check_can_start() {
     f.updater.check();
     follower.join().unwrap();
     f.updater.quit_and_install();
-    assert_eq!(fs::read(&f.launches()[0].0).unwrap(), b"0.7.0");
+    assert_eq!(fs::read(f.launched_installer(0).0).unwrap(), b"0.7.0");
 }
 
 #[test]
@@ -409,7 +427,7 @@ fn unchanged_and_replaced_builds_never_interrupt_readiness() {
     let slots = fs::read_dir(f.dir.path().join("updates")).unwrap();
     assert_eq!(slots.count(), 1, "replaced builds are removed");
     f.updater.quit_and_install();
-    assert_eq!(fs::read(&f.launches()[0].0).unwrap(), b"fifth");
+    assert_eq!(fs::read(f.launched_installer(0).0).unwrap(), b"fifth");
 }
 
 #[test]
@@ -429,7 +447,10 @@ fn a_failed_refresh_keeps_the_previous_install() {
         f.updater.check();
         assert_eq!(f.updater.status(), ready("0.3.0", true));
         f.updater.quit_and_install();
-        assert_eq!(fs::read(&f.launches()[0].0).unwrap(), b"nightly build");
+        assert_eq!(
+            fs::read(f.launched_installer(0).0).unwrap(),
+            b"nightly build"
+        );
     }
 }
 
@@ -450,7 +471,10 @@ fn quitting_during_a_refresh_installs_the_previous_build() {
     });
     f.updater.check();
     assert_eq!(f.launches().len(), 1);
-    assert_eq!(fs::read(&f.launches()[0].0).unwrap(), b"nightly build");
+    assert_eq!(
+        fs::read(f.launched_installer(0).0).unwrap(),
+        b"nightly build"
+    );
     assert_eq!(f.updater.status(), ready("0.3.0", true));
 }
 

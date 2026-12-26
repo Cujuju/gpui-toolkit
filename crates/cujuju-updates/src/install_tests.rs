@@ -19,9 +19,11 @@ fn host(platform: UpdatePlatform, exe: impl Into<PathBuf>) -> Host {
 #[test]
 fn each_platform_finds_what_it_replaces() {
     let dir = tempfile::tempdir().unwrap();
-    let windows = host(UpdatePlatform::Win32, dir.path().join("App.exe"));
+    let exe = dir.path().join("App.exe");
+    fs::write(&exe, "installed app").unwrap();
+    let windows = host(UpdatePlatform::Win32, &exe);
     let target = install_target(&windows, "App").unwrap();
-    assert!(matches!(target, InstallTarget::Installer));
+    assert!(matches!(target, InstallTarget::Installer(_)));
     let seed = dir.path().join(WINDOWS_SEED_NAME);
     assert_eq!(seeds(&target, &windows), [seed]);
 
@@ -46,7 +48,7 @@ fn each_platform_finds_what_it_replaces() {
     };
     let target = install_target(&linux, "App").unwrap();
     assert_eq!(seeds(&target, &linux), [image]);
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2, "probe files");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3, "probe files");
 }
 
 #[test]
@@ -129,9 +131,6 @@ fn unsupported_installs_say_what_to_do() {
 #[derive(Default)]
 struct FakeLauncher {
     fail_start: Option<i32>,
-    fail_elevated: Option<i32>,
-    /// Overwrites the staged file while the first start fails.
-    tamper: Option<PathBuf>,
     launches: Mutex<Vec<(bool, PathBuf, Vec<OsString>)>>,
     stdin: Mutex<Option<File>>,
 }
@@ -154,14 +153,11 @@ impl Launcher for FakeLauncher {
     fn start(&self, program: &Path, args: &[OsString], stdin: Option<File>) -> io::Result<()> {
         self.record(false, program, args);
         *self.stdin.lock().unwrap() = stdin;
-        if let Some(path) = &self.tamper {
-            fs::write(path, "changed installer")?;
-        }
         result(self.fail_start)
     }
     fn start_elevated(&self, program: &Path, args: &[OsString]) -> io::Result<()> {
         self.record(true, program, args);
-        result(self.fail_elevated)
+        Ok(())
     }
 }
 
@@ -169,17 +165,20 @@ const PID: u32 = 42;
 
 fn installer(bytes: &[u8]) -> (TempDir, StagedUpdate) {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("App.exe");
+    let installed_exe = dir.path().join("installed").join("App.exe");
+    fs::create_dir_all(installed_exe.parent().unwrap()).unwrap();
+    fs::write(&installed_exe, b"installed-1.0.0").unwrap();
+    let path = dir.path().join("App-Setup.exe");
     fs::write(&path, bytes).unwrap();
     let entries = vec![IndexEntry::File {
-        path: "App.exe".into(),
+        path: "App-Setup.exe".into(),
         mode: EXECUTABLE_MODE,
         size: bytes.len() as u64,
         sha512: hash::sha512(bytes),
         chunks: Vec::new(),
     }];
     let rebuilt = RebuiltUpdate { path, entries };
-    let target = InstallTarget::Installer;
+    let target = InstallTarget::Installer(WindowsInstall::open(installed_exe).unwrap().into());
     (dir, StagedUpdate { rebuilt, target })
 }
 
@@ -194,70 +193,90 @@ fn installers_run_silently_and_forward_flags_only_when_relaunching() {
     let flags = os(&["--user-data-dir=C:\\User profile"]);
     apply(&update, dir.path(), Some(&flags), PID, &launcher).unwrap();
     apply(&update, dir.path(), None, PID, &launcher).unwrap();
-    let path = update.rebuilt.path.clone();
-    let relaunch = [
-        "--updated",
-        "/S",
-        "--force-run",
-        "--user-data-dir=C:\\User profile",
-    ];
+    let launches = launcher.launches.lock().unwrap();
+    assert_eq!(launches.len(), 2);
+    assert_eq!(launches[0].1, powershell_path());
+    let first = crate::windows_guard::decode_guard_payload(&launches[0].2);
+    let second = crate::windows_guard::decode_guard_payload(&launches[1].2);
+    assert_eq!(first["pid"], PID);
+    assert_eq!(first["staged"], update.rebuilt.path.to_str().unwrap());
     assert_eq!(
-        *launcher.launches.lock().unwrap(),
-        [
-            (false, path.clone(), os(&relaunch)),
-            (false, path, os(&["--updated", "/S"])),
-        ]
+        first["installer_args"],
+        "--updated /S --force-run \"--user-data-dir=C:\\User profile\""
     );
+    assert_eq!(second["installer_args"], "--updated /S");
 }
 
 #[test]
-fn a_per_machine_installer_retries_with_elevation() {
-    let (dir, update) = installer(b"installer");
-    let launcher = FakeLauncher {
-        fail_start: Some(ELEVATION_REQUIRED),
-        ..Default::default()
-    };
-    apply(&update, dir.path(), None, PID, &launcher).unwrap();
-    let args = os(&["--updated", "/S"]);
-    let path = update.rebuilt.path.clone();
-    let expected = [(false, path.clone(), args.clone()), (true, path, args)];
-    assert_eq!(*launcher.launches.lock().unwrap(), expected);
-}
-
-#[test]
-fn failed_and_declined_launches_are_reported() {
+fn failed_guard_launch_is_reported() {
     const NOT_FOUND: i32 = 2;
-    const DECLINED: i32 = 1223;
     let (dir, update) = installer(b"installer");
-    let cases = [
-        (NOT_FOUND, None, NOT_FOUND, 1),
-        (ELEVATION_REQUIRED, Some(DECLINED), DECLINED, 2),
-    ];
-    for (start, elevated, expected, launches) in cases {
-        let launcher = FakeLauncher {
-            fail_start: Some(start),
-            fail_elevated: elevated,
-            ..Default::default()
-        };
-        let Err(Error::Io(error)) = apply(&update, dir.path(), None, PID, &launcher) else {
-            panic!("the launch must fail");
-        };
-        assert_eq!(error.raw_os_error(), Some(expected));
-        assert_eq!(launcher.count(), launches);
-    }
+    let launcher = FakeLauncher {
+        fail_start: Some(NOT_FOUND),
+        ..Default::default()
+    };
+    let Err(Error::Io(error)) = apply(&update, dir.path(), None, PID, &launcher) else {
+        panic!("the launch must fail");
+    };
+    assert_eq!(error.raw_os_error(), Some(NOT_FOUND));
+    assert_eq!(launcher.count(), 1);
 }
 
 #[test]
-fn installers_are_rechecked_before_each_launch() {
-    let (dir, update) = installer(b"installer");
-    let launcher = FakeLauncher {
-        fail_start: Some(ELEVATION_REQUIRED),
-        tamper: Some(update.rebuilt.path.clone()),
-        ..Default::default()
-    };
+fn windows_install_changed_before_shutdown_never_starts_queued_installer() {
+    // 1. Installed exe replaced with a newer version before shutdown.
+    let (dir, update) = installer(b"older-installer");
+    let installed_exe = dir.path().join("installed").join("App.exe");
+    let launcher = FakeLauncher::default();
+    fs::write(&installed_exe, b"manual-2.0.0").unwrap();
     let error = apply(&update, dir.path(), None, PID, &launcher).unwrap_err();
-    assert!(error.to_string().contains("signed index"));
-    assert_eq!(launcher.count(), 1, "no elevated launch");
+    assert!(error.to_string().contains("changed while"), "{error}");
+    assert_eq!(launcher.count(), 0);
+
+    // 2. Installed exe deleted or replaced with a directory before shutdown.
+    let (dir, update) = installer(b"older-installer");
+    let installed_exe = dir.path().join("installed").join("App.exe");
+    fs::remove_file(&installed_exe).unwrap();
+    assert!(apply(&update, dir.path(), None, PID, &launcher).is_err());
+    fs::create_dir(&installed_exe).unwrap();
+    assert!(apply(&update, dir.path(), None, PID, &launcher).is_err());
+    assert_eq!(launcher.count(), 0);
+
+    // 3. update-seed.bin appears, changes, or is removed before shutdown.
+    let (dir, update) = installer(b"older-installer");
+    let seed = dir.path().join("installed").join(WINDOWS_SEED_NAME);
+    fs::write(&seed, b"manual-2.0.0-seed").unwrap();
+    let error = apply(&update, dir.path(), None, PID, &launcher).unwrap_err();
+    assert!(error.to_string().contains("changed while"), "{error}");
+    assert_eq!(launcher.count(), 0);
+
+    // 4. Snapshot taken with seed present refuses modified or removed seed.
+    let dir = tempfile::tempdir().unwrap();
+    let installed_dir = dir.path().join("installed");
+    fs::create_dir_all(&installed_dir).unwrap();
+    let exe = installed_dir.join("App.exe");
+    let seed = installed_dir.join(WINDOWS_SEED_NAME);
+    fs::write(&exe, b"installed-1.0.0").unwrap();
+    fs::write(&seed, b"seed-1.0.0").unwrap();
+    let target = InstallTarget::Installer(WindowsInstall::open(exe).unwrap().into());
+    let path = dir.path().join("App-Setup.exe");
+    fs::write(&path, b"older-installer").unwrap();
+    let entries = vec![IndexEntry::File {
+        path: "App-Setup.exe".into(),
+        mode: EXECUTABLE_MODE,
+        size: b"older-installer".len() as u64,
+        sha512: hash::sha512(b"older-installer"),
+        chunks: Vec::new(),
+    }];
+    let update = StagedUpdate {
+        rebuilt: RebuiltUpdate { path, entries },
+        target,
+    };
+    fs::write(&seed, b"seed-2.0.0").unwrap();
+    assert!(apply(&update, dir.path(), None, PID, &launcher).is_err());
+    fs::remove_file(&seed).unwrap();
+    assert!(apply(&update, dir.path(), None, PID, &launcher).is_err());
+    assert_eq!(launcher.count(), 0);
 }
 
 #[test]

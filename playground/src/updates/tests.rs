@@ -72,7 +72,10 @@ fn a_damaged_download_recovers_and_installs_as_a_dry_run(cx: &mut TestAppContext
         let Stage::Quit { command } = &page.stage else {
             panic!("no installer command");
         };
-        assert!(command.ends_with("--updated /S --force-run"), "{command}");
+        assert!(
+            command.contains("-EncodedCommand <windows-update-guard>"),
+            "{command}"
+        );
     });
     assert!(!folder.parent().unwrap().exists(), "demo files remain");
     click("restart", cx);

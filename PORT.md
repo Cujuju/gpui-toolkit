@@ -138,7 +138,7 @@ Other platforms and physical IME testing remain in [phase 8](https://github.com/
 - [x] `electron-updates` — stable and nightly channels, signed manifests, missing architectures, malformed feeds and server failures. [Feed](crates/cujuju-updates/src/feed.rs), [manifest](crates/cujuju-updates/src/manifest.rs) and [feed tests](crates/cujuju-updates/src/feed_tests.rs)
 - [x] `electron-updates` — content-defined chunks, seeds from the installed app, coalesced ranges, hash checks and rejected traversal. [Index](crates/cujuju-updates/src/index.rs), [sync](crates/cujuju-updates/src/sync.rs), [sync tests](crates/cujuju-updates/src/sync_tests.rs) and [upstream golden files](crates/cujuju-updates/tests/fixtures/upstream)
 - [x] `electron-updates` — automatic and manual downloads, scheduled checks after sleep, channel switches mid-operation, two staging slots, a ready update kept through failed refreshes and one-line errors. [Updater](crates/cujuju-updates/src/updater.rs), [schedule](crates/cujuju-updates/src/schedule.rs) and [lifecycle tests](crates/cujuju-updates/src/updater_tests.rs)
-- [x] `electron-updates` — staged contents rechecked before each launch, elevated retry on Windows, refusal of translocated, unbundled and unwritable installs, swaps that replace only the app that was running, rollback and relaunch. Bundle versions, executables and identifiers come from the top-level XML or binary plist entries. [Install](crates/cujuju-updates/src/install.rs), [identity](crates/cujuju-updates/src/installed.rs), [swap](crates/cujuju-updates/src/swap.rs), [install tests](crates/cujuju-updates/src/install_tests.rs) and [swap tests](crates/cujuju-updates/src/swap_tests.rs)
+- [x] `electron-updates` — staged contents rechecked before each launch, guarded Windows handoff and elevated retry, refusal of translocated, unbundled and unwritable installs, swaps that replace only the app that was running, rollback and relaunch. Bundle versions, executables and identifiers come from the top-level XML or binary plist entries. [Install](crates/cujuju-updates/src/install.rs), [identity](crates/cujuju-updates/src/installed.rs), [swap](crates/cujuju-updates/src/swap.rs), [Windows guard](crates/cujuju-updates/src/windows_guard.rs), [install tests](crates/cujuju-updates/src/install_tests.rs), [swap tests](crates/cujuju-updates/src/swap_tests.rs) and [Windows guard tests](crates/cujuju-updates/src/windows_guard_tests.rs)
 - [x] `electron-updates` — key generation, signing, per-OS nightly uploads with the manifest last, retry that skips identical files, uploads that never replace a file even when publishers overlap, one command per output folder, refusal of files repackaged after signing, refused drafts, promotion only after checking the published manifests and indexes as an app would, and dry runs. [Release tool](crates/cujuju-updates/src/release/mod.rs) and [release tests](crates/cujuju-updates/src/release/tests.rs)
 - [x] `electron-updates` — packaged Linux Type 2 AppImage update and relaunch, atomic exchange where supported, and journaled recovery from interrupted Unix swaps. [Swap](crates/cujuju-updates/src/swap.rs), [recovery](crates/cujuju-updates/src/recovery.rs) and [recovery tests](crates/cujuju-updates/src/recovery_tests.rs)
 - [ ] `electron-updates` — a real UAC prompt, NSIS updates, Developer ID and notarized Gatekeeper acceptance, and OS-triggered App Translocation.
@@ -154,11 +154,27 @@ rebuilt a macOS and a Windows release made by an earlier build of the Rust tool,
 software Vulkan.
 On Windows the native page rejected a damaged download, recovered and showed its installer command.
 Two capture runs in separate processes wrote identical files without showing a window.
+Windows 11 runs of the [Windows guard tests](crates/cujuju-updates/src/windows_guard_tests.rs)
+exercised the real `SystemLauncher` (`CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`),
+`powershell.exe` handoff guard and disposable compiled `.exe` installers on temporary fixtures:
+changed installs before shutdown and competing installs during handoff (including replacement
+during staged hashing) refused queued older installers, per-user runs updated `App.exe` and
+`update-seed.bin` so the next cycle downloaded only changed chunks, simulated 740 retries in
+`powershell.exe` rechecked before elevation and exited with code `1223` on simulated UAC
+cancellation (leaving the installed app untouched; the detached guard runs after quit so the
+updater process does not receive that exit code), and switching from nightly to stable dropped
+staged nightlies.
 
-The host supplies HTTPS, so proxies and certificates follow the app. `ShellExecuteEx` replaces
-Electron's elevate.exe and reports a declined prompt. The swap script takes paths as arguments
-instead of quoted text.
+The host supplies HTTPS, so proxies and certificates follow the app. `ShellExecuteEx` (and
+`Verb = 'runas'` in the Windows handoff guard) replaces Electron's elevate.exe; on a declined
+prompt `ShellExecuteEx` fails with `GetLastError` `1223` (`ERROR_CANCELLED`) and the detached
+handoff guard exits with code `1223`.
+The swap script takes paths as arguments instead of quoted text, and the Windows guard passes its
+paths and digests as base64 JSON inside `-EncodedCommand`.
 
+On Windows the updater records the installed executable and `update-seed.bin` state when it is
+created, checks them before launching the handoff guard, and rechecks them together with the
+staged installer after the quitting process exits and again before any elevated retry.
 On macOS and Linux the updater records the installed app when it is created and holds it open until
 the swap ends. An app that was replaced since then stays, even with the same identifier. So does a
 bundle whose executable or Info.plist was rewritten. If the running bundle has an identifier, the
@@ -179,7 +195,9 @@ recovery verification is coordinated on macOS under [#24](https://github.com/Cuj
 Known limits: a process running as the user can change files between the last check and the rename or
 launch. On filesystems or platforms without atomic exchange, a crash between the two renames leaves
 the old app in its recorded `.old.*` folder until `recover_interrupted_swap` runs. On Windows a
-manual reinstall that closes the app can be followed by an older staged installer. On macOS the
+competing installer that only writes after the guard's final check and installer launch can still
+race the launched installer; real NSIS packaging (`makensis` is not installed on the test host) and
+interactive UAC prompts remain tracked in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24). On macOS the
 helper always starts a new copy, because LaunchServices can still pick the one that just quit. An app
 that allows only one copy must check for another when it starts.
 
