@@ -1259,7 +1259,6 @@ dependencies = [
 name = "cujuju-ui"
 version = "0.1.0"
 dependencies = [
- "accesskit",
  "cujuju-core",
  "cujuju-patterns",
  "cujuju-workspace",

@@ -3,11 +3,11 @@ use super::metrics::{CRUMB_MAX_WIDTH, RADIUS, Surfaces};
 use super::parts::hint;
 use super::view::Dock;
 use crate::theme::theme;
-use accesskit::AriaCurrent;
 use cujuju_workspace::dock::{CrumbRun, elide_crumbs};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
-    Role, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
+    Role, SharedString, Stateful, Subscription, Window, accesskit::AriaCurrent, div, prelude::*,
+    px,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
