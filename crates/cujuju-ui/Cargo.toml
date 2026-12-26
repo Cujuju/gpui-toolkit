@@ -7,6 +7,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+accesskit.workspace = true
 cujuju-core = { path = "../cujuju-core" }
 cujuju-patterns = { path = "../cujuju-patterns" }
 cujuju-workspace = { path = "../cujuju-workspace" }

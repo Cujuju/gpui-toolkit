@@ -8,6 +8,7 @@ license = "MIT"
 repository = "https://github.com/Cujuju/gpui-toolkit"
 
 [workspace.dependencies]
+accesskit = "0.24"
 base64 = "0.23"
 brotli = "9"
 ed25519-dalek = { version = "3", features = ["pem"] }

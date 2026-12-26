@@ -3,6 +3,7 @@ use super::metrics::{CRUMB_MAX_WIDTH, RADIUS, Surfaces};
 use super::parts::hint;
 use super::view::Dock;
 use crate::theme::theme;
+use accesskit::AriaCurrent;
 use cujuju_workspace::dock::{CrumbRun, elide_crumbs};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
@@ -13,6 +14,8 @@ use std::rc::Rc;
 
 /// Between crumbs unless the host picks another.
 const DEFAULT_SEPARATOR: &str = "›";
+/// Names the bar for assistive technology unless the host picks another.
+const DEFAULT_LABEL: &str = "Breadcrumb";
 const ELLIPSIS: &str = "…";
 const CRUMB_PAD: gpui::Pixels = px(2.);
 const SEPARATOR_OPACITY: f32 = 0.7;
@@ -35,6 +38,7 @@ pub struct DockBreadcrumbs {
     stop: Option<Stop>,
     focus: HashMap<Stop, FocusHandle>,
     separator: SharedString,
+    label: SharedString,
     render_crumb: Option<RenderCrumb>,
     _changes: Subscription,
 }
@@ -49,6 +53,7 @@ impl DockBreadcrumbs {
             stop: None,
             focus: HashMap::new(),
             separator: DEFAULT_SEPARATOR.into(),
+            label: DEFAULT_LABEL.into(),
             render_crumb: None,
             _changes,
         }
@@ -56,6 +61,12 @@ impl DockBreadcrumbs {
 
     pub fn separator(mut self, separator: impl Into<SharedString>) -> Self {
         self.separator = separator.into();
+        self
+    }
+
+    /// Names the bar for assistive technology.
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
         self
     }
 
@@ -192,7 +203,7 @@ impl Render for DockBreadcrumbs {
             self.expanded = false;
         }
         if self.path.is_empty() {
-            return div();
+            return div().into_any_element();
         }
         let focused = self
             .focus
@@ -234,6 +245,7 @@ impl Render for DockBreadcrumbs {
                         cx,
                     )
                     .flex_none()
+                    .aria_expanded(false)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.expanded = true;
                         // The ellipsis goes away, so focus moves to what it hid.
@@ -252,6 +264,12 @@ impl Render for DockBreadcrumbs {
                     let (leaf, accent) = (dock.state.is_leaf(&id), dock.accent(&id, cx));
                     if at == last {
                         crumb(format!("crumb-{id}"))
+                            // A label's text is its value, not its name.
+                            .role(Role::Label)
+                            .aria_value(label.clone())
+                            .a11y_synthetic_children(|node| {
+                                node.parent_node().set_aria_current(AriaCurrent::Page);
+                            })
                             .tooltip(hint(label.clone()))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if leaf { accent } else { theme.text })
@@ -273,7 +291,10 @@ impl Render for DockBreadcrumbs {
             });
         }
         div()
+            .id("breadcrumbs")
             .debug_selector(|| "breadcrumbs".into())
+            .role(Role::Navigation)
+            .aria_label(self.label.clone())
             .flex()
             .flex_none()
             .items_center()
@@ -288,5 +309,6 @@ impl Render for DockBreadcrumbs {
             .text_color(theme.muted)
             .text_size(metrics.title)
             .children(items)
+            .into_any_element()
     }
 }
