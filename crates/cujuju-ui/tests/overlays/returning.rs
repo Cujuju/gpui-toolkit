@@ -10,24 +10,26 @@ use cujuju_ui::{
 use gpui::StyleRefinement;
 use std::cell::Cell;
 
-type Flag = Rc<Cell<bool>>;
+pub type Flag = Rc<Cell<bool>>;
 
 /// Two dialogs, a popover and a menu, each in a part that can be hidden on its own.
 #[derive(Clone)]
-struct Parts {
-    page: FocusHandle,
-    first: Entity<AlertDialog>,
-    second: Entity<AlertDialog>,
-    popover: Entity<PopoverState>,
-    field: FocusHandle,
-    menu: Entity<ContextMenu>,
-    first_hidden: Flag,
-    popover_hidden: Flag,
-    menu_hidden: Flag,
-    log: Log,
+pub struct Parts {
+    pub page: FocusHandle,
+    pub first: Entity<AlertDialog>,
+    pub second: Entity<AlertDialog>,
+    pub popover: Entity<PopoverState>,
+    pub field: FocusHandle,
+    pub menu: Entity<ContextMenu>,
+    pub first_hidden: Flag,
+    pub popover_hidden: Flag,
+    /// Leaves the field out of the popover's content.
+    pub field_removed: Flag,
+    pub menu_hidden: Flag,
+    pub log: Log,
 }
 
-fn parts(cx: &mut TestAppContext) -> (Parts, &mut VisualTestContext) {
+pub fn parts(cx: &mut TestAppContext) -> (Parts, &mut VisualTestContext) {
     let (parts, _, cx) = host(
         cx,
         |window, cx| Parts {
@@ -39,6 +41,7 @@ fn parts(cx: &mut TestAppContext) -> (Parts, &mut VisualTestContext) {
             menu: cx.new(|cx| ContextMenu::new(window, cx)),
             first_hidden: Flag::default(),
             popover_hidden: Flag::default(),
+            field_removed: Flag::default(),
             menu_hidden: Flag::default(),
             log: Log::default(),
         },
@@ -49,6 +52,9 @@ fn parts(cx: &mut TestAppContext) -> (Parts, &mut VisualTestContext) {
                 .debug_selector(|| "field".into())
                 .size(px(50.))
                 .track_focus(&parts.field);
+            let field = div()
+                .size(px(50.))
+                .when(!parts.field_removed.get(), |content| content.child(field));
             let trigger = div().w(px(100.)).h(px(30.));
             div()
                 .size_full()
@@ -71,12 +77,12 @@ fn parts(cx: &mut TestAppContext) -> (Parts, &mut VisualTestContext) {
     (parts, cx)
 }
 
-fn set(flag: &Flag, value: bool, cx: &mut VisualTestContext) {
+pub fn set(flag: &Flag, value: bool, cx: &mut VisualTestContext) {
     flag.set(value);
     cx.redraw();
 }
 
-fn ask(dialog: &Entity<AlertDialog>, log: &Log, cx: &mut VisualTestContext) {
+pub fn ask(dialog: &Entity<AlertDialog>, log: &Log, cx: &mut VisualTestContext) {
     let log = log.clone();
     let options = AlertDialogOptions::new("Delete layout?").on_confirm(move |_, _| {
         note(&log, "confirmed");
@@ -86,17 +92,17 @@ fn ask(dialog: &Entity<AlertDialog>, log: &Log, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn show(state: &Entity<PopoverState>, cx: &mut VisualTestContext) {
+pub fn show(state: &Entity<PopoverState>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
     cx.run_until_parked();
 }
 
-fn dismiss(dialog: &Entity<AlertDialog>, cx: &mut VisualTestContext) {
+pub fn dismiss(dialog: &Entity<AlertDialog>, cx: &mut VisualTestContext) {
     cx.press("escape");
     assert!(!is_open(dialog, cx));
 }
 
-fn is_open(dialog: &Entity<AlertDialog>, cx: &mut VisualTestContext) -> bool {
+pub fn is_open(dialog: &Entity<AlertDialog>, cx: &mut VisualTestContext) -> bool {
     dialog.read_with(cx, |dialog, _| dialog.is_open())
 }
 
@@ -224,6 +230,92 @@ fn focus_does_not_return_to_a_dialog_that_was_hidden(cx: &mut TestAppContext) {
                 .update(cx, |dialog, cx| dialog.close(window, cx))
         });
         set(&parts.first_hidden, false, cx);
+    }
+}
+
+/// Also shows the menu again if it is open and hidden.
+pub fn open_menu(parts: &Parts, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        parts.menu.update(cx, |menu, cx| {
+            let options = ContextMenuOptions::new([MenuItem::new("Copy", |_, _| {}).into()]);
+            menu.open(at(200., 200.), options, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    set(&parts.menu_hidden, false, cx);
+}
+
+pub fn close_menu(parts: &Parts, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| parts.menu.update(cx, |menu, cx| menu.close(window, cx)));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn focus_does_not_return_to_a_field_first_drawn_beneath_a_dialog(cx: &mut TestAppContext) {
+    for hidden in [false, true] {
+        let mut cx = cx.new_app();
+        let (parts, cx) = parts(&mut cx);
+        cx.update(|window, cx| {
+            parts.popover.update(cx, |state, cx| state.open(window, cx));
+            window.focus(&parts.field, cx);
+            let options = AlertDialogOptions::new("Delete layout?");
+            parts
+                .first
+                .update(cx, |dialog, cx| dialog.open(options, window, cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.shows("field") && is_open(&parts.first, cx));
+        set(&parts.popover_hidden, hidden, cx);
+        dismiss(&parts.first, cx);
+        assert_eq!(cx.has_focus(&parts.page), hidden);
+        assert_eq!(cx.has_focus(&parts.field), !hidden);
+    }
+}
+
+#[gpui::test]
+fn a_menu_returns_focus_into_a_popover_that_was_hidden_meanwhile(cx: &mut TestAppContext) {
+    for hides in [false, true] {
+        let mut cx = cx.new_app();
+        let (parts, cx) = parts(&mut cx);
+        open_menu(&parts, cx);
+        set(&parts.menu_hidden, true, cx);
+        show(&parts.popover, cx);
+        cx.move_focus(&parts.field);
+        open_menu(&parts, cx);
+        assert!(!cx.has_focus(&parts.field));
+        if hides {
+            set(&parts.popover_hidden, true, cx);
+            set(&parts.popover_hidden, false, cx);
+        }
+        close_menu(&parts, cx);
+        assert!(cx.has_focus(&parts.field), "popover hides: {hides}");
+    }
+}
+
+#[gpui::test]
+fn a_menu_and_a_popover_do_not_return_focus_to_each_other(cx: &mut TestAppContext) {
+    for menu_first in [false, true] {
+        let mut cx = cx.new_app();
+        let (parts, cx) = parts(&mut cx);
+        open_menu(&parts, cx);
+        show(&parts.popover, cx);
+        cx.move_focus(&parts.field);
+        set(&parts.menu_hidden, true, cx);
+        assert!(cx.has_focus(&parts.field));
+        open_menu(&parts, cx);
+        assert!(!cx.has_focus(&parts.field));
+        if menu_first {
+            close_menu(&parts, cx);
+            assert!(cx.has_focus(&parts.field));
+        }
+        cx.update(|window, cx| {
+            parts
+                .popover
+                .update(cx, |state, cx| state.close(window, cx))
+        });
+        cx.run_until_parked();
+        close_menu(&parts, cx);
+        assert!(cx.has_focus(&parts.page), "menu first: {menu_first}");
     }
 }
 

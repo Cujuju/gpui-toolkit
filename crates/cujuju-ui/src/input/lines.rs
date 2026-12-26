@@ -14,9 +14,24 @@ impl Line {
 }
 
 impl TextInput {
+    #[must_use]
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.label = Some(label.into());
         self
+    }
+    /// Follows a name that changes while the field is shown. Safe to call on every render.
+    pub(crate) fn set_aria_label(&mut self, label: SharedString, cx: &mut Context<Self>) {
+        if self.label.as_ref() != Some(&label) {
+            self.label = Some(label);
+            cx.notify();
+        }
+    }
+    /// Follows a placeholder that changes, like `set_aria_label`.
+    pub(crate) fn set_placeholder(&mut self, text: SharedString, cx: &mut Context<Self>) {
+        if self.placeholder != text {
+            self.placeholder = text;
+            cx.notify();
+        }
     }
     /// Preserve line breaks and display a bounded number of logical lines.
     pub fn multiline(initial: &str, rows: usize, cx: &mut Context<Self>) -> Self {
@@ -51,7 +66,7 @@ impl TextInput {
         }
         let key = event.keystroke.key.as_str();
         match key {
-            "enter" => self.insert("\n", w, cx),
+            "enter" if !self.disabled => self.insert("\n", w, cx),
             "down" | "up" => {
                 let pos = self.editor.cursor();
                 let start = self.text()[..pos].rfind('\n').map_or(0, |i| i + 1);
@@ -82,12 +97,21 @@ impl TextInput {
         cx.stop_propagation();
         w.prevent_default();
     }
+    /// A single line fills the field, which a plain input takes from its host.
+    pub(super) fn row_height(&self, bounds: Bounds<Pixels>) -> Pixels {
+        if self.rows > 1 {
+            px(FIELD_HEIGHT)
+        } else {
+            bounds.size.height
+        }
+    }
     pub(super) fn rectangles(
         &self,
         range: Range<usize>,
         bounds: Bounds<Pixels>,
     ) -> Vec<Bounds<Pixels>> {
         let bytes = self.editor.bytes(range);
+        let row_height = self.row_height(bounds);
         self.lines
             .iter()
             .enumerate()
@@ -97,11 +121,11 @@ impl TextInput {
                 if start > end || !line.current(self.text()) {
                     return None;
                 }
-                let y = bounds.top() + px(FIELD_HEIGHT) * row as f32;
+                let y = bounds.top() + row_height * row as f32;
                 let x = |i| bounds.left() + line.shaped.x_for_index(i - line.start) - self.scroll;
                 Some(Bounds::from_corners(
                     point(x(start), y),
-                    point(x(end), y + px(FIELD_HEIGHT)),
+                    point(x(end), y + row_height),
                 ))
             })
             .collect()

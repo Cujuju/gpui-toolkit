@@ -1,7 +1,5 @@
 use cujuju_ui::{
-    TriState, TriStateSelection,
-    theme::{Theme, theme},
-    tri_state_chip,
+    TriState, TriStateSelection, controls::ChipIndicator, theme::theme, tri_state_chip,
 };
 use gpui::{
     AnyView, App, Context, FocusHandle, FontWeight, Role, ScrollHandle, Window, div, prelude::*,
@@ -46,6 +44,7 @@ impl Render for Playground {
                     cx.notify();
                 }),
             )
+            .indicator(ChipIndicator::Glyph)
             .debug_selector(move || name.into())
         });
         let summary = |label: &str, keys: &[String]| {
@@ -57,12 +56,7 @@ impl Render for Playground {
             div()
                 .flex()
                 .gap_4()
-                .child(
-                    div()
-                        .w_20()
-                        .text_color(Theme::dark().muted)
-                        .child(label.to_owned()),
-                )
+                .child(div().w_20().text_color(t.muted).child(label.to_owned()))
                 .child(values)
         };
 
@@ -103,8 +97,8 @@ impl Render for Playground {
                     .rounded_lg()
                     .border_1()
                     .border_color(t.border)
-                    .bg(Theme::dark().surface)
-                    .text_color(Theme::dark().text)
+                    .bg(t.surface)
+                    .text_color(t.text)
                     .text_sm()
                     .child(div().flex().flex_wrap().gap_3().children(chips))
                     .child(div().border_b_1().border_color(t.border))

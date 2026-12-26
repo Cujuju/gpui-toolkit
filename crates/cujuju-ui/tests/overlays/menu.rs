@@ -571,6 +571,7 @@ fn a_search_field_is_named_after_its_submenu(cx: &mut TestAppContext) {
     let tree = cx.accessible();
     // Both the search region and the field that takes the focus.
     assert_eq!(tree.matches("\"Search Symbols\"").count(), 2, "{tree}");
+    assert!(tree.contains("Search…"), "{tree}");
 }
 
 #[gpui::test]

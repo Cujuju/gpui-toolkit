@@ -45,6 +45,13 @@ impl TextInput {
                 let style = window.text_style();
                 let palette = theme(cx);
                 let cursor = s.editor.cursor();
+                // A host can be shorter than the rows asked for.
+                let rows = if rows > 1 {
+                    let fitting = (bounds.size.height / px(FIELD_HEIGHT)) as usize;
+                    rows.min(fitting.max(1))
+                } else {
+                    rows
+                };
                 let row = s.text()[..cursor].bytes().filter(|b| *b == b'\n').count();
                 let first = (row + 1).saturating_sub(rows);
                 let mut start = 0;
@@ -111,23 +118,51 @@ impl TextInput {
                 let current = &lines[row - first];
                 let caret = current.shaped.x_for_index(cursor - current.start);
                 let width = (bounds.size.width - px(CARET_WIDTH)).max(px(0.));
-                let scroll = s
-                    .scroll
-                    .min(caret)
-                    .min(current.shaped.width() - width)
-                    .max(caret - width)
-                    .max(px(0.));
+                let room = width - current.shaped.width();
+                let scroll = if s.plain && s.rows == 1 && room > px(0.) {
+                    // A negative scroll moves short text toward the host's alignment.
+                    match style.text_align {
+                        TextAlign::Left => px(0.),
+                        TextAlign::Center => -room / 2.,
+                        TextAlign::Right => -room,
+                    }
+                } else {
+                    s.scroll
+                        .min(caret)
+                        .min(-room)
+                        .max(caret - width)
+                        .max(px(0.))
+                };
+                let row_height = s.row_height(bounds);
                 let selection = s.editor.selection();
                 let focus = s.focus.clone();
+                let disabled = s.disabled;
+                let hint = s.text().is_empty().then(|| {
+                    let text = s.placeholder.clone();
+                    let run = TextRun {
+                        len: text.len(),
+                        font: style.font(),
+                        color: palette.muted.into(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let size = style.font_size.to_pixels(window.rem_size());
+                    let align = if s.plain && s.rows == 1 {
+                        style.text_align
+                    } else {
+                        TextAlign::Left
+                    };
+                    let hint = window.text_system().shape_line(text, size, &[run], None);
+                    (hint, align)
+                });
                 for (i, line) in lines.iter().enumerate() {
-                    let origin = point(
-                        bounds.left() - scroll,
-                        bounds.top() + px(FIELD_HEIGHT) * i as f32,
-                    );
+                    let origin =
+                        point(bounds.left() - scroll, bounds.top() + row_height * i as f32);
                     let x = |pos| origin.x + line.shaped.x_for_index(pos - line.start);
                     let a = line.start.max(selection.start);
                     let b = (line.start + line.shaped.text.len()).min(selection.end);
-                    if focus.is_focused(window) && a <= b {
+                    if focus.is_focused(window) && !disabled && a <= b {
                         let (right, color) = if selection.is_empty() {
                             (x(a) + px(CARET_WIDTH), palette.accent)
                         } else {
@@ -136,29 +171,36 @@ impl TextInput {
                         window.paint_quad(fill(
                             Bounds::from_corners(
                                 point(x(a), origin.y),
-                                point(right, origin.y + px(FIELD_HEIGHT)),
+                                point(right, origin.y + row_height),
                             ),
                             color,
                         ));
                     }
-                    let _ = line.shaped.paint(
-                        origin,
-                        px(FIELD_HEIGHT),
-                        TextAlign::Left,
-                        None,
-                        window,
-                        cx,
-                    );
+                    let _ =
+                        line.shaped
+                            .paint(origin, row_height, TextAlign::Left, None, window, cx);
+                }
+                if let Some((hint, align)) = hint {
+                    let width = Some(bounds.size.width);
+                    let _ = hint.paint(bounds.origin, row_height, align, width, window, cx);
                 }
                 input.update(cx, |s, _| {
                     s.bounds = Some(bounds);
                     s.lines = lines;
                     s.scroll = scroll;
                 });
-                window.handle_input(&focus, ElementInputHandler::new(bounds, input), cx);
+                if !disabled {
+                    window.handle_input(&focus, ElementInputHandler::new(bounds, input), cx);
+                }
             },
         )
         .w_full()
-        .h(px(FIELD_HEIGHT) * rows as f32)
+        .map(|field| {
+            if self.plain {
+                field.h_full()
+            } else {
+                field.h(px(FIELD_HEIGHT) * rows as f32)
+            }
+        })
     }
 }

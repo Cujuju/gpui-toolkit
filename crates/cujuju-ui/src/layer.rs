@@ -1,16 +1,17 @@
 //! Shared ordering, ownership and dismissal for floating surfaces.
 //!
 //! `rounds` decides when each surface is placed, `presence` follows what is on screen, and `focus`
-//! returns focus. `keys` tells a new key press from a held one.
+//! returns focus to what `return_focus` works out. `keys` tells a new key press from a held one.
 
 mod focus;
 mod keys;
 mod presence;
+mod return_focus;
 mod rounds;
 
 use crate::hooks::EscapeOwner;
 use cujuju_core::overlay::Rect;
-use focus::ReturnFocus;
+pub(crate) use focus::replace_part;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AvailableSpace, Bounds, Context, DispatchPhase, Element,
     ElementId, Entity, FocusHandle, Global, GlobalElementId, HitboxBehavior, InspectorElementId,
@@ -26,6 +27,7 @@ pub(crate) use keys::{
     watch_keys, watch_window,
 };
 use presence::{Released, Stage, end_gestures, release_focus};
+use return_focus::ReturnFocus;
 pub(crate) use rounds::{Page, mark_page};
 use rounds::{Placement, Rounds, Turn};
 use std::{
@@ -42,6 +44,17 @@ pub(crate) enum LayerKind {
     Hint,
     /// A hint that only its host can remove, so it takes no Escape.
     Label,
+}
+
+/// Whether an open surface is owed the keyboard while nothing has focus.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum KeyClaim {
+    #[default]
+    None,
+    /// It takes keys without focus.
+    List,
+    /// It takes focus for one of its parts as soon as it can.
+    Waiting,
 }
 
 type Close = Box<dyn Fn(&mut Window, &mut App)>;
@@ -61,6 +74,10 @@ struct Record {
     kind: LayerKind,
     /// Opening order. `None` while closed.
     order: Cell<Option<usize>>,
+    /// Its order when it last closed.
+    closed_order: Cell<usize>,
+    /// When it last came on screen, by `Layers::last_shown`.
+    shown_at: Cell<usize>,
     /// Changes with each opening and each window, unlike `order`, which also changes when a
     /// dialog comes to the front.
     session: Cell<usize>,
@@ -73,6 +90,9 @@ struct Record {
     pending: Rc<()>,
     bounds: RefCell<Vec<Bounds<Pixels>>>,
     return_focus: RefCell<ReturnFocus>,
+    /// What was given focus in here again, until a frame shows whether it is still there.
+    regained: RefCell<Weak<FocusHandle>>,
+    key_claim: Cell<KeyClaim>,
     /// Whether the pointer has moved since this surface was drawn.
     pointer_moved: Cell<bool>,
     /// True while a long press is being handled. A touch shows a tooltip without moving first.
@@ -118,6 +138,8 @@ impl Record {
 struct Layers {
     last_order: usize,
     keys: Keys,
+    /// Counts the surfaces that opened or came back into view.
+    last_shown: usize,
     rounds: Rounds,
     records: Vec<Weak<Record>>,
     /// Layers whose content is being laid out, outermost first.
@@ -173,6 +195,11 @@ pub(crate) fn modal_open(window: &Window, cx: &App) -> bool {
             .open_in(id)
             .any(|(_, record)| record.kind == LayerKind::Modal)
     })
+}
+
+pub(crate) fn newest_order(cx: &App) -> usize {
+    cx.try_global::<Layers>()
+        .map_or(0, |layers| layers.last_order)
 }
 
 /// The newest layer that a native tooltip shown now can belong to. Until the pointer moves over
@@ -238,12 +265,16 @@ impl Layer {
             absences: Cell::default(),
             kind,
             order: Cell::default(),
+            closed_order: Cell::default(),
+            shown_at: Cell::default(),
             session: Cell::default(),
             in_tree: Cell::default(),
             placement: Placement::default(),
             pending: Rc::default(),
             bounds: RefCell::default(),
             return_focus: RefCell::default(),
+            regained: RefCell::default(),
+            key_claim: Cell::default(),
             pointer_moved: Cell::default(),
             long_press: Cell::default(),
             stage: Cell::default(),
@@ -300,12 +331,19 @@ impl Layer {
         let layers = cx.default_global::<Layers>();
         layers.last_order += 1;
         self.record.order.set(Some(layers.last_order));
+        self.note_shown(cx);
         if self.record.kind != LayerKind::Label {
             self.owner().open(None, self.record.is_hint());
         }
         if !self.record.is_hint() {
             lose_sight_of_keys(cx);
         }
+    }
+
+    fn note_shown(&self, cx: &mut App) {
+        let layers = cx.default_global::<Layers>();
+        layers.last_shown += 1;
+        self.record.shown_at.set(layers.last_shown);
     }
 
     /// Follows the view that holds this layer into another window.
@@ -367,9 +405,10 @@ impl Layer {
         if self.is_open() && self.record.is_hidden() && !self.record.is_hint() {
             release_focus(window, cx);
         }
-        if self.record.order.take().is_none() {
+        let Some(order) = self.record.order.take() else {
             return;
-        }
+        };
+        self.record.closed_order.set(order);
         self.record.drawn.set(false);
         self.record.bounds.borrow_mut().clear();
         self.owner().close();
@@ -425,6 +464,10 @@ impl Layer {
             let layer = self.clone();
             window.defer(cx, move |window, cx| layer.check_drawn(window, cx));
         }
+    }
+
+    pub fn set_key_claim(&self, claim: KeyClaim) {
+        self.record.key_claim.set(claim);
     }
 
     fn window_id(&self) -> WindowId {
@@ -515,6 +558,29 @@ impl Layer {
     pub fn is_uncovered(&self, position: Point<Pixels>, cx: &App) -> bool {
         self.top_rank_at(position, cx) <= Some(self.record.placement.rank())
     }
+}
+
+/// Surfaces on screen in this window, without hints.
+fn surfaces(window: &Window, cx: &App) -> Vec<Rc<Record>> {
+    let id = window.window_handle().window_id();
+    let layers = cx.try_global::<Layers>();
+    let open = layers.into_iter().flat_map(|layers| layers.open_in(id));
+    open.map(|(_, record)| record)
+        .filter(|record| !record.is_hint())
+        .collect()
+}
+
+/// A time to pass to `is_shown_since`.
+pub(crate) fn last_shown(cx: &App) -> usize {
+    cx.try_global::<Layers>()
+        .map_or(0, |layers| layers.last_shown)
+}
+
+/// Whether a surface has come on screen since `time`. A list gets the keys while nothing has
+/// focus, so nothing else may take focus unasked.
+pub(crate) fn is_shown_since(time: usize, window: &Window, cx: &App) -> bool {
+    let mut surfaces = surfaces(window, cx).into_iter();
+    surfaces.any(|record| record.shown_at.get() > time)
 }
 
 /// True while a popover, menu or dialog is open in this window.

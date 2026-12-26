@@ -42,10 +42,10 @@ Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolki
 - [x] `context-menu`: nested hover timing, diagonal travel, flipped submenus, search, keyboard navigation, and focus as submenus open and close. A submenu closes when its row is filtered out. An entry runs only for a press or tap that began on it, not on a neighbor, a disabled row or one it replaced. [Menu](crates/cujuju-ui/src/context_menu.rs), [touch tests](crates/cujuju-ui/tests/overlays/touch.rs), [hover model](crates/cujuju-core/src/overlay/submenu.rs) and [tests](crates/cujuju-ui/tests/overlays/menu.rs)
 - [x] `kv-tooltip`: key/value rows, hover intent, delayed dismissal, keyboard focus, frozen values, anchored placement, stable edge clamping, and Escape only while a panel is on screen. Extra content may be empty, and a tooltip with neither rows nor content stays closed. [Tooltip](crates/cujuju-ui/src/tooltip.rs), [intent model](crates/cujuju-core/src/overlay/hover.rs) and [tests](crates/cujuju-ui/tests/overlays/tooltip.rs)
 - [x] Overlays with a dock: dialogs cover floating panels and end running drags, a held Space leaves no pan behind, popovers and tooltips keep the floating panel they came from, and popovers work in detached panels. [Layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/dock.rs)
-- [x] Hints beside dialogs ([#25](https://github.com/Cujuju/gpui-toolkit/issues/25)): a dialog covers pending and visible hints of the page, including dock hints, disabled menu reasons, key and value tooltips and any GPUI tooltip built with `native_tooltip`. The pattern workshop counts as a dialog. Hints above the dialog and in other windows still show. [Wrapper](crates/cujuju-ui/src/tooltip.rs) and [tests](crates/cujuju-ui/tests/overlays/hint.rs). Editable rows and X11 are checked with phase 4.
-- [x] Surfaces that are open but not drawn ([#36](https://github.com/Cujuju/gpui-toolkit/issues/36)): inside a parent hidden with `display: none`, or while its anchor is clipped, a dialog, popover, menu or tooltip takes no keys and gives focus back. It returns in order when it is drawn again, and a dialog then starts on Cancel. Focus never returns into a hidden surface, whatever order nested ones are hidden in, and a field that takes focus as a popover is hidden keeps it. A dialog also keeps focus inside after it moves to another window. [Lifecycle](crates/cujuju-ui/src/layer/presence.rs), [tests](crates/cujuju-ui/tests/overlays/hidden.rs) and [return order](crates/cujuju-ui/tests/overlays/returning.rs)
+- [x] Hints beside dialogs ([#25](https://github.com/Cujuju/gpui-toolkit/issues/25)): a dialog covers pending and visible hints of the page, including dock hints, disabled menu reasons, key and value tooltips and any GPUI tooltip built with `native_tooltip`. The pattern workshop counts as a dialog. Hints above the dialog and in other windows still show. [Wrapper](crates/cujuju-ui/src/tooltip.rs) and [tests](crates/cujuju-ui/tests/overlays/hint.rs). Editable rows and segments have [their own](crates/cujuju-ui/src/controls/tests/editable.rs) [tests](crates/cujuju-ui/src/controls/tests/simple.rs), and an X11 run covered the row that showed the problem.
+- [x] Surfaces that are open but not drawn ([#36](https://github.com/Cujuju/gpui-toolkit/issues/36)): inside a parent hidden with `display: none`, or while its anchor is clipped, a dialog, popover, menu or tooltip takes no keys and gives focus back. It returns in order when it is drawn again, and a dialog then starts on Cancel. Focus never returns into a hidden surface, whatever order nested ones are hidden in, and a field that takes focus as a popover is hidden keeps it. A dialog also keeps focus inside after it moves to another window. A panel that was hidden for a while changes nothing about where the surfaces around it return focus ([#60](https://github.com/Cujuju/gpui-toolkit/issues/60), [tests](crates/cujuju-ui/src/controls/tests/stacks.rs)). If the field that focus returns to is gone once a surface has closed, the surface that held it gets focus instead, or nothing when it was on the page ([tests](crates/cujuju-ui/tests/overlays/absent.rs)). [Lifecycle](crates/cujuju-ui/src/layer/presence.rs), [tests](crates/cujuju-ui/tests/overlays/hidden.rs) and [return order](crates/cujuju-ui/tests/overlays/returning.rs)
 - [x] Overlapping stacks of nested popovers ([#48](https://github.com/Cujuju/gpui-toolkit/issues/48)): a dialog above them takes its own presses, also when they sit inside another `gpui::deferred`, in a cached view, or opened in the same update. Without a dialog, the panel painted on top takes the press and stays open. Deeper stacks are hidden beneath a dialog instead of covering it. The dialog also covers what the innermost popover defers itself, and popovers in a cached view that moves into deferred content. No press, release or scroll goes past a dialog to what is beneath it. [Rounds](crates/cujuju-ui/src/layer/rounds.rs), [tests](crates/cujuju-ui/tests/overlays/rounds.rs), [tests without room](crates/cujuju-ui/tests/overlays/room.rs) [tests with deferred content](crates/cujuju-ui/tests/overlays/clearance.rs) and [press tests](crates/cujuju-ui/tests/overlays/presses.rs)
-- [x] `alert-dialog`: Confirm runs only while the whole button and a line of the text are in view, and neither button takes a key while a newer surface is in front. A press counts only if it began on that button in the same opening, while the button could act. Focus returns to the page when a surface closes before it is drawn, or beneath a dialog that was opened from it. [Dialog](crates/cujuju-ui/src/alert_dialog.rs), [focus return](crates/cujuju-ui/src/layer/focus.rs), [tests](crates/cujuju-ui/tests/overlays/focus.rs) and [press tests](crates/cujuju-ui/tests/overlays/presses.rs)
+- [x] `alert-dialog`: Confirm runs only while the whole button and a line of the text are in view, and neither button takes a key while a newer surface is in front. A press counts only if it began on that button in the same opening, while the button could act. Focus returns to the page when a surface closes before it is drawn, or beneath a dialog that was opened from it. [Dialog](crates/cujuju-ui/src/alert_dialog.rs), [focus return](crates/cujuju-ui/src/layer/focus.rs), [its target](crates/cujuju-ui/src/layer/return_focus.rs), [tests](crates/cujuju-ui/tests/overlays/focus.rs) and [press tests](crates/cujuju-ui/tests/overlays/presses.rs)
 
 The [Surfaces page](playground/src/surfaces.rs) ran natively on Windows 11 in the dark and
 light themes with isolated settings. Window captures confirmed nested popovers, a popover
@@ -110,7 +110,7 @@ GPUI does not report whether the system accepted a blur request, so hosts should
 turn it off. It also cannot hold back capture listeners, such as `capture_key_down` on a root
 view, while a dialog is open. Those must do nothing while `AlertDialog::is_shown`. Key listeners must
 also do nothing after `Window::default_prevented`, because GPUI calls the outermost one even for a
-key that has already closed the dialog. The submenu search field has no placeholder yet. It can use the one phase 4 adds to the shared text input.
+key that has already closed the dialog.
 
 ## [3. Workspace](https://github.com/Cujuju/gpui-toolkit/issues/4)
 
@@ -159,18 +159,50 @@ runs remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
 ## [4. Controls and flyouts](https://github.com/Cujuju/gpui-toolkit/issues/5)
 
 - [x] `tri-state-chip` — cycle, maintain disjoint ordered groups and preserve snapshots. [Model and tests](crates/cujuju-core/src/selection.rs)
-- [x] `tri-state-chip` — controlled glyph variant, click and keyboard activation. [Control](crates/cujuju-ui/src/lib.rs) and [interaction tests](playground/src/filters.rs)
-- [ ] `tri-state-chip` — disabled state, custom cycle, label and glyph overrides, accessible announcements and remaining indicators.
-- [ ] `chip-flyout` — multi and tri-state selection, active chips, stable group ordering, tabs, async search and focus return.
-- [ ] `select-flyout` — list navigation, typeahead, scrolling, disabled options, selection and focus return.
-- [ ] `editable-list-row` — activate, rename, commit on blur, retry failure, busy handling, confirmation, reorder and leading controls.
-- [ ] `editable-list-flyout` — inline add, per-row permissions, selection, rename and delete within nested overlays.
-- [ ] `seg-buttons` — group selection, individual actions, disabled states and tooltip host configuration.
-- [ ] `pill-toggle` — controlled switch, focus, keyboard and disabled state.
-- [ ] `pill-number-picker` — layouts, pop-out, bounds, accelerated repeat, spinbutton semantics and right-to-left navigation.
-- [ ] `pill-date-picker` — supplied expiration ladder, days-to-expiration calculation, tooltip and selection.
-- [ ] `hold-action` — staged holds, hover triggers, progress indicators, cancellation and click suppression.
-- [ ] `collapsible` — animated disclosure, forced and manual opening, focus and reduced motion.
+- [x] `tri-state-chip` — controlled glyph variant, click and keyboard activation. [Control](crates/cujuju-ui/src/controls/tri_state_chip.rs) and [interaction tests](playground/src/filters.rs)
+- [x] `tri-state-chip` — disabled state, custom cycle, label and glyph overrides, accessible announcements and remaining indicators. [Control tests](crates/cujuju-ui/src/controls/tests/simple.rs) and [live variants](playground/src/controls.rs)
+- [x] `chip-flyout` — multi and tri-state selection, active chips, stable group ordering, tabs, async search and focus return. [Model](crates/cujuju-core/src/chips.rs), [control](crates/cujuju-ui/src/controls/chip_flyout.rs), [tests](crates/cujuju-ui/src/controls/tests/chips.rs) and [option tests](crates/cujuju-ui/src/controls/tests/options.rs)
+- [x] `select-flyout` — list navigation, typeahead, scrolling, disabled options, selection and focus return. [List model](crates/cujuju-core/src/list.rs), [control](crates/cujuju-ui/src/controls/select_flyout.rs) and [tests](crates/cujuju-ui/src/controls/tests/pickers.rs)
+- [x] `editable-list-row` — activate, rename, commit on blur, retry failure, busy handling, confirmation, reorder, leading controls, button hints and menu keys. [Edit model](crates/cujuju-core/src/edit.rs), [control](crates/cujuju-ui/src/controls/editable_list_row.rs), [tests](crates/cujuju-ui/src/controls/tests/editable.rs) and [option tests](crates/cujuju-ui/src/controls/tests/options.rs)
+- [x] `editable-list-flyout` — inline add, per-row permissions, selection, rename and delete within nested overlays, preferred side and presses that keep it open. [Control](crates/cujuju-ui/src/controls/editable_list_flyout.rs), [tests](crates/cujuju-ui/src/controls/tests/editable.rs) and [option tests](crates/cujuju-ui/src/controls/tests/options.rs)
+- [x] `seg-buttons` — group selection, individual actions, disabled states and tooltip host configuration. [Control](crates/cujuju-ui/src/controls/seg_buttons.rs) and [tests](crates/cujuju-ui/src/controls/tests/simple.rs)
+- [x] `pill-toggle` — controlled switch, focus, keyboard and disabled state. [Control](crates/cujuju-ui/src/controls/pill_toggle.rs) and [tests](crates/cujuju-ui/src/controls/tests/simple.rs)
+- [x] `pill-number-picker` — layouts, pop-out on the side with room, bounds, accelerated repeat, spinbutton semantics and right-to-left navigation. [Model](crates/cujuju-core/src/number.rs), [control](crates/cujuju-ui/src/controls/number_picker.rs), [tests](crates/cujuju-ui/src/controls/tests/number.rs) and [option tests](crates/cujuju-ui/src/controls/tests/options.rs)
+- [x] `pill-date-picker` — supplied expiration ladder, days-to-expiration calculation, unknown days, named custom rows, pop-out on the side with room, tooltip and selection. [Date model](crates/cujuju-core/src/date.rs), [control](crates/cujuju-ui/src/controls/date_picker.rs), [tests](crates/cujuju-ui/src/controls/tests/pickers.rs) and [option tests](crates/cujuju-ui/src/controls/tests/options.rs)
+- [x] `hold-action` — staged holds, hover triggers, progress indicators, cancellation and click suppression. [Model](crates/cujuju-core/src/hold.rs), [control](crates/cujuju-ui/src/controls/hold_action.rs) and [tests](crates/cujuju-ui/src/controls/tests/hold_action.rs)
+- [x] `collapsible` — animated disclosure, forced and manual opening, focus and reduced motion. [Model](crates/cujuju-core/src/collapsible.rs), [control](crates/cujuju-ui/src/controls/collapsible.rs) and [tests](crates/cujuju-ui/src/controls/tests/simple.rs)
+
+A Linux X11 run of the [Controls page](playground/src/controls.rs) covered every control
+in both themes and both text directions. It also covered the deletion dialog: Escape,
+backdrop presses, focus return and one confirmed deletion.
+With the pointer still on a row's delete button, its hint stayed hidden behind the dialog,
+whether pending or already visible, and returned on the next hover.
+On macOS the workspace tests, demo interactions through GPUI's test platform and captures of the
+whole page passed. Nobody has clicked through the page there, since the display was locked.
+Tests check which assistive actions each control offers, but GPUI has no way to send one.
+Physical keyboards, screen readers and the macOS and Windows runs remain in
+[phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
+
+Differences from the SolidJS packages:
+
+- GPUI has no accessible disabled, read-only, busy, popup or live-region properties. Those states are visible and block input but are not announced.
+- GPUI has no layout direction. Hosts set `TextDirection` and the controls mirror themselves.
+- Hatching always runs at 45 degrees. Colors change at once instead of fading.
+- Hosts supply today's date and store open sections themselves.
+- An open chip panel follows its trigger when the page scrolls or resizes. It closes once the trigger is out of view.
+- Holds, repeating steps, open panels and delete confirmations end when their control leaves the view or its section starts to close. A panel its owner keeps open is hidden for that time.
+- A panel that its owner opens out of view does not take the focus.
+- When the owner removes the focused part of an open chip or list panel, the panel keeps the keyboard. The part gets it back if it returns before focus moves, once no newer panel or dialog is open.
+- A focused number field that is scrolled out of view still takes keys, as inputs do on the web. A picker without a visible trigger does not, since its list could not be seen.
+- Switching windows does not save an open name field. It saves when focus moves within the window.
+- Custom leading controls remain tab stops while their row is busy.
+- Chip, picker and list panels use the plain glass surface, because their content follows the host theme.
+- Deleting a row without a custom confirmation asks in the shared alert dialog.
+- Chip labels sort in the order most languages share, since GPUI does not report the user's language. A language with its own order, such as Swedish, differs. [#55](https://github.com/Cujuju/gpui-toolkit/issues/55) tracks this.
+- GPUI cannot read the text of custom content. Hosts name custom date rows with `row_label`.
+- Hosts decide from the position of an outside press, not its element, whether a list panel stays open.
+- The menu key and Shift+F10 open a row's menu at its bottom corner. The browser did this for the SolidJS rows.
+- Rows reorder by drag or Alt with an arrow key. The SolidJS rows left the gesture to the host.
 
 ## [5. Logs and notices](https://github.com/Cujuju/gpui-toolkit/issues/6)
 

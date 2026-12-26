@@ -1,0 +1,244 @@
+//! A single choice from a list that opens on demand.
+
+use super::{
+    combobox::{ComboList, ComboRow, ComboSpec, combobox},
+    seg_buttons::hint,
+    support::{
+        CHEVRON_DOWN, DISABLED_OPACITY, HOVER_OPACITY, OnRef, TextDirection, focus_ring, icon, row,
+    },
+};
+use crate::{popover::Placement, theme::theme};
+use gpui::{AnyElement, App, ElementId, SharedString, Window, div, prelude::*, px};
+use std::rc::Rc;
+
+const HEIGHT: f32 = 28.;
+const FONT_SIZE: f32 = 13.;
+const RADIUS: f32 = 6.;
+const PADDING_START: f32 = 10.;
+const PADDING_END: f32 = 8.;
+const CHEVRON_SIZE: f32 = 14.;
+const LIST_MIN_WIDTH: f32 = 160.;
+const LIST_MAX_HEIGHT: f32 = 320.;
+const LIST_PADDING: f32 = 4.;
+const ROW_PADDING_X: f32 = 12.;
+const ROW_PADDING_Y: f32 = 8.;
+const ROW_GAP: f32 = 8.;
+const SELECTED_TINT: f32 = 0.14;
+const SELECTED_ACTIVE_TINT: f32 = 0.2;
+
+/// Draws an icon. The chosen option shows it in the list and on the trigger.
+type Icon = Rc<dyn Fn() -> AnyElement>;
+
+pub struct SelectOption {
+    value: SharedString,
+    label: SharedString,
+    disabled: bool,
+    title: Option<SharedString>,
+    icon: Option<Icon>,
+}
+
+impl SelectOption {
+    pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            disabled: false,
+            title: None,
+            icon: None,
+        }
+    }
+
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// A hint, such as why the option is disabled.
+    #[must_use]
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// Shown before the label, in the list and on the trigger.
+    #[must_use]
+    pub fn icon<E: IntoElement>(mut self, icon: impl Fn() -> E + 'static) -> Self {
+        self.icon = Some(Rc::new(move || icon().into_any_element()));
+        self
+    }
+}
+
+#[derive(IntoElement)]
+pub struct SelectFlyout {
+    id: ElementId,
+    label: SharedString,
+    value: Option<SharedString>,
+    options: Vec<SelectOption>,
+    placeholder: SharedString,
+    title: Option<SharedString>,
+    disabled: bool,
+    on_change: OnRef<SharedString>,
+}
+
+pub fn select_flyout(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    value: Option<SharedString>,
+    options: impl IntoIterator<Item = SelectOption>,
+    on_change: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+) -> SelectFlyout {
+    SelectFlyout {
+        id: id.into(),
+        label: label.into(),
+        value,
+        options: options.into_iter().collect(),
+        placeholder: "Select…".into(),
+        title: None,
+        disabled: false,
+        on_change: Rc::new(on_change),
+    }
+}
+
+impl SelectFlyout {
+    /// Shown when the value matches no option, or one without a label.
+    #[must_use]
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.placeholder = placeholder.into();
+        self
+    }
+
+    /// A hint for the control as a whole.
+    #[must_use]
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl RenderOnce for SelectFlyout {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let palette = theme(cx);
+        let rtl = TextDirection::is_rtl(cx);
+        let is_selected = |option: &SelectOption| self.value.as_ref() == Some(&option.value);
+        let rows: Rc<[ComboRow]> = self
+            .options
+            .iter()
+            .map(|option| ComboRow {
+                key: option.value.clone(),
+                label: option.label.clone(),
+                title: option.title.clone(),
+                enabled: !option.disabled,
+                selected: is_selected(option),
+            })
+            .collect();
+        let selected = self.options.iter().find(|option| is_selected(option));
+        // An option without a label looks like no selection.
+        let shown = selected.filter(|option| !option.label.is_empty());
+        let known = shown.is_some();
+        let selected_icon = shown.and_then(|option| option.icon.clone());
+        let text = shown.map_or(self.placeholder, |option| option.label.clone());
+        let values: Rc<[SharedString]> = rows.iter().map(|row| row.key.clone()).collect();
+        let on_change = self.on_change;
+        let spec = ComboSpec {
+            popout_gap: None,
+            id: self.id,
+            label: self.label,
+            value: text.clone(),
+            selected: self.value.clone(),
+            rows: rows.clone(),
+            disabled: self.disabled,
+            is_menu: true,
+            placement: Placement::BelowStart,
+            controlled_open: None,
+            on_open_change: None,
+            on_commit: Rc::new(move |index, window, cx| on_change(&values[index], window, cx)),
+        };
+        let options = self.options;
+        combobox(
+            spec,
+            window,
+            cx,
+            |view, _, _| {
+                row(rtl)
+                    .items_center()
+                    .gap(px(ROW_GAP))
+                    .h(px(HEIGHT))
+                    .map(|face| {
+                        let (start, end) = (px(PADDING_START), px(PADDING_END));
+                        if rtl {
+                            face.pr(start).pl(end)
+                        } else {
+                            face.pl(start).pr(end)
+                        }
+                    })
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(if view.open {
+                        palette.accent
+                    } else {
+                        palette.border
+                    })
+                    .bg(palette.surface_2)
+                    .text_size(px(FONT_SIZE))
+                    .text_color(if known { palette.text } else { palette.muted })
+                    .children(selected_icon.map(|icon| icon()))
+                    .child(div().flex_1().min_w_0().truncate().child(text))
+                    .child(icon(CHEVRON_DOWN, CHEVRON_SIZE).text_color(palette.muted))
+                    .into_any_element()
+            },
+            |view, _, _| ComboList {
+                surface: |surface| {
+                    surface
+                        .min_w(px(LIST_MIN_WIDTH))
+                        .max_h(px(LIST_MAX_HEIGHT))
+                        .py(px(LIST_PADDING))
+                },
+                notice: None,
+                rows: options
+                    .into_iter()
+                    .zip(rows.iter())
+                    .enumerate()
+                    .map(|(index, (option, state))| {
+                        let active = view.active == Some(index);
+                        row(rtl)
+                            .items_center()
+                            .gap(px(ROW_GAP))
+                            .px(px(ROW_PADDING_X))
+                            .py(px(ROW_PADDING_Y))
+                            .text_size(px(FONT_SIZE))
+                            .whitespace_nowrap()
+                            .when(active, |row| row.bg(palette.text.opacity(HOVER_OPACITY)))
+                            .when(state.selected, |row| {
+                                let tint = if active {
+                                    SELECTED_ACTIVE_TINT
+                                } else {
+                                    SELECTED_TINT
+                                };
+                                row.bg(palette.accent.opacity(tint))
+                                    .text_color(palette.accent)
+                            })
+                            .when(!state.enabled, |row| {
+                                row.opacity(DISABLED_OPACITY).cursor_not_allowed()
+                            })
+                            .children(option.icon.map(|icon| icon()))
+                            .child(option.label)
+                    })
+                    .collect(),
+            },
+        )
+        .when_some(self.title, |root, title| {
+            root.aria_description(title.clone()).tooltip(hint(title))
+        })
+        .focus_visible(move |style| style.shadow(focus_ring(palette.border)))
+        .when(self.disabled, |root| {
+            root.opacity(DISABLED_OPACITY).cursor_not_allowed()
+        })
+    }
+}

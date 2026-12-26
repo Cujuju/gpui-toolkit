@@ -1,5 +1,6 @@
 //! Interaction tests that draw real windows on GPUI's test platform.
 
+mod absent;
 mod clearance;
 mod dialog;
 mod dock;

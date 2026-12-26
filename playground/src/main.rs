@@ -1,5 +1,6 @@
 #[cfg(any(test, feature = "capture"))]
 mod capture;
+mod controls;
 mod filters;
 mod fixtures;
 mod foundation;
@@ -56,6 +57,7 @@ const PAGES: &[Page] = &[
     Page::new("pattern-workshop", "Pattern workshop", patterns::demo),
     Page::new("surfaces", "Surfaces", surfaces::demo),
     Page::new("electron-updates", "App updates", updates::demo),
+    Page::new("controls", "Controls", controls::demo),
 ];
 
 struct Playground {
