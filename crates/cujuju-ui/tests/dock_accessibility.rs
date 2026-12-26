@@ -130,3 +130,11 @@ fn every_button_has_a_name(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(unnamed(cx), 0);
 }
+
+#[gpui::test]
+fn no_panel_id_shares_a_node_with_the_ellipsis(cx: &mut TestAppContext) {
+    let (_, cx) = open(&["a", "b", "c", "d", "hidden"], cx);
+    assert!(has(cx, "Label", "Panel hidden", None));
+    let hidden = "Show 2 hidden: Panel b › Panel c";
+    assert!(has(cx, "Button", hidden, Some(false)));
+}

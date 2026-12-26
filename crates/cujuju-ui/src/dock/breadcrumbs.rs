@@ -158,7 +158,8 @@ impl DockBreadcrumbs {
         let theme = theme(cx);
         let selector = match &stop {
             Stop::Crumb(id) => format!("crumb-{id}"),
-            Stop::Hidden => "crumb-hidden".to_owned(),
+            // Panel ids follow "crumb-", so this cannot match one.
+            Stop::Hidden => "crumbs-hidden".to_owned(),
         };
         let focus = self.handle(&stop, cx).tab_stop(tab_stop);
         crumb(selector)
