@@ -58,6 +58,10 @@ impl VirtualLog {
 
     fn tick(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
+        self.schedule(w, cx);
+    }
+
+    fn schedule(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.contacts.held() || !self.log.is_scrolling() {
             return;
         }
