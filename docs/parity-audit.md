@@ -5,7 +5,7 @@ This audit compares the native toolkit with
 [PORT.md](../PORT.md) records what each phase delivered. This page records what the
 register's one-line summaries leave out, and what is still unproven.
 
-**Status: in progress.** Phases 1 and 5 are on main at 5055808. Phases 2, 3, 4, 6 and 7
+**Status: in progress.** Phases 1, 3 and 5 are on main at 0d36051. Phases 2, 4, 6 and 7
 are not. No parity claim is made until all of them have landed and the integrated
 revision has been checked on each platform.
 
@@ -13,13 +13,15 @@ revision has been checked on each platform.
 
 Test counts are upstream declarations, with a parameterized test counted once.
 They measure how much behavior there is to compare. They are not a coverage target.
+"Test names compared" means each upstream test name was read beside the native tests,
+and unclear cases were checked in the code. It does not mean every test was ported.
 
 | Package | Upstream tests | Phase | Compared |
 | --- | ---: | ---: | --- |
-| accordion-dock | 322 | 3 | Waiting for phase |
-| tiling-window-manager | 202 | 3 | Waiting for phase |
+| accordion-dock | 322 | 3 | Test names compared, gaps below |
+| tiling-window-manager | 202 | 3 | Test names compared |
 | pill-number-picker | 148 | 4 | Waiting for phase |
-| hooks | 145 | 1 | Test names compared |
+| hooks | 145 | 1 | Test names and exports compared |
 | pill-date-picker | 141 | 4 | Waiting for phase |
 | kv-tooltip | 124 | 2 | Waiting for phase |
 | context-menu | 100 | 2 | Waiting for phase |
@@ -55,11 +57,26 @@ Check each of these when its phase lands. Record a reason for any that is exclud
 - **hold-action:** shapes, placement, direction, easing, a second pointer.
 - **chip-flyout:** selected items hoisted once per opening, Clear, badges.
 - **editable-list-row:** deferred rename, focus return.
-- **tiling-window-manager:** equalize, edge auto-scroll, trailing space, host release, center actions.
-- **accordion-dock:** breadcrumb elision, layout version, rail panning, single Tab stop.
 - **kv-tooltip:** hide on scroll, suppression after a press, one tooltip at a time, description always available.
 - **pattern-workshop:** fuzzy terms, wildcards.
 - **electron-updates:** chunked downloads, macOS translocation, elevation, re-check before install, publish order.
+
+## Differences in landed phases
+
+- **accordion-dock, breadcrumb arrows:** upstream reverses Left and Right in right-to-left
+  layouts. The native bar always reads left to right.
+- **accordion-dock, accessibility relations:** upstream links each rail tab to its panel and
+  marks the last breadcrumb as current. GPUI 0.3.0 has no element method for either. The
+  native tabs, panels and earlier breadcrumbs still have roles and names.
+- **accordion-dock, Space to pan:** the window root must be wrapped in `track_held_space`,
+  and something in the window must have keyboard focus.
+  [The focus-path test](../crates/cujuju-ui/tests/platform.rs) shows which elements see
+  the press and release.
+- **Touch drags:** tiles, dock splitters and rails follow the mouse only. Tracked in
+  [#12](https://github.com/Cujuju/gpui-toolkit/issues/12).
+
+Phase 3 ran its page on Windows with isolated settings. [PORT.md](../PORT.md) lists what
+that run covered. It does not replace the final run below.
 
 ## Defects found and fixed
 
