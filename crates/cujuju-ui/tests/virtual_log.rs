@@ -2,8 +2,8 @@
 use cujuju_ui::virtual_log::{Align, VirtualLog};
 use gpui::{
     AnyElement, App, Context, Entity, Modifiers, MouseButton, Render, ScrollEvent, TestAppContext,
-    TouchDragEvent, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window, canvas, div, point,
-    prelude::*, px, size,
+    TouchDragEvent, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window, WindowVisibility,
+    canvas, div, point, prelude::*, px, size,
 };
 use std::{
     cell::RefCell,
@@ -589,5 +589,25 @@ fn a_second_window_showing_the_log_keeps_the_hold(cx: &mut TestAppContext) {
     assert!(t.scrolling(), "the other window released the mouse");
     other.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     rest(&mut t, other);
+    assert!(!t.scrolling());
+}
+
+#[gpui::test]
+fn a_shared_log_settles_when_its_scrolling_window_hides(cx: &mut TestAppContext) {
+    let mut t = Touch::new(Child::Plain, cx);
+    let view = t.view.clone();
+    let next = t.cx.add_window(move |_, _| Host(view));
+    let other = &mut VisualTestContext::from_window(next.into(), t.cx);
+    other.simulate_resize(size(px(VIEW), px(VIEW)));
+    t.pan();
+    t.send(TouchPhase::Cancelled, 0.);
+    assert!(t.scrolling());
+    t.cx.simulate_visibility_change(WindowVisibility::Hidden);
+    // A hidden window runs no frames.
+    other.executor().advance_clock(REST);
+    for _ in 0..QUIET_FRAMES {
+        other.update(|w, cx| w.simulate_next_frame(cx));
+        other.run_until_parked();
+    }
     assert!(!t.scrolling());
 }

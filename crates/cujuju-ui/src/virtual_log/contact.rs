@@ -106,8 +106,11 @@ impl VirtualLog {
             }
         });
         let visible = cx.observe_window_visibility(w, |s, _, w, cx| {
-            if !w.is_visible() {
-                s.release(w, cx)
+            if w.is_visible() {
+                s.schedule(w, cx);
+            } else {
+                s.release(w, cx);
+                s.hand_over(w.window_handle(), cx);
             }
         });
         // First, ahead of a mount in this window that is about to be released.
@@ -133,7 +136,8 @@ impl VirtualLog {
         let Some(i) = mounts.position(|m| m.painted.entity_id() == painted) else {
             return;
         };
-        let gone = (self.mounts.remove(i).window.window_id(), cx.weak_entity());
+        let window = self.mounts.remove(i).window;
+        let gone = (window.window_id(), cx.weak_entity());
         let shown = &mut cx.default_global::<Shared>().shown;
         if let Some(i) = shown.iter().position(|entry| *entry == gone) {
             shown.remove(i);
@@ -142,14 +146,22 @@ impl VirtualLog {
             self.log.pointer(false, cx.background_executor().now());
             cx.notify();
         }
-        // A closed window never runs the frame that scrolling waits for.
-        if let Some(next) = self.mounts.first().map(|m| m.window) {
-            let (_, log) = gone;
+        self.hand_over(window, cx);
+    }
+
+    /// A closed or hidden window never runs the frame that scrolling waits for.
+    fn hand_over(&mut self, from: AnyWindowHandle, cx: &mut Context<Self>) {
+        let others = self.mounts.iter().map(|m| m.window);
+        for window in others.filter(|w| *w != from).collect::<Vec<_>>() {
+            let log = cx.weak_entity();
             cx.defer(move |cx| {
-                next.update(cx, |_, w, cx| {
-                    log.update(cx, |s, cx| s.schedule(w, cx)).ok();
-                })
-                .ok();
+                window
+                    .update(cx, |_, w, cx| {
+                        if w.is_visible() {
+                            log.update(cx, |s, cx| s.schedule(w, cx)).ok();
+                        }
+                    })
+                    .ok();
             });
         }
     }
