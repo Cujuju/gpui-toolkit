@@ -28,6 +28,7 @@ impl Item {
 #[derive(Default)]
 pub struct Queue {
     config: Config,
+    prefers_reduced_motion: bool,
     items: Vec<Item>,
     events: Vec<Event>,
     next: u64,
@@ -40,6 +41,13 @@ pub struct Queue {
 impl Queue {
     pub fn config(&self) -> Config {
         self.config
+    }
+    /// Follow the current app preference. Config carries an explicit request to suppress motion.
+    pub fn prefer_reduced_motion(&mut self, reduced: bool) {
+        self.prefers_reduced_motion = reduced;
+    }
+    fn animates(&self) -> bool {
+        !self.config.reduced_motion && !self.prefers_reduced_motion
     }
     pub fn items(&self) -> &[Item] {
         &self.items
@@ -217,10 +225,7 @@ impl Queue {
     }
 
     fn dismiss(&mut self, i: usize, now: Instant) {
-        if self.config.style == Style::Tray
-            && !self.config.reduced_motion
-            && self.items[i].delivered()
-        {
+        if self.config.style == Style::Tray && self.animates() && self.items[i].delivered() {
             self.items[i].leaving = Some(now);
         } else {
             self.remove(i);
@@ -276,11 +281,16 @@ impl Queue {
     pub fn advance(&mut self, now: Instant) -> Option<Duration> {
         let dt = now.duration_since(self.last.replace(now).unwrap_or(now));
         let mut next = None;
+        let exit = if self.animates() {
+            EXIT
+        } else {
+            Duration::ZERO
+        };
         let mut schedule = |d: Duration| next = Some(d.min(next.unwrap_or(d)));
         for i in (0..self.items.len()).rev() {
             let item = &mut self.items[i];
             if let Some(start) = item.leaving {
-                let left = EXIT.saturating_sub(now.duration_since(start));
+                let left = exit.saturating_sub(now.duration_since(start));
                 if left.is_zero() {
                     self.remove(i);
                 } else {
@@ -300,7 +310,7 @@ impl Queue {
                 item.remaining = item.remaining.saturating_sub(dt);
                 if item.remaining.is_zero() {
                     self.dismiss(i, now);
-                    if self.config.style == Style::Tray && !self.config.reduced_motion {
+                    if self.config.style == Style::Tray && self.animates() {
                         schedule(EXIT);
                     }
                 } else {

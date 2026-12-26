@@ -119,17 +119,9 @@ impl NoticeCenter {
             }
         })
         .detach();
-        let mut queue = Queue::default();
-        queue.configure(
-            Config {
-                reduced_motion: cx.reduce_motion(),
-                ..Default::default()
-            },
-            now(cx),
-        );
         Self {
             appearance: Appearance::default(),
-            queue,
+            queue: Queue::default(),
             timer: Debounce::default(),
             native: None,
             warned: HashSet::new(),
@@ -143,9 +135,13 @@ impl NoticeCenter {
     pub fn queue(&self) -> &Queue {
         &self.queue
     }
-    pub fn configure(&mut self, mut config: Config, cx: &mut Context<Self>) {
-        config.reduced_motion |= cx.reduce_motion();
-        self.queue.configure(config, now(cx));
+    /// GPUI does not report preference changes, so read the current one before each transition.
+    fn queue_mut(&mut self, cx: &App) -> &mut Queue {
+        self.queue.prefer_reduced_motion(cx.reduce_motion());
+        &mut self.queue
+    }
+    pub fn configure(&mut self, config: Config, cx: &mut Context<Self>) {
+        self.queue_mut(cx).configure(config, now(cx));
         self.refresh(cx);
     }
     pub fn show(&mut self, input: Input, cx: &mut Context<Self>) -> Receipt {
@@ -166,7 +162,9 @@ impl NoticeCenter {
             );
         }
         let duration = self.appearance.tone(key, theme(cx)).duration;
-        let receipt = self.queue.show(input, duration, now(cx), SystemTime::now());
+        let receipt = self
+            .queue_mut(cx)
+            .show(input, duration, now(cx), SystemTime::now());
         if let Some(native) = &mut self.native {
             native.lost = false;
         }
@@ -174,11 +172,11 @@ impl NoticeCenter {
         receipt
     }
     pub fn withdraw(&mut self, which: Withdraw, cx: &mut Context<Self>) {
-        self.queue.withdraw(which, now(cx));
+        self.queue_mut(cx).withdraw(which, now(cx));
         self.refresh(cx);
     }
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.queue.clear(now(cx));
+        self.queue_mut(cx).clear(now(cx));
         self.refresh(cx);
     }
     pub fn destroy(&mut self, cx: &mut Context<Self>) {
@@ -191,7 +189,7 @@ impl NoticeCenter {
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let time = now(cx);
-        let mut delay = self.queue.advance(time);
+        let mut delay = self.queue_mut(cx).advance(time);
         let config = self.queue.config();
         let top = config.style == Style::Top && config.delivery != Delivery::System;
         let shape = if top { self.queue.drip() } else { Drip::Hidden };
@@ -205,8 +203,8 @@ impl NoticeCenter {
             && (!self.owns(handle, native) || !self.panels(false).contains(&panel))
         {
             self.hovered = None;
-            self.queue.pause(false, time);
-            delay = self.queue.advance(time);
+            self.queue_mut(cx).pause(false, time);
+            delay = self.queue_mut(cx).advance(time);
         }
         let delay = delay.into_iter().chain(transition).min();
         for event in self.queue.events() {

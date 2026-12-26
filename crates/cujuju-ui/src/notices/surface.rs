@@ -128,38 +128,51 @@ impl NoticeCenter {
             }
             _ => return None,
         };
-        Some(
-            div()
-                .id(format!("panel-{panel:?}"))
-                .flex_none()
-                .w_full()
-                .relative()
-                .child(child)
-                .on_hover(cx.listener(move |s, over: &bool, _, cx| {
-                    if s.owns(handle, native) {
-                        if *over {
-                            s.hovered = Some((panel, handle, native));
-                        } else if s.hovered == Some((panel, handle, native)) {
-                            s.hovered = None;
-                        } else {
-                            return;
-                        }
-                        s.queue.pause(*over, now(cx));
-                        s.refresh(cx);
+        let weak = cx.weak_entity();
+        let handle = w.window_handle();
+        let native = self.native.is_some();
+        div()
+            .id(format!("panel-{panel:?}"))
+            .flex_none()
+            .w_full()
+            .relative()
+            .child(child)
+            .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
+            .on_hover(cx.listener(move |s, over: &bool, _, cx| {
+                if s.owns(handle, native) {
+                    if *over {
+                        s.hovered = Some((panel, handle, native));
+                    } else if s.hovered == Some((panel, handle, native)) {
+                        s.hovered = None;
+                    } else {
+                        return;
                     }
-                }))
-                .when(native || !ids.is_empty(), |root| {
-                    root.child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, w, cx| {
-                                if bounds.size.height <= px(0.) || bounds.size.width <= px(0.) {
-                                    return;
-                                }
-                                w.defer(cx, move |_, cx| {
-                                    weak.update(cx, |s, cx| {
-                                        if !s.owns(handle, native) {
-                                            return;
+                    s.queue_mut(cx).pause(*over, now(cx));
+                    s.refresh(cx);
+                }
+            }))
+            .when(native || !ids.is_empty(), |root| {
+                root.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, w, cx| {
+                            if bounds.size.height <= px(0.) || bounds.size.width <= px(0.) {
+                                return;
+                            }
+                            w.defer(cx, move |_, cx| {
+                                weak.update(cx, |s, cx| {
+                                    if !s.owns(handle, native) {
+                                        return;
+                                    }
+                                    if let Some(windows) = &mut s.native
+                                        && windows.measure(panel, bounds.size.height)
+                                    {
+                                        s.refresh(cx);
+                                        return;
+                                    }
+                                    if !ids.is_empty() {
+                                        for id in ids {
+                                            s.queue_mut(cx).painted(id, now(cx));
                                         }
                                         if let Some(windows) = &mut s.native
                                             && windows.measure(panel, bounds.size.height)

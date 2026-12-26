@@ -176,7 +176,7 @@ impl NoticeCenter {
         } else if let Some(w) = self.native.take() {
             w.close(cx);
         }
-        self.queue.pause(false, now(cx));
+        self.queue_mut(cx).pause(false, now(cx));
         self.refresh(cx);
         true
     }
@@ -205,7 +205,7 @@ impl NoticeCenter {
     fn lost(&mut self, cx: &mut Context<Self>) {
         if let Some(w) = &mut self.native {
             w.lost = true;
-            self.queue.gone(now(cx));
+            self.queue_mut(cx).gone(now(cx));
             self.refresh(cx);
         }
     }

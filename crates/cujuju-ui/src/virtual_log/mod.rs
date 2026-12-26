@@ -3,8 +3,8 @@ mod draw;
 use crate::hooks::{AfterFrame, Hotkey};
 pub use cujuju_core::virtual_log::*;
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Role, Window,
-    canvas, div, prelude::*,
+    AnyElement, App, Context, EventEmitter, FocusHandle, HitboxBehavior, KeyDownEvent, MouseButton,
+    Role, ScrollEvent, ScrollSource, TouchPhase, Window, canvas, div, prelude::*,
 };
 
 pub struct RowMenu(pub String);
@@ -157,7 +157,7 @@ impl Render for VirtualLog {
             .aria_label(self.active().unwrap_or("Log").to_string())
             .size_full()
             .overflow_hidden()
-            .on_scroll(cx.listener(|s, e: &gpui::ScrollEvent, w, cx| {
+            .on_scroll(cx.listener(|s, e: &ScrollEvent, w, cx| {
                 let dy = e.delta.pixel_delta(w.line_height()).y;
                 if dy == gpui::px(0.) {
                     return;
@@ -173,10 +173,13 @@ impl Render for VirtualLog {
             .child(
                 canvas(
                     move |bounds, w, cx| {
-                        weak.update(cx, |s, cx| s.draw(bounds, w, cx))
-                            .unwrap_or_default()
+                        let hitbox = w.insert_hitbox(bounds, HitboxBehavior::Normal);
+                        let rows = weak
+                            .update(cx, |s, cx| s.draw(bounds, w, cx))
+                            .unwrap_or_default();
+                        (hitbox, rows)
                     },
-                    move |bounds, rows, w, cx| {
+                    move |_, (hitbox, rows), w, cx| {
                         for mut row in rows {
                             row.paint(w, cx);
                         }
@@ -193,18 +196,18 @@ impl Render for VirtualLog {
                                 lost(&false, w, cx)
                             }
                         });
-                        w.on_mouse_event(move |e: &gpui::TouchDragEvent, phase, w, cx| {
-                            if phase.capture()
-                                && (e.phase != gpui::TouchPhase::Started
-                                    || bounds.contains(&e.position))
-                            {
-                                match e.phase {
-                                    gpui::TouchPhase::Started => pointer(&true, w, cx),
-                                    gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled => {
-                                        pointer(&false, w, cx)
-                                    }
-                                    _ => {}
+                        // GPUI reports no end for a touch cancelled before it pans, so contact starts
+                        // with the pan. Capture sees its end even if a child consumes the scroll.
+                        w.on_mouse_event(move |e: &ScrollEvent, phase, w, cx| {
+                            if !phase.capture() || e.source != ScrollSource::Touch {
+                                return;
+                            }
+                            match e.touch_phase {
+                                TouchPhase::Started if hitbox.should_handle_scroll(w) => {
+                                    pointer(&true, w, cx)
                                 }
+                                TouchPhase::Ended | TouchPhase::Cancelled => pointer(&false, w, cx),
+                                _ => {}
                             }
                         });
                     },

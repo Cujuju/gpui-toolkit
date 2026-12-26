@@ -142,7 +142,7 @@ impl NoticeCenter {
                     )
                     .on_click(cx.listener(move |s, _, _, cx| {
                         cx.stop_propagation();
-                        s.queue.pin(id, pin, now(cx));
+                        s.queue_mut(cx).pin(id, pin, now(cx));
                         s.refresh(cx);
                     })),
             );
@@ -193,7 +193,7 @@ impl NoticeCenter {
             .child(head)
             .on_click(cx.listener(move |s, _, _, cx| {
                 cx.stop_propagation();
-                s.queue.open(id, now(cx));
+                s.queue_mut(cx).open(id, now(cx));
                 s.refresh(cx);
             }));
         if let Some(body) = parts.and_then(|p| p.body.as_ref()) {
