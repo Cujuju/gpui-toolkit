@@ -5,7 +5,7 @@ This audit compares the native toolkit with
 [PORT.md](../PORT.md) records what each phase delivered. This page records what the
 register's one-line summaries leave out, and what is still unproven.
 
-**Status: in progress.** Phases 1, 3, 5, 6 and 7 are on main at 6d77fbd. Phases 2 and 4
+**Status: in progress.** Phases 1, 3, 5, 6 and 7 are on main at 465885c. Phases 2 and 4
 are not. No parity claim is made until both have landed and the integrated revision
 has been checked on each platform.
 [#9](https://github.com/Cujuju/gpui-toolkit/issues/9) stays open until then.
@@ -60,6 +60,32 @@ Check each of these when its phase lands. Record a reason for any that is exclud
 - **editable-list-row:** deferred rename, focus return.
 - **kv-tooltip:** hide on scroll, suppression after a press, one tooltip at a time, description always available.
 
+## Preliminary comparison of phases 2 and 4
+
+This compares source code only. No test was run and no gap below was reproduced. It covers phase 2 at
+9bae8b8 and phase 4 at 2005fee, which builds on 8c0dae8. Check changed files again once both
+are on main. Packages with no entry had only smaller API differences or GPUI limits.
+
+| Package | Phase | Possible gaps |
+| --- | --- | --- |
+| kv-tooltip | 2 | Plain text is not a tab stop unless the host asks. The description is on the wrapper, not the focused control. An `extra` that renders nothing still opens a panel. Offsets and widths are fixed. |
+| anchored-popover | 2 | |
+| alert-dialog | 2 | A touch that began before it opened can confirm it ([#52](https://github.com/Cujuju/gpui-toolkit/issues/52)). |
+| glass-menu | 2 | |
+| glass | 2 | |
+| context-menu | 2 | Filtering out the row of an open nested submenu leaves that level active. |
+| pill-toggle | 4 | |
+| seg-buttons | 4 | |
+| tri-state-chip | 4 | |
+| collapsible | 4 | |
+| hold-action | 4 | |
+| select-flyout | 4 | |
+| editable-list-row | 4 | Rename and Delete have no visible tooltip. The row menu opens only from a right click. |
+| editable-list-flyout | 4 | The host cannot keep it open for its own layers. It opens only below the start or end. |
+| chip-flyout | 4 | Sorting ignores the locale. The search field keeps its first accessible name. |
+| pill-number-picker | 4 | The open anchor has no "Confirm" hint. The editor keeps its first accessible name. No gap option. |
+| pill-date-picker | 4 | A valid date cannot show unknown days. A custom row keeps the default accessible name. No gap option. |
+
 ## Differences in landed phases
 
 - **accordion-dock, breadcrumb arrows:** upstream reverses Left and Right in right-to-left
@@ -92,8 +118,11 @@ Check each of these when its phase lands. Record a reason for any that is exclud
   an interrupted swap on macOS, Developer ID and notarized acceptance, real App Translocation, a
   real UAC prompt and an NSIS update. Tracked in
   [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
-  A stale Windows installer that could replace a newer manual install is tracked in
-  [#37](https://github.com/Cujuju/gpui-toolkit/issues/37).
+- **electron-updates, Windows handoff:** a guard now refuses a staged installer when the installed
+  app changed before or during shutdown, and checks again before asking for elevation
+  ([#37](https://github.com/Cujuju/gpui-toolkit/issues/37)). Windows 11 tests ran the real launcher
+  and PowerShell guard with small stand-in installers and a simulated elevation failure. An
+  installer that starts writing after the guard's last check can still race it.
 - **electron-demo-screenshots, page growth:** upstream finds hidden content in the DOM. A native
   demo reports it through `Demo::overflow`, which defaults to none. DevTools helpers have no
   native use.
@@ -154,8 +183,9 @@ A fourth review found two more:
 - **A tap whose release a row captured left another log's mouse contact held.**
 - **Notices stayed paused after a hovered custom card stopped rendering.**
 
-A fifth and sixth review found two more, plus an older defect tracked in
-[#44](https://github.com/Cujuju/gpui-toolkit/issues/44):
+A fifth and sixth review found two more. They also found an older defect: a custom card that stopped
+rendering kept its native space ([#44](https://github.com/Cujuju/gpui-toolkit/issues/44)). That was
+fixed separately in [#53](https://github.com/Cujuju/gpui-toolkit/pull/53):
 
 - **A tap whose press a row captured released a mouse held on another log.** Logs in a
   window now share the tap mark.
@@ -197,6 +227,11 @@ An eleventh review found two more:
   showed it. Hiding a window now ends its hover. The pause returns on the next move or hover report.
 - **A tap no longer let go of a row the log was holding in place.** It does again, without
   affecting a held mouse.
+
+Combining these fixes with [#53](https://github.com/Cujuju/gpui-toolkit/pull/53) needed one change.
+An empty card no longer leaves a panel behind, so nothing reported that the pointer had left it.
+The notice center now ends that hover itself. It pauses again when the card returns under a still
+pointer.
 
 These limits remain in the log:
 
