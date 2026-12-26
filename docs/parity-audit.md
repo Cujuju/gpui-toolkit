@@ -5,8 +5,8 @@ This audit compares the native toolkit with
 [PORT.md](../PORT.md) records what each phase delivered. This page records what the
 register's one-line summaries leave out, and what is still unproven.
 
-**Status: in progress.** Phases 1, 3, 5 and 6 are on main at 4939e3d. Phases 2, 4 and 7
-are not. No parity claim is made until all of them have landed and the integrated revision
+**Status: in progress.** Phases 1, 3, 5, 6 and 7 are on main at 4bb9489. Phases 2 and 4
+are not. No parity claim is made until both have landed and the integrated revision
 has been checked on each platform.
 [#9](https://github.com/Cujuju/gpui-toolkit/issues/9) stays open until then.
 
@@ -27,7 +27,7 @@ and unclear cases were checked in the code. It does not mean every test was port
 | kv-tooltip | 124 | 2 | Waiting for phase |
 | context-menu | 100 | 2 | Waiting for phase |
 | virtual-log | 70 | 5 | Test names compared |
-| electron-updates | 69 | 7 | Waiting for phase |
+| electron-updates | 69 | 7 | Test names and exports compared |
 | electron-notices | 62 | 5 | Test names compared |
 | chip-flyout | 55 | 4 | Waiting for phase |
 | pill-toggle | 54 | 4 | Waiting for phase |
@@ -44,7 +44,7 @@ and unclear cases were checked in the code. It does not mean every test was port
 | select-flyout | 28 | 4 | Waiting for phase |
 | glass-menu | 25 | 2 | Waiting for phase |
 | alert-dialog | 23 | 2 | Waiting for phase |
-| electron-demo-screenshots | 10 | 7 | Waiting for phase |
+| electron-demo-screenshots | 10 | 7 | Test names and exports compared |
 
 ## Behavior the register does not name
 
@@ -59,7 +59,6 @@ Check each of these when its phase lands. Record a reason for any that is exclud
 - **chip-flyout:** selected items hoisted once per opening, Clear, badges.
 - **editable-list-row:** deferred rename, focus return.
 - **kv-tooltip:** hide on scroll, suppression after a press, one tooltip at a time, description always available.
-- **electron-updates:** chunked downloads, macOS translocation, elevation, re-check before install, publish order.
 
 ## Differences in landed phases
 
@@ -82,6 +81,17 @@ Check each of these when its phase lands. Record a reason for any that is exclud
   tests confirm that a finished touch leaves later mouse drags and clicks alone. A tap made
   while the mouse drags a splitter ends that drag. Tracked in
   [#12](https://github.com/Cujuju/gpui-toolkit/issues/12).
+- **electron-updates, index building:** upstream exports `buildIndex` for custom release scripts.
+  The native release tool builds indexes itself and keeps that function private.
+- **electron-updates, packaged installs:** real updates between packaged versions are unproven here.
+  Tracked in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24),
+  [#38](https://github.com/Cujuju/gpui-toolkit/issues/38) and
+  [#39](https://github.com/Cujuju/gpui-toolkit/issues/39). A stale Windows installer that could
+  replace a newer manual install is tracked in
+  [#37](https://github.com/Cujuju/gpui-toolkit/issues/37).
+- **electron-demo-screenshots, page growth:** upstream finds hidden content in the DOM. A native
+  demo reports it through `Demo::overflow`, which defaults to none. DevTools helpers have no
+  native use.
 - **pattern-workshop, host duties:** as upstream, the host answers meaning checks and delivers
   alerts. Matching blocks its thread, so use trusted expressions and bounded text.
 
