@@ -8,7 +8,7 @@ use super::view::{Dock, Spot};
 use crate::popup_menu::{PopupItem, PopupMenu, PopupPlace};
 use crate::theme::theme;
 use crate::tiling::number;
-use cujuju_workspace::dock::{RailOverflow, RailSide, visible_rail_count};
+use cujuju_workspace::dock::{OpenPolicy, RailOverflow, RailSide, visible_rail_count};
 use gpui::{
     Anchor, AnyElement, App, AvailableSpace, Bounds, Context, CursorStyle, Edges, Entity,
     FontStyle, FontWeight, HoverListenerMode, MouseButton, Orientation, Pixels, Role, SharedString,
@@ -297,19 +297,33 @@ fn build(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let label = dock.read(cx).look.label.clone();
+    let (label, ids, multi) = {
+        let dock = dock.read(cx);
+        let state = &dock.state;
+        let ids: Vec<String> = state.rail_ids().into_iter().map(str::to_owned).collect();
+        let open_on_rail = ids.iter().filter(|id| state.is_open(id)).count();
+        let pinnable_on_rail = !state.options.has_rail_divider()
+            && ids.len() > 1
+            && ids
+                .iter()
+                .any(|id| state.is_pinned(id) || state.spec(id).is_some_and(|spec| spec.pinnable));
+        let multi =
+            state.options.policy == OpenPolicy::Multi || open_on_rail > 1 || pinnable_on_rail;
+        (dock.look.label.clone(), ids, multi)
+    };
     let strip = div()
         .id("rail-strip")
         .role(Role::TabList)
         .aria_label(label)
         .aria_orientation(Orientation::Vertical)
+        .when(multi, |strip| {
+            strip.a11y_synthetic_children(|builder| {
+                builder.parent_node().set_multiselectable();
+            })
+        })
         .size_full()
         .flex()
         .flex_col();
-    let ids: Vec<String> = {
-        let state = &dock.read(cx).state;
-        state.rail_ids().into_iter().map(str::to_owned).collect()
-    };
     if dock.read(cx).state.options.rail_overflow == RailOverflow::Pan {
         return dock.update(cx, |this, cx| {
             this.set_overflowed(Vec::new(), window, cx);

@@ -158,6 +158,7 @@ impl Dock {
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector)
             .role(Role::Button)
+            .aria_expanded(open)
             .flex()
             .flex_1()
             .min_w_0()

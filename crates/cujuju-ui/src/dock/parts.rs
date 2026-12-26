@@ -311,6 +311,7 @@ impl Dock {
                     div()
                         .id(SharedString::from(format!("attach-{id}")))
                         .role(Role::Button)
+                        .aria_label(ATTACH_HINT)
                         .focusable()
                         .tab_stop(true)
                         .cursor_pointer()

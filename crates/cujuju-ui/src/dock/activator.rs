@@ -47,7 +47,6 @@ impl Dock {
         let (clicked, pressed, keyed) = (id.to_owned(), id.to_owned(), id.to_owned());
         element
             .track_focus(&focus)
-            .aria_expanded(self.state.is_open(id))
             .aria_label(self.spoken_label(id))
             .when_some(tooltip, |element, text| element.tooltip(hint(text)))
             .cursor_pointer()
@@ -69,7 +68,7 @@ impl Dock {
             }))
     }
 
-    fn spoken_label(&self, id: &str) -> SharedString {
+    pub(super) fn spoken_label(&self, id: &str) -> SharedString {
         let title = self.title(id);
         let Some(look) = self.panels.get(id).map(|entry| &entry.look) else {
             return title;
