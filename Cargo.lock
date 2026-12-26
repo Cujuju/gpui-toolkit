@@ -1192,6 +1192,7 @@ name = "cujuju-ui"
 version = "0.1.0"
 dependencies = [
  "cujuju-core",
+ "cujuju-workspace",
  "gpui",
 ]
 

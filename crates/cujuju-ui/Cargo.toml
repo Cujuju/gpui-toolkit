@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 cujuju-core = { path = "../cujuju-core" }
+cujuju-workspace = { path = "../cujuju-workspace" }
 gpui.workspace = true
 
 [dev-dependencies]
