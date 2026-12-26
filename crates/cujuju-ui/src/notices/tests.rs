@@ -698,3 +698,19 @@ fn a_file_dragged_across_a_card_does_not_pause(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(card, None, Modifiers::none());
     assert!(paused(cx));
 }
+
+#[gpui::test]
+fn a_file_dropped_on_a_card_pauses_it(cx: &mut TestAppContext) {
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let card = hover_card(&center, cx);
+    let paused = |cx: &mut VisualTestContext| center.read_with(cx, |s, _| s.queue.paused());
+    cx.simulate_event(FileDropEvent::Entered {
+        position: card,
+        paths: Default::default(),
+    });
+    cx.run_until_parked();
+    assert!(!paused(cx));
+    cx.simulate_event(FileDropEvent::Submit { position: card });
+    cx.run_until_parked();
+    assert!(paused(cx));
+}

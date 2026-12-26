@@ -1,8 +1,8 @@
 use super::*;
 use crate::hooks::floating_bounds;
 use gpui::{
-    AnyWindowHandle, Div, Entity, Hitbox, HitboxBehavior, MouseExitEvent, MouseMoveEvent, Pixels,
-    Size, WeakEntity, WindowId, canvas, div, px, size,
+    AnyWindowHandle, Div, Entity, Hitbox, HitboxBehavior, MouseExitEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Size, WeakEntity, WindowId, canvas, div, px, size,
 };
 
 pub(super) const GAP: f32 = 8.;
@@ -138,6 +138,7 @@ impl NoticeCenter {
                     return;
                 };
                 let center = weak.clone();
+                let dropped = weak.clone();
                 w.on_mouse_event(move |_: &MouseMoveEvent, phase, w, cx| {
                     let _painted = &painted;
                     if phase.capture() {
@@ -150,6 +151,18 @@ impl NoticeCenter {
                                 if cx.has_active_drag() {
                                     m.pointer.inside = false;
                                 } else {
+                                    m.pointer.enter(window_hovered(w));
+                                }
+                            })
+                            .ok();
+                    }
+                });
+                // The drag ends after this event, and the next frame reads the hit test.
+                w.on_mouse_event(move |_: &MouseUpEvent, phase, w, cx| {
+                    if phase.capture() && cx.has_active_drag() {
+                        dropped
+                            .update(cx, |s, _| {
+                                if let Some(m) = s.mounts.get_mut(&id) {
                                     m.pointer.enter(window_hovered(w));
                                 }
                             })
