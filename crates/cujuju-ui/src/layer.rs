@@ -9,8 +9,8 @@ use cujuju_core::overlay::Rect;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, DispatchPhase, Element, ElementId, Entity,
     FocusHandle, Global, GlobalElementId, HitboxBehavior, InspectorElementId, KeystrokeEvent,
-    LayoutId, MouseDownEvent, Pixels, Point, Position, Size, Style, Subscription, WeakFocusHandle,
-    Window, WindowId, canvas, point, prelude::*, px, size,
+    LayoutId, LongPressEvent, MouseDownEvent, MouseMoveEvent, Pixels, Point, Position, Size, Style,
+    Subscription, WeakFocusHandle, Window, WindowId, canvas, point, prelude::*, px, size,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -51,6 +51,8 @@ struct Record {
     pending: Rc<()>,
     bounds: RefCell<Vec<Bounds<Pixels>>>,
     return_focus: RefCell<Option<WeakFocusHandle>>,
+    /// Whether the pointer has been used since this surface was drawn.
+    pointer_used: Cell<bool>,
 }
 
 impl Record {
@@ -126,6 +128,35 @@ pub(crate) fn modal_open(window: &Window, cx: &App) -> bool {
     })
 }
 
+pub(crate) fn newest_order(cx: &App) -> usize {
+    cx.try_global::<Layers>()
+        .map_or(0, |layers| layers.last_order)
+}
+
+/// The newest layer that a tooltip started by the pointer can belong to. Until the pointer is used
+/// over a dialog, such a tooltip was started by something beneath it.
+pub(crate) fn hint_order(window: &Window, cx: &App) -> usize {
+    let Some(layers) = cx.try_global::<Layers>() else {
+        return 0;
+    };
+    layers
+        .open_in(window.window_handle().window_id())
+        .filter(|(_, record)| record.kind == LayerKind::Modal && !record.pointer_used.get())
+        .map(|(order, _)| order - 1)
+        .min()
+        .unwrap_or(layers.last_order)
+}
+
+/// Whether a dialog newer than `order` is open.
+pub(crate) fn modal_above(order: usize, window: &Window, cx: &App) -> bool {
+    let id = window.window_handle().window_id();
+    cx.try_global::<Layers>().is_some_and(|layers| {
+        layers
+            .open_in(id)
+            .any(|(other, record)| other > order && record.kind == LayerKind::Modal)
+    })
+}
+
 /// One floating surface. The owning entity keeps it for its whole life.
 #[derive(Clone)]
 pub(crate) struct Layer {
@@ -165,6 +196,7 @@ impl Layer {
             pending: Rc::default(),
             bounds: RefCell::default(),
             return_focus: RefCell::default(),
+            pointer_used: Cell::default(),
         });
         let layers = cx.default_global::<Layers>();
         layers.records.retain(|record| record.strong_count() > 0);
@@ -183,6 +215,7 @@ impl Layer {
         self.enter(window, cx);
         self.register(cx);
         self.record.round.set(0);
+        self.record.pointer_used.set(false);
         let focused = window.focused(cx).map(|focus| focus.downgrade());
         *self.record.return_focus.borrow_mut() = focused;
         // Older layers inside cached views must report how many rounds they need.
@@ -639,6 +672,12 @@ impl Element for FloatingElement {
                     listener(event, window, cx);
                 }
             });
+        }
+        if this.layer.record.kind == LayerKind::Modal {
+            let moved = this.layer.record.clone();
+            let held = moved.clone();
+            window.on_mouse_event(move |_: &MouseMoveEvent, _, _, _| moved.pointer_used.set(true));
+            window.on_mouse_event(move |_: &LongPressEvent, _, _, _| held.pointer_used.set(true));
         }
         if this.visible {
             content.paint(window, cx);

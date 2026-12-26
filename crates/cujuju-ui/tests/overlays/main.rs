@@ -3,6 +3,7 @@
 mod dialog;
 mod dock;
 mod glass;
+mod hint;
 mod menu;
 mod popover;
 mod tooltip;
@@ -15,6 +16,8 @@ use gpui::{
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 const WINDOW: (f32, f32) = (800., 600.);
+/// Longer than GPUI waits before it shows a native tooltip.
+const HINT_DELAY: u64 = 1000;
 
 type Content = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 

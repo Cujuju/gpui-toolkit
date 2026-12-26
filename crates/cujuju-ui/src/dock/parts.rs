@@ -5,6 +5,7 @@ use super::view::{Dock, Spot};
 use crate::hooks::measure;
 use crate::theme::theme;
 use crate::tiling::no_drag;
+use crate::tooltip::native_tooltip;
 use gpui::{
     AnyElement, AnyView, App, Context, Edges, FontWeight, IntoElement, Pixels, Render, Role,
     SharedString, Window, div, prelude::*, px,
@@ -25,6 +26,7 @@ impl Render for Hint {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme(cx);
         div()
+            .debug_selector(|| "dock-hint".into())
             .px_2()
             .py_1()
             .rounded(RADIUS)
@@ -39,7 +41,7 @@ impl Render for Hint {
 }
 
 pub(super) fn hint(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    move |_, cx| cx.new(|_| Hint(text.clone())).into()
+    native_tooltip(move |_, cx| cx.new(|_| Hint(text.clone())).into())
 }
 
 #[derive(Clone, Copy)]

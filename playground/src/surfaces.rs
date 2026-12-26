@@ -11,7 +11,7 @@ use cujuju_ui::{
     },
     popover::{Placement, PopoverState, anchored_popover, popover_anchor},
     theme::theme,
-    tooltip::{TooltipPlacement, kv_tooltip},
+    tooltip::{TooltipPlacement, kv_tooltip, native_tooltip},
 };
 use gpui::{
     AnyView, App, Bounds, Context, Div, Entity, FontWeight, MouseButton, Pixels, Point, Role,
@@ -46,6 +46,25 @@ const PLACEMENTS: [(Placement, &str); 8] = [
 
 pub fn demo(window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| Surfaces::new(window, cx)).into()
+}
+
+/// Shown with GPUI's own tooltip, which the dialog must cover.
+struct DeleteHint;
+
+impl Render for DeleteHint {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        div()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .text_color(t.text)
+            .text_xs()
+            .child("Asks before deleting")
+    }
 }
 
 struct Surfaces {
@@ -446,9 +465,13 @@ impl Render for Surfaces {
                         div()
                             .flex()
                             .gap_2()
-                            .child(button("delete", "Delete", t, false).on_click(
-                                cx.listener(|this, _, window, cx| this.confirm(false, window, cx)),
-                            ))
+                            .child(
+                                button("delete", "Delete", t, false)
+                                    .tooltip(native_tooltip(|_, cx| cx.new(|_| DeleteHint).into()))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.confirm(false, window, cx);
+                                    })),
+                            )
                             .child(button("delete-fails", "Fail once", t, false).on_click(
                                 cx.listener(|this, _, window, cx| this.confirm(true, window, cx)),
                             )),

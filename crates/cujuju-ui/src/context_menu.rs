@@ -10,6 +10,7 @@ use crate::{
     },
     slider::slider,
     theme::theme,
+    tooltip::native_tooltip,
 };
 use cujuju_core::overlay::{
     PointerSample, SubmenuHover, place_at_point, place_submenu, submenu_max_height,
@@ -996,7 +997,9 @@ impl ContextMenu {
                     }));
                 match reason {
                     Some(reason) => content
-                        .tooltip(move |_, cx| cx.new(|_| Reason(reason.clone())).into())
+                        .tooltip(native_tooltip(move |_, cx| {
+                            cx.new(|_| Reason(reason.clone())).into()
+                        }))
                         .into_any_element(),
                     None => content.into_any_element(),
                 }
@@ -1240,6 +1243,7 @@ impl Render for Reason {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme(cx);
         div()
+            .debug_selector(|| "menu-reason".into())
             .px_2()
             .py_1()
             .rounded_sm()

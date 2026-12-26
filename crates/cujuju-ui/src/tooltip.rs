@@ -3,17 +3,17 @@
 use crate::{
     hooks::floating_bounds,
     layer::{
-        Layer, LayerKind, Overlay, any_surface_open, extent, floating, overlay_probe, position,
-        rect, watch_escape,
+        Layer, LayerKind, Overlay, any_surface_open, extent, floating, hint_order, modal_above,
+        newest_order, overlay_probe, position, rect, watch_escape,
     },
 };
 pub use cujuju_core::overlay::TooltipPlacement;
 use cujuju_core::overlay::{CursorPlacement, HoverIntent, HoverRules, place_beside_anchor};
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, ElementId, Entity, FocusHandle, Global,
-    Hitbox, HitboxBehavior, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Role,
-    ScrollEvent, SharedString, Subscription, Task, WeakEntity, Window, WindowId, canvas, div,
-    prelude::*, px, relative, rgb,
+    AnyElement, AnyView, App, Bounds, Context, DispatchPhase, ElementId, Entity, FocusHandle,
+    Global, Hitbox, HitboxBehavior, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point,
+    Render, Role, ScrollEvent, SharedString, Subscription, Task, WeakEntity, Window, WindowId,
+    canvas, div, prelude::*, px, relative, rgb,
 };
 use std::{
     collections::HashMap,
@@ -39,6 +39,34 @@ const ANCHOR_GAP: f32 = 4.;
 
 pub type Entries = Vec<(SharedString, SharedString)>;
 type Extra = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// Wraps the builder given to GPUI's `.tooltip(..)` so that a dialog opening later covers it.
+/// GPUI paints tooltips above everything and leaves them there until the pointer moves.
+///
+/// ```ignore
+/// row.tooltip(native_tooltip(move |_, cx| cx.new(|_| Hint(text.clone())).into()))
+/// ```
+pub fn native_tooltip(
+    build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        let content = build(window, cx);
+        let order = hint_order(window, cx);
+        cx.new(|_| NativeTooltip { content, order }).into()
+    }
+}
+
+struct NativeTooltip {
+    content: AnyView,
+    order: usize,
+}
+
+impl Render for NativeTooltip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let covered = modal_above(self.order, window, cx);
+        div().when(!covered, |tooltip| tooltip.child(self.content.clone()))
+    }
+}
 
 /// Reads the rows as text, for example "Bid: 101.2. Ask: 101.4".
 pub fn describe_entries(entries: &[(SharedString, SharedString)]) -> SharedString {
@@ -94,6 +122,8 @@ struct TooltipState {
     over_trigger: bool,
     over_panel: bool,
     from_focus: bool,
+    /// The newest layer open when the pointer or focus arrived. A later dialog covers the trigger.
+    order: usize,
     frozen: Option<Frozen>,
     timer: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -108,6 +138,7 @@ impl TooltipState {
             cx.defer_in(window, |this, window, cx| {
                 if this.config.describe && this.trigger_focus.contains_focused(window, cx) {
                     this.from_focus = !this.over_trigger;
+                    this.order = newest_order(cx);
                     this.change(window, cx, |intent, _, rules| intent.show_now(rules));
                 }
             });
@@ -137,6 +168,7 @@ impl TooltipState {
             over_trigger: false,
             over_panel: false,
             from_focus: false,
+            order: 0,
             frozen: None,
             timer: None,
             _subscriptions: subscriptions,
@@ -153,7 +185,8 @@ impl TooltipState {
     }
 
     fn rules(&self, window: &Window, cx: &App) -> HoverRules {
-        let blocked = self.config.defer_to_surfaces && any_surface_open(window, cx);
+        let blocked = modal_above(self.order, window, cx)
+            || self.config.defer_to_surfaces && any_surface_open(window, cx);
         HoverRules {
             can_show: self.config.rules.can_show && !blocked,
             ..self.config.rules
@@ -250,6 +283,7 @@ impl TooltipState {
         self.over_panel = over_panel;
         if over_trigger && !was_over.0 {
             self.from_focus = false;
+            self.order = hint_order(window, cx);
         }
         if was_over == (over_trigger, over_panel) {
             return;

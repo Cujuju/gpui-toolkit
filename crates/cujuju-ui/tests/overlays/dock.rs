@@ -15,6 +15,7 @@ const PANELS: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
 const BUTTON: &str = "activator-b";
 const FLYOUT: &str = "flyout-a";
 const PANEL: &str = "panel-popover";
+const HINT: &str = "dock-hint";
 const LEFT: Option<MouseButton> = Some(MouseButton::Left);
 
 #[derive(Clone)]
@@ -38,7 +39,8 @@ fn page(cx: &mut TestAppContext) -> (Page, &mut VisualTestContext) {
         |window, cx| {
             let dock = cx.new(|cx| Dock::new(options, DockLook::default(), window, cx));
             for id in PANELS {
-                let panel = DockPanel::new(PanelSpec::new(id), id, cx.new(|_| EmptyView));
+                let panel = DockPanel::new(PanelSpec::new(id), id, cx.new(|_| EmptyView))
+                    .look(|look| look.tooltip = Some("Open panel".into()));
                 dock.update(cx, |dock, cx| dock.add_panel(panel, cx))
                     .unwrap();
             }
@@ -176,6 +178,23 @@ fn the_rail_does_not_pan_beneath_a_dialog(cx: &mut TestAppContext) {
         .dock
         .read_with(cx, |dock, _| dock.state().order().eq(PANELS));
     assert!(order, "nor reorder");
+}
+
+#[gpui::test]
+fn a_dialog_covers_the_hint_of_a_rail_button(cx: &mut TestAppContext) {
+    let (page, cx) = page(cx);
+    // The fixture has just moved the pointer onto the button.
+    open_dialog(&page, cx);
+    cx.wait(HINT_DELAY);
+    assert!(!cx.shows(HINT), "a pending hint showed over the dialog");
+
+    cx.press("escape");
+    cx.move_to(400., 400.);
+    cx.hover(BUTTON);
+    cx.wait(HINT_DELAY);
+    assert!(cx.shows(HINT));
+    open_dialog(&page, cx);
+    assert!(!cx.shows(HINT), "a visible hint stayed over the dialog");
 }
 
 #[gpui::test]
