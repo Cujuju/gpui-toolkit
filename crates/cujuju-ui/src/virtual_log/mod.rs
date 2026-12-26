@@ -22,13 +22,12 @@ pub struct VirtualLog {
     focus: FocusHandle,
     current: Option<String>,
     frame: AfterFrame,
-    contacts: contact::Contacts,
-    mount: contact::Mount,
+    /// Every window that shows the log, newest first.
+    mounts: Vec<contact::Mount>,
 }
 
 impl VirtualLog {
     pub fn new(
-        window: &mut Window,
         cx: &mut Context<Self>,
         render_row: impl Fn(&str, &mut Window, &mut App) -> AnyElement + 'static,
     ) -> Self {
@@ -39,8 +38,7 @@ impl VirtualLog {
             focus: cx.focus_handle().tab_stop(true),
             current: None,
             frame: AfterFrame::default(),
-            contacts: Default::default(),
-            mount: contact::Mount::new(window, cx),
+            mounts: Vec::new(),
         }
     }
 
@@ -62,7 +60,7 @@ impl VirtualLog {
     }
 
     fn schedule(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.contacts.held() || !self.log.is_scrolling() {
+        if self.held() || !self.log.is_scrolling() {
             return;
         }
         let weak = cx.weak_entity();

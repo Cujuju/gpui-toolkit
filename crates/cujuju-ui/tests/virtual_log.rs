@@ -121,9 +121,9 @@ impl Render for Pair {
     }
 }
 
-fn log(child: Child, seen: Phases, w: &mut Window, cx: &mut Context<VirtualLog>) -> VirtualLog {
+fn log(child: Child, seen: Phases, cx: &mut Context<VirtualLog>) -> VirtualLog {
     let render = move |_: &str, _: &mut Window, _: &mut App| row(child, &seen);
-    let mut view = VirtualLog::new(w, cx, render);
+    let mut view = VirtualLog::new(cx, render);
     view.log.replace(rows(0..ROWS));
     view
 }
@@ -143,14 +143,14 @@ impl<'a> Touch<'a> {
     fn new(child: Child, cx: &'a mut TestAppContext) -> Self {
         let seen = Phases::default();
         let phases = seen.clone();
-        let (view, cx) = cx.add_window_view(move |w, cx| log(child, phases, w, cx));
+        let (view, cx) = cx.add_window_view(move |_, cx| log(child, phases, cx));
         Self::open(view, VIEW / 2., seen, cx)
     }
 
     /// Touches the first of two logs, whose rows hold the child.
     fn pair(child: Child, cx: &'a mut TestAppContext) -> (Self, Entity<Pair>) {
-        let (pair, cx) = cx.add_window_view(|w, cx| Pair {
-            logs: std::array::from_fn(|_| cx.new(|cx| log(child, Phases::default(), w, cx))),
+        let (pair, cx) = cx.add_window_view(|_, cx| Pair {
+            logs: std::array::from_fn(|_| cx.new(|cx| log(child, Phases::default(), cx))),
             first: Slot::Shown,
             alone: false,
         });
@@ -537,9 +537,13 @@ fn moves_to_another_window(held: bool, cx: &mut TestAppContext) {
     let view = t.view.clone();
     // The new window paints the log before the old one drops its listeners.
     let next = t.cx.add_window(move |_, _| Host(view));
-    t.cx.update(|w, _| w.remove_window());
     let cx = &mut VisualTestContext::from_window(next.into(), t.cx);
     cx.simulate_resize(size(px(VIEW), px(VIEW)));
+    cx.run_until_parked();
+    // The old window paints it once more, then closes without repainting the new one.
+    t.cx.update(|w, _| w.refresh());
+    t.cx.run_until_parked();
+    t.cx.update(|w, _| w.remove_window());
     let log = t.view;
     let settled = |cx: &mut VisualTestContext| {
         cx.executor().advance_clock(REST);
@@ -560,4 +564,30 @@ fn moves_to_another_window(held: bool, cx: &mut TestAppContext) {
     assert!(!settled(cx));
     cx.deactivate_window();
     assert!(settled(cx), "the log still watches the closed window");
+}
+
+#[gpui::test]
+fn a_second_window_showing_the_log_keeps_the_hold(cx: &mut TestAppContext) {
+    let mut t = Touch::new(Child::Plain, cx);
+    let view = t.view.clone();
+    let next = t.cx.add_window(move |_, _| Host(view));
+    let other = &mut VisualTestContext::from_window(next.into(), t.cx);
+    other.simulate_resize(size(px(VIEW), px(VIEW)));
+    let rest = |t: &mut Touch, other: &mut VisualTestContext| {
+        other.executor().advance_clock(REST);
+        for _ in 0..QUIET_FRAMES {
+            for cx in [&mut *t.cx, &mut *other] {
+                cx.update(|w, cx| w.simulate_next_frame(cx));
+                cx.update(|w, _| w.refresh());
+                cx.run_until_parked();
+            }
+        }
+    };
+    let at = point(px(VIEW / 2.), px(VIEW / 2.));
+    other.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    rest(&mut t, other);
+    assert!(t.scrolling(), "the other window released the mouse");
+    other.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    rest(&mut t, other);
+    assert!(!t.scrolling());
 }

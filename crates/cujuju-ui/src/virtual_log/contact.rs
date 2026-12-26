@@ -1,30 +1,33 @@
-//! Which logs the mouse or a finger holds.
+//! Which windows show a log, and whether the mouse or a finger holds it there.
 use super::VirtualLog;
 use gpui::{
-    App, Context, Global, Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ScrollEvent, ScrollSource, Subscription, TouchPhase, WeakEntity, Window, WindowId,
+    AnyWindowHandle, App, Context, Entity, EntityId, Global, Hitbox, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ScrollEvent, ScrollSource, Subscription, TouchPhase, WeakEntity,
+    Window, WindowId, prelude::*,
 };
-use std::rc::{Rc, Weak};
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct Contacts {
+struct Contacts {
     mouse: bool,
     touch: bool,
 }
 
-impl Contacts {
-    pub(super) fn held(self) -> bool {
-        self.mouse || self.touch
-    }
+/// A window that paints the log.
+pub(super) struct Mount {
+    window: AnyWindowHandle,
+    /// Held by the painted listeners, so GPUI releases it once a frame leaves the log out.
+    painted: WeakEntity<()>,
+    contacts: Contacts,
+    _watch: [Subscription; 2],
 }
 
-/// Shared by every log. A row can stop an event before later logs hear it, so the first log
-/// passes a release to all logs held in its window.
+/// A row can stop an event before later logs hear it, so the first log passes a release to every
+/// log in its window.
 #[derive(Default)]
 struct Shared {
     /// The window receiving a tap as a left press and release, which say nothing about the mouse.
     tapping: Option<WindowId>,
-    held: Vec<(WindowId, WeakEntity<VirtualLog>)>,
+    shown: Vec<(WindowId, WeakEntity<VirtualLog>)>,
 }
 impl Global for Shared {}
 
@@ -42,47 +45,24 @@ fn start_tap(w: &Window, cx: &mut App) {
     cx.defer(|cx| cx.default_global::<Shared>().tapping = None);
 }
 
-fn change_held(change: fn(&mut Contacts), w: &mut Window, cx: &mut App) {
+fn change_all(change: fn(&mut Contacts), w: &mut Window, cx: &mut App) {
     let Some(shared) = cx.try_global::<Shared>() else {
         return;
     };
     let window = id(w);
-    let held = shared.held.iter().filter(|(at, _)| *at == window);
-    for log in held.map(|(_, log)| log.clone()).collect::<Vec<_>>() {
+    let shown = shared.shown.iter().filter(|(at, _)| *at == window);
+    for log in shown.map(|(_, log)| log.clone()).collect::<Vec<_>>() {
         log.update(cx, |s, cx| s.change_contacts(change, w, cx))
             .ok();
     }
 }
 
-/// The window that shows the log.
-pub(super) struct Mount {
-    window: WindowId,
-    /// Alive while the listeners of the last frame that painted the log are.
-    painted: Weak<()>,
-    _watch: [Subscription; 2],
-}
-
-impl Mount {
-    pub(super) fn new(w: &mut Window, cx: &mut Context<VirtualLog>) -> Self {
-        let active = cx.observe_window_activation(w, |s, w, cx| {
-            if !w.is_window_active() {
-                s.release(w, cx)
-            }
-        });
-        let visible = cx.observe_window_visibility(w, |s, _, w, cx| {
-            if !w.is_visible() {
-                s.release(w, cx)
-            }
-        });
-        Self {
-            window: id(w),
-            painted: Weak::new(),
-            _watch: [active, visible],
-        }
-    }
-}
-
 impl VirtualLog {
+    pub(super) fn held(&self) -> bool {
+        let mut contacts = self.mounts.iter().map(|m| m.contacts);
+        contacts.any(|c| c.mouse || c.touch)
+    }
+
     pub(super) fn press(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !tapping(w, cx) {
             self.change_contacts(|c| c.mouse = true, w, cx);
@@ -99,45 +79,87 @@ impl VirtualLog {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let was = self.contacts.held();
-        change(&mut self.contacts);
-        let held = self.contacts.held();
-        if was == held {
-            return;
+        let was = self.held();
+        let window = w.window_handle();
+        if let Some(mount) = self.mounts.iter_mut().find(|m| m.window == window) {
+            change(&mut mount.contacts);
         }
-        let this = cx.weak_entity();
-        let logs = &mut cx.default_global::<Shared>().held;
-        logs.retain(|(_, log)| *log != this && log.upgrade().is_some());
-        if held {
-            logs.push((id(w), this));
+        if self.held() != was {
+            self.log.pointer(!was, cx.background_executor().now());
+            self.tick(w, cx);
         }
-        self.log.pointer(held, cx.background_executor().now());
-        self.tick(w, cx);
     }
 
-    /// GPUI drops the old listeners after a frame without the log, and another window never hears
-    /// them, so a release can go unseen.
-    fn painted(&mut self, listener: Weak<()>, w: &mut Window, cx: &mut Context<Self>) {
-        let moved = self.mount.window != id(w);
-        let missed = self.mount.painted.strong_count() == 0;
-        if moved {
-            self.mount = Mount::new(w, cx);
-            // The last window may close before it runs the frame that scrolling waits for. Two
-            // windows can briefly share the log, so do not make each redraw the other.
-            self.schedule(w, cx);
+    fn mount(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Entity<()> {
+        let window = w.window_handle();
+        let mut here = self.mounts.iter().filter(|m| m.window == window);
+        if let Some(painted) = here.find_map(|m| m.painted.upgrade()) {
+            return painted;
         }
-        self.mount.painted = listener;
-        if self.contacts.held() && (moved || missed) {
-            cx.defer_in(w, |s, w, cx| s.release(w, cx));
+        let painted = cx.new(|_| ());
+        let entity = painted.entity_id();
+        cx.observe_release(&painted, move |s, _, cx| s.unmount(entity, cx))
+            .detach();
+        let active = cx.observe_window_activation(w, |s, w, cx| {
+            if !w.is_window_active() {
+                s.release(w, cx)
+            }
+        });
+        let visible = cx.observe_window_visibility(w, |s, _, w, cx| {
+            if !w.is_visible() {
+                s.release(w, cx)
+            }
+        });
+        // First, ahead of a mount in this window that is about to be released.
+        let mount = Mount {
+            window,
+            painted: painted.downgrade(),
+            contacts: Contacts::default(),
+            _watch: [active, visible],
+        };
+        self.mounts.insert(0, mount);
+        let log = cx.weak_entity();
+        let shown = &mut cx.default_global::<Shared>().shown;
+        shown.retain(|(_, log)| log.upgrade().is_some());
+        shown.push((window.window_id(), log));
+        self.schedule(w, cx);
+        painted
+    }
+
+    /// Lets go of what the window held, since it will not report a release.
+    fn unmount(&mut self, painted: EntityId, cx: &mut Context<Self>) {
+        let was = self.held();
+        let mut mounts = self.mounts.iter();
+        let Some(i) = mounts.position(|m| m.painted.entity_id() == painted) else {
+            return;
+        };
+        let gone = (self.mounts.remove(i).window.window_id(), cx.weak_entity());
+        let shown = &mut cx.default_global::<Shared>().shown;
+        if let Some(i) = shown.iter().position(|entry| *entry == gone) {
+            shown.remove(i);
+        }
+        if was && !self.held() {
+            self.log.pointer(false, cx.background_executor().now());
+            cx.notify();
+        }
+        // A closed window never runs the frame that scrolling waits for.
+        if let Some(next) = self.mounts.first().map(|m| m.window) {
+            let (_, log) = gone;
+            cx.defer(move |cx| {
+                next.update(cx, |_, w, cx| {
+                    log.update(cx, |s, cx| s.schedule(w, cx)).ok();
+                })
+                .ok();
+            });
         }
     }
 }
 
 /// Call before painting the rows, so none of them can stop a release first.
 pub(super) fn listen(log: WeakEntity<VirtualLog>, hitbox: Hitbox, w: &mut Window, cx: &mut App) {
-    let listener = Rc::new(());
-    log.update(cx, |s, cx| s.painted(Rc::downgrade(&listener), w, cx))
-        .ok();
+    let Ok(painted) = log.update(cx, |s, cx| s.mount(w, cx)) else {
+        return;
+    };
     w.on_mouse_event(|_: &MouseDownEvent, phase, w, cx| {
         if phase.capture() && w.last_input_was_touch() {
             start_tap(w, cx);
@@ -145,18 +167,18 @@ pub(super) fn listen(log: WeakEntity<VirtualLog>, hitbox: Hitbox, w: &mut Window
     });
     w.on_mouse_event(|e: &MouseUpEvent, phase, w, cx| {
         if phase.capture() && e.button == MouseButton::Left && !tapping(w, cx) {
-            change_held(|c| c.mouse = false, w, cx);
+            change_all(|c| c.mouse = false, w, cx);
         }
     });
     w.on_mouse_event(|e: &MouseMoveEvent, phase, w, cx| {
         if phase.capture() && e.pressed_button.is_none() {
-            change_held(|c| c.mouse = false, w, cx);
+            change_all(|c| c.mouse = false, w, cx);
         }
     });
     // GPUI reports no end for a touch cancelled before it pans, so contact starts with the pan.
     // Capture sees its end even if a child consumes the scroll.
     w.on_mouse_event(move |e: &ScrollEvent, phase, w, cx| {
-        let _painted = &listener;
+        let _painted = &painted;
         if !phase.capture() || e.source != ScrollSource::Touch {
             return;
         }
@@ -165,7 +187,7 @@ pub(super) fn listen(log: WeakEntity<VirtualLog>, hitbox: Hitbox, w: &mut Window
                 log.update(cx, |s, cx| s.change_contacts(|c| c.touch = true, w, cx))
                     .ok();
             }
-            TouchPhase::Ended | TouchPhase::Cancelled => change_held(|c| c.touch = false, w, cx),
+            TouchPhase::Ended | TouchPhase::Cancelled => change_all(|c| c.touch = false, w, cx),
             _ => {}
         }
     });
