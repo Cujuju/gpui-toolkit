@@ -15,6 +15,7 @@ use gpui::{
     prelude::*, px, size,
 };
 use presence::{Released, Stage, end_gestures, release_focus, take_back_focus};
+pub(crate) use rounds::mark_page;
 use rounds::{Placement, Rounds, Turn};
 use std::{
     cell::{Cell, RefCell},
@@ -344,6 +345,8 @@ impl Layer {
         self.record.drawn.set(false);
         self.record.bounds.borrow_mut().clear();
         self.owner().close();
+        // Suspended surfaces may have room now, also those in views that GPUI would reuse.
+        rounds::refresh_suspended(window, cx);
         let mut children: Vec<_> = cx
             .global::<Layers>()
             .all_in(self.window_id())
@@ -708,8 +711,10 @@ impl Element for Declared {
             if let Some(id) = id {
                 floating.layer.track(id, window, cx);
             }
-            let round = rounds::declare(&floating.layer.record, cx);
-            floating.queue(round, window, cx);
+            match rounds::declare(&floating.layer.record, cx) {
+                Some(round) => floating.queue(round, window, cx),
+                None => floating.layer.suspend(floating.part, window, cx),
+            }
         }
     }
 
@@ -763,7 +768,13 @@ impl Element for FloatingElement {
         let (Some(mut content), Some(place)) = (this.content.take(), this.place.take()) else {
             return;
         };
-        if let Turn::Wait(round) = rounds::take_turn(&this.layer.record, this.round, window, cx) {
+        let turn = rounds::take_turn(&this.layer.record, this.round, window, cx);
+        if let Turn::Suspend = turn {
+            this.layer.suspend(this.part, window, cx);
+            this.pending = None;
+            return;
+        }
+        if let Turn::Wait(round) = turn {
             let later = Floating {
                 layer: this.layer.clone(),
                 round,

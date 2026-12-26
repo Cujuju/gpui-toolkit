@@ -8,6 +8,7 @@ mod hint;
 mod menu;
 mod popover;
 mod returning;
+mod room;
 mod rounds;
 mod tooltip;
 

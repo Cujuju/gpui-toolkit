@@ -1,7 +1,9 @@
 use super::{DragEnd, DragReason, PointerDrag, escape_pressed};
+use crate::layer::{mark_page, overlay_probe};
 use gpui::{
     App, Context, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Styled, TouchDragEvent, TouchPhase, Window, canvas,
+    MouseUpEvent, ParentElement, Pixels, Point, Styled, TouchDragEvent, TouchPhase, Window, canvas,
+    div,
 };
 
 /// Use one tracker per gesture. Mount drag_target last inside its relative press target.
@@ -200,5 +202,11 @@ pub fn drag_click_guard() -> impl IntoElement {
     .top_0()
     .left_0()
     .size_full();
-    gpui::deferred(guard).with_priority(AFTER_CLICK_TARGETS)
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(overlay_probe(|_, w, cx| mark_page(w, cx)))
+        .child(gpui::deferred(guard).with_priority(AFTER_CLICK_TARGETS))
 }

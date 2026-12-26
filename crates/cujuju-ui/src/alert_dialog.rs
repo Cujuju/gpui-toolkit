@@ -1,8 +1,9 @@
 //! A modal confirmation for actions that destroy data or cannot be undone.
 
 use crate::{
-    layer::{Layer, LayerKind, Overlay, floating, overlay_probe, watch_escape, watch_release},
-    popover::visible_part,
+    layer::{
+        Layer, LayerKind, Overlay, floating, mark_page, overlay_probe, watch_escape, watch_release,
+    },
     theme::theme,
 };
 use gpui::{
@@ -135,7 +136,7 @@ pub struct AlertDialog {
     scope: FocusHandle,
     cancel: FocusHandle,
     confirm: FocusHandle,
-    /// Whether part of the confirm button was inside the window and the panel when last drawn.
+    /// Whether all of the confirm button was inside the window and the panel when last drawn.
     confirm_visible: Rc<Cell<bool>>,
     /// Scrolls the text above the buttons.
     scroll: ScrollHandle,
@@ -272,7 +273,9 @@ impl AlertDialog {
     /// The host callback runs outside an entity update, so it may close the dialog itself.
     fn run_confirm(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let dialog = this.read(cx);
-        if dialog.pending || !dialog.is_open() {
+        // A user cannot agree to what they cannot see.
+        let readable = dialog.layer.is_drawn() && dialog.confirm_visible.get();
+        if dialog.pending || !readable {
             return;
         }
         let session = dialog.session;
@@ -377,7 +380,7 @@ impl AlertDialog {
         let drawn = dialog.layer.is_drawn();
         let (on_cancel, on_confirm) = (
             drawn && dialog.cancel.is_focused(window),
-            drawn && dialog.confirm_visible.get() && dialog.confirm.is_focused(window),
+            drawn && dialog.confirm.is_focused(window),
         );
         match keystroke.key.as_str() {
             "escape" if !modifiers.modified() => {
@@ -476,7 +479,7 @@ impl Render for AlertDialog {
         self.follow_window(window, cx);
         self.layer.place_in_tree(None, window, cx);
         if !self.is_open() {
-            return div().absolute().into_any_element();
+            return overlay_probe(|_, window, cx| mark_page(window, cx)).into_any_element();
         }
         let palette = theme(cx);
         let options = &self.options;
@@ -512,7 +515,7 @@ impl Render for AlertDialog {
         let this = cx.entity();
         let visible = self.confirm_visible.clone();
         let probe = overlay_probe(move |bounds, window, _| {
-            visible.set(visible_part(bounds, window).is_some());
+            visible.set(bounds.is_contained_within(&window.content_mask().bounds));
         });
         let actions = div()
             .flex()

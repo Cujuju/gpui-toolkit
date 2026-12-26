@@ -42,7 +42,7 @@ Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolki
 - [x] Overlays with a dock: dialogs cover floating panels and end running drags, a held Space leaves no pan behind, popovers and tooltips keep the floating panel they came from, and popovers work in detached panels. [Layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/dock.rs)
 - [x] Hints beside dialogs ([#25](https://github.com/Cujuju/gpui-toolkit/issues/25)): a dialog covers pending and visible hints of the page, including dock hints, disabled menu reasons, key and value tooltips and any GPUI tooltip built with `native_tooltip`. The pattern workshop counts as a dialog. Hints above the dialog and in other windows still show. [Wrapper](crates/cujuju-ui/src/tooltip.rs) and [tests](crates/cujuju-ui/tests/overlays/hint.rs). Editable rows and X11 are checked with phase 4.
 - [x] Surfaces that are open but not drawn ([#36](https://github.com/Cujuju/gpui-toolkit/issues/36)): inside a parent hidden with `display: none`, or while its anchor is clipped, a dialog, popover, menu or tooltip takes no keys and gives focus back. It returns in order when it is drawn again, and a dialog then starts on Cancel. Focus never returns into a hidden surface. A dialog also keeps focus inside after it moves to another window. [Lifecycle](crates/cujuju-ui/src/layer/presence.rs), [tests](crates/cujuju-ui/tests/overlays/hidden.rs) and [return order](crates/cujuju-ui/tests/overlays/returning.rs)
-- [x] Overlapping stacks of nested popovers ([#48](https://github.com/Cujuju/gpui-toolkit/issues/48)): a dialog above them takes its own presses, also when they sit inside another `gpui::deferred`, in a cached view, or opened in the same update. Without a dialog, the panel painted on top takes the press and stays open. [Rounds](crates/cujuju-ui/src/layer/rounds.rs) and [tests](crates/cujuju-ui/tests/overlays/rounds.rs)
+- [x] Overlapping stacks of nested popovers ([#48](https://github.com/Cujuju/gpui-toolkit/issues/48)): a dialog above them takes its own presses, also when they sit inside another `gpui::deferred`, in a cached view, or opened in the same update. Without a dialog, the panel painted on top takes the press and stays open. Deeper stacks are hidden beneath a dialog instead of covering it, and Confirm runs only while the whole button is in view. [Rounds](crates/cujuju-ui/src/layer/rounds.rs), [tests](crates/cujuju-ui/tests/overlays/rounds.rs) and [tests without room](crates/cujuju-ui/tests/overlays/room.rs)
 
 The [Surfaces page](playground/src/surfaces.rs) ran natively on Windows 11 in the dark and
 light themes with isolated settings. Window captures confirmed nested popovers, a popover
@@ -59,9 +59,13 @@ Menus also move with the Up, Down, Home and End keys. Hosts store the tint JSON 
 GPUI places floating surfaces in ten rounds, one for each level of nesting, and two are left for
 content that needs its own. Newer popovers are on top as long as the rounds allow, such as with
 six pairs, or two stacks of four. Past that, an older nested popover may lie above a newer one,
-but the one painted on top is always the one that takes the press. A dialog lies above everything
-older, unless one stack is nested more than eight deep or the stacks beneath and above it
-together need more than eight rounds.
+but the one painted on top is always the one that takes the press. Nothing older is placed above
+a dialog. What has no round left beneath it, such as the ninth popover of one stack, stays open
+but hidden until the dialog closes, and so does what would need an eleventh round. Two limits
+remain, both in content that a host queues with `gpui::deferred`. GPUI still panics when such
+content itself passes ten rounds, for example inside the tenth popover of a stack. Content
+queued inside the eighth popover of a stack can take presses through a dialog. Rounds are counted
+from `drag_click_guard` or `AlertDialog`, so mount one of them at the window root, as before.
 
 GPUI does not report whether the system accepted a blur request, so hosts should let users
 turn it off. It also cannot hold back capture listeners, such as `capture_key_down` on a root

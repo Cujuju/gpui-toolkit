@@ -14,27 +14,30 @@ const OVER_DIALOG: Bounds<Pixels> = Bounds {
 };
 
 #[derive(Clone, Copy, Debug)]
-struct Setup {
-    chains: usize,
-    depth: usize,
+pub(crate) struct Setup {
+    pub chains: usize,
+    pub depth: usize,
     /// Priority of a `gpui::deferred` around the stacks, which takes a round of its own.
-    deferred: Option<usize>,
-    cached: bool,
+    pub deferred: Option<usize>,
+    /// How many of those there are, one inside the other.
+    pub wrappers: usize,
+    pub cached: bool,
     /// Opens everything in one update, before any frame shows how it is nested.
-    at_once: bool,
+    pub at_once: bool,
 }
 
-const fn stacks(chains: usize, depth: usize) -> Setup {
+pub(crate) const fn stacks(chains: usize, depth: usize) -> Setup {
     Setup {
         chains,
         depth,
         deferred: None,
+        wrappers: 1,
         cached: false,
         at_once: false,
     }
 }
 
-const fn wrapped(chains: usize, depth: usize, priority: usize) -> Setup {
+pub(crate) const fn wrapped(chains: usize, depth: usize, priority: usize) -> Setup {
     Setup {
         deferred: Some(priority),
         ..stacks(chains, depth)
@@ -60,15 +63,29 @@ const SETUPS: [Setup; 11] = [
 type Painted = Rc<RefCell<Vec<(String, Bounds<Pixels>)>>>;
 
 #[derive(Clone)]
-struct Stage {
-    chains: Rc<Vec<Vec<Entity<PopoverState>>>>,
-    dialog: Entity<AlertDialog>,
-    pressed: Log,
-    painted: Painted,
+pub(crate) struct Stage {
+    pub chains: Rc<Vec<Vec<Entity<PopoverState>>>>,
+    pub dialog: Entity<AlertDialog>,
+    pub pressed: Log,
+    pub painted: Painted,
 }
 
 impl Stage {
-    fn draw(&self) -> gpui::Div {
+    pub fn new(chains: &[usize], window: &mut Window, cx: &mut App) -> Self {
+        let mut chain = |depth: &usize| -> Vec<_> {
+            (0..*depth)
+                .map(|_| cx.new(|cx| PopoverState::new(window, cx)))
+                .collect()
+        };
+        Self {
+            chains: Rc::new(chains.iter().map(&mut chain).collect()),
+            dialog: cx.new(|cx| AlertDialog::new(window, cx)),
+            pressed: Log::default(),
+            painted: Rc::default(),
+        }
+    }
+
+    pub fn draw(&self) -> gpui::Div {
         div().children(self.chains.iter().enumerate().map(|(i, chain)| {
             let nested = chain.iter().enumerate().rev();
             let nested = nested.fold(div(), |content, (j, state)| {
@@ -97,7 +114,7 @@ impl Stage {
         }))
     }
 
-    fn open_all(&self, setup: Setup, cx: &mut VisualTestContext) {
+    pub fn open_all(&self, setup: Setup, cx: &mut VisualTestContext) {
         let states: Vec<_> = self.chains.iter().flatten().cloned().collect();
         cx.update(|window, cx| {
             for state in states.iter().filter(|_| setup.at_once) {
@@ -110,7 +127,7 @@ impl Stage {
         }
     }
 
-    fn ask(&self, cx: &mut VisualTestContext) {
+    pub fn ask(&self, cx: &mut VisualTestContext) {
         let log = self.pressed.clone();
         let options = AlertDialogOptions::new("Delete layout?").on_confirm(move |_, _| {
             note(&log, "confirmed");
@@ -122,7 +139,7 @@ impl Stage {
         });
     }
 
-    fn asks(&self, cx: &mut VisualTestContext) -> bool {
+    pub fn asks(&self, cx: &mut VisualTestContext) -> bool {
         self.dialog.read_with(cx, |dialog, _| dialog.is_open())
     }
 
@@ -139,26 +156,17 @@ impl Stage {
     }
 }
 
-fn stage(setup: Setup, cx: &mut TestAppContext) -> (Stage, &mut VisualTestContext) {
+pub(crate) fn stage(setup: Setup, cx: &mut TestAppContext) -> (Stage, &mut VisualTestContext) {
     let ((stage, _), _, cx) = host(
         cx,
         |window, cx| {
-            let mut chain = || -> Vec<_> {
-                (0..setup.depth)
-                    .map(|_| cx.new(|cx| PopoverState::new(window, cx)))
-                    .collect()
-            };
-            let stage = Stage {
-                chains: Rc::new((0..setup.chains).map(|_| chain()).collect()),
-                dialog: cx.new(|cx| AlertDialog::new(window, cx)),
-                pressed: Log::default(),
-                painted: Rc::default(),
-            };
+            let stage = Stage::new(&vec![setup.depth; setup.chains], window, cx);
             let drawn = stage.clone();
             let content: Content = Box::new(move |_, _| match setup.deferred {
-                Some(priority) => deferred(drawn.draw())
-                    .with_priority(priority)
-                    .into_any_element(),
+                Some(priority) => (0..setup.wrappers)
+                    .fold(drawn.draw().into_any_element(), |inner, _| {
+                        deferred(inner).with_priority(priority).into_any_element()
+                    }),
                 None => drawn.draw().into_any_element(),
             });
             (stage, cx.new(|_| Host { content }))

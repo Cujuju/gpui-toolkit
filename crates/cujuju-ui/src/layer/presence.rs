@@ -27,6 +27,8 @@ pub(super) struct Released {
     left: Option<WeakFocusHandle>,
     /// Newer surfaces that would have returned focus into this one.
     redirected: Vec<Redirected>,
+    /// It was to return once there is room, so newer surfaces may still return focus into it.
+    waiting: bool,
 }
 
 struct Redirected {
@@ -52,6 +54,7 @@ impl Drop for Presence {
         // Another place in the tree may draw the surface by now.
         let current = std::ptr::eq(record.presence.borrow().as_ptr(), Rc::as_ptr(&self.token));
         if current && record.order.get().is_some() {
+            record.placement.suspended.set(false);
             record.hide();
             let release = async move |cx: &mut AsyncWindowContext| {
                 cx.update(release_focus).ok();
@@ -104,6 +107,21 @@ impl Record {
         redirected
     }
 
+    /// Whether it or a surface around it is suspended.
+    fn is_waiting(&self) -> bool {
+        let outer = self.outer.borrow().upgrade();
+        self.placement.suspended.get() || outer.is_some_and(|outer| outer.is_waiting())
+    }
+
+    /// Hidden, and focus has not been moved out of it for the reason it is hidden now.
+    fn holds_back_focus(&self) -> bool {
+        let released = self.released.borrow();
+        let handled = released
+            .as_ref()
+            .is_some_and(|released| !released.waiting || self.is_waiting());
+        self.is_hidden() && !handled
+    }
+
     fn hide(&self) {
         self.set_stage(Stage::Hidden);
         self.drawn.set(false);
@@ -116,7 +134,7 @@ impl Record {
 pub(super) fn release_focus(window: &mut Window, cx: &mut App) {
     let open = records(window, cx);
     let mut hidden = open.clone();
-    hidden.retain(|record| record.is_hidden() && record.released.borrow().is_none());
+    hidden.retain(|record| record.holds_back_focus());
     if hidden.is_empty() {
         return;
     }
@@ -133,8 +151,16 @@ pub(super) fn release_focus(window: &mut Window, cx: &mut App) {
                 None => window.blur(cx),
             }
         }
-        let redirected = record.redirect_newer(&open, window);
-        held.push((stranded.map(|focus| focus.downgrade()), redirected));
+        // A dialog that hides this one for want of a round returns focus into it on closing.
+        let redirected = match record.is_waiting() {
+            true => Vec::new(),
+            false => record.redirect_newer(&open, window),
+        };
+        let earlier = record.released.take().and_then(|released| released.held);
+        held.push((
+            stranded.map(|focus| focus.downgrade()).or(earlier),
+            redirected,
+        ));
     }
     let left = window.focused(cx).map(|focus| focus.downgrade());
     for (record, (held, redirected)) in hidden.iter().rev().zip(held) {
@@ -142,6 +168,7 @@ pub(super) fn release_focus(window: &mut Window, cx: &mut App) {
             held,
             left: left.clone(),
             redirected,
+            waiting: record.is_waiting(),
         });
     }
     // Content that waited for these surfaces can draw again.
@@ -303,7 +330,8 @@ impl Layer {
             ((), state)
         });
         // Its front place must be known before it is queued.
-        if self.record.is_hidden() && self.record.kind == LayerKind::Modal {
+        let suspended = self.record.placement.suspended.get();
+        if self.record.is_hidden() && self.record.kind == LayerKind::Modal && !suspended {
             self.raise(window, cx);
         }
     }
@@ -315,6 +343,7 @@ impl Layer {
             self.record.holds_focus.set(inside);
         }
         self.record.drawn.set(true);
+        self.record.placement.suspended.set(false);
         match self.record.stage.get() {
             Stage::Opened => self.record.set_stage(Stage::Drawn),
             Stage::Hidden => {
@@ -328,6 +357,20 @@ impl Layer {
 
     /// Notes that this frame has no place for the surface, such as while its anchor is clipped.
     pub(super) fn mark_unplaced(&self, window: &Window, cx: &mut App) {
+        let was_suspended = self.record.placement.suspended.replace(false);
+        if was_suspended || !self.record.is_hidden() {
+            self.record.hide();
+            window.defer(cx, release_focus);
+        }
+    }
+
+    /// Leaves one part out of this frame. Without its first part, the surface is hidden.
+    pub(super) fn suspend(&self, part: usize, window: &Window, cx: &mut App) {
+        self.set_part(part, None);
+        if part > 0 {
+            return;
+        }
+        self.record.placement.suspended.set(true);
         if !self.record.is_hidden() {
             self.record.hide();
             window.defer(cx, release_focus);
