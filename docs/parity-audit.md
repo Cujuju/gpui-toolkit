@@ -5,7 +5,7 @@ This audit compares the native toolkit with
 [PORT.md](../PORT.md) records what each phase delivered. This page records what the
 register's one-line summaries leave out, and what is still unproven.
 
-**Status: in progress.** Phases 1, 3, 5 and 6 are on main at 6242590. Phases 2, 4 and 7
+**Status: in progress.** Phases 1, 3, 5 and 6 are on main at 4939e3d. Phases 2, 4 and 7
 are not. No parity claim is made until all of them have landed and the integrated revision
 has been checked on each platform.
 [#9](https://github.com/Cujuju/gpui-toolkit/issues/9) stays open until then.
@@ -77,7 +77,9 @@ Check each of these when its phase lands. Record a reason for any that is exclud
   and something in the window must have keyboard focus.
   [The focus-path test](../crates/cujuju-ui/tests/platform.rs) shows which elements see
   the press and release.
-- **Touch drags:** tiles, dock splitters and rails follow the mouse only. Tracked in
+- **Touch drags:** tiles, dock splitters and rails follow the mouse only.
+  [Tile](../crates/cujuju-ui/tests/tiling_view.rs) and [dock](../crates/cujuju-ui/tests/dock_view.rs)
+  tests confirm that touches leave mouse drags and clicks alone. Tracked in
   [#12](https://github.com/Cujuju/gpui-toolkit/issues/12).
 - **pattern-workshop, host duties:** as upstream, the host answers meaning checks and delivers
   alerts. Matching blocks its thread, so use trusted expressions and bounded text.
