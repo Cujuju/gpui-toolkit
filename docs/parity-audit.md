@@ -1,0 +1,137 @@
+# Parity audit
+
+This audit compares the native toolkit with
+[solidjs-toolkit at 95b18f5](https://github.com/Cujuju/solidjs-toolkit/tree/95b18f5a13b552f93ab73a9059c32b6c3b9c74cf/packages).
+[PORT.md](../PORT.md) records what each phase delivered. This page records what the
+register's one-line summaries leave out, and what is still unproven.
+
+**Status: in progress.** Phases 1 and 5 are on main at 5055808. Phases 2, 3, 4, 6 and 7
+are not. No parity claim is made until all of them have landed and the integrated
+revision has been checked on each platform.
+
+## Packages
+
+Test counts are upstream declarations, with a parameterized test counted once.
+They measure how much behavior there is to compare. They are not a coverage target.
+
+| Package | Upstream tests | Phase | Compared |
+| --- | ---: | ---: | --- |
+| accordion-dock | 322 | 3 | Waiting for phase |
+| tiling-window-manager | 202 | 3 | Waiting for phase |
+| pill-number-picker | 148 | 4 | Waiting for phase |
+| hooks | 145 | 1 | Test names compared |
+| pill-date-picker | 141 | 4 | Waiting for phase |
+| kv-tooltip | 124 | 2 | Waiting for phase |
+| context-menu | 100 | 2 | Waiting for phase |
+| virtual-log | 70 | 5 | Test names compared |
+| electron-updates | 69 | 7 | Waiting for phase |
+| electron-notices | 62 | 5 | Test names compared |
+| chip-flyout | 55 | 4 | Waiting for phase |
+| pill-toggle | 54 | 4 | Waiting for phase |
+| tri-state-chip | 54 | 4 | Waiting for phase |
+| anchored-popover | 50 | 2 | Waiting for phase |
+| editable-list-row | 50 | 4 | Waiting for phase |
+| hold-action | 40 | 4 | Waiting for phase |
+| capacitor-live-updates | 37 | — | Excluded in PORT.md |
+| seg-buttons | 37 | 4 | Waiting for phase |
+| editable-list-flyout | 36 | 4 | Waiting for phase |
+| pattern-workshop | 34 | 6 | Waiting for phase |
+| collapsible | 32 | 4 | Waiting for phase |
+| glass | 28 | 2 | Waiting for phase |
+| select-flyout | 28 | 4 | Waiting for phase |
+| glass-menu | 25 | 2 | Waiting for phase |
+| alert-dialog | 23 | 2 | Waiting for phase |
+| electron-demo-screenshots | 10 | 7 | Waiting for phase |
+
+## Behavior the register does not name
+
+Check each of these when its phase lands. Record a reason for any that is excluded.
+
+- **pill-toggle:** mixed, loading and read-only states, the eye variant, Enter does nothing, held Space.
+- **pill-number-picker:** precision, excluded zero, commit rules, inline editor, segments, collapse.
+- **pill-date-picker:** color ramp, row states, custom rows, pop-out.
+- **seg-buttons:** radio group roving with wrap, skipped disabled items, right-to-left, stable bold width.
+- **collapsible:** persistence, lazy content, unmount on close, inert closed content.
+- **hold-action:** shapes, placement, direction, easing, a second pointer.
+- **chip-flyout:** selected items hoisted once per opening, Clear, badges.
+- **editable-list-row:** deferred rename, focus return.
+- **tiling-window-manager:** equalize, edge auto-scroll, trailing space, host release, center actions.
+- **accordion-dock:** breadcrumb elision, layout version, rail panning, single Tab stop.
+- **kv-tooltip:** hide on scroll, suppression after a press, one tooltip at a time, description always available.
+- **pattern-workshop:** fuzzy terms, wildcards.
+- **electron-updates:** chunked downloads, macOS translocation, elevation, re-check before install, publish order.
+
+## Defects found and fixed
+
+Each case failed on 5055808 before the fix.
+
+- **[Log stays in scrolling mode after touch (#14)](https://github.com/Cujuju/gpui-toolkit/issues/14).**
+  The log treated GPUI's touch-drag offer as contact. An unclaimed pan never ends that
+  offer, and a touch cancelled before it pans reports nothing. Contact now starts and
+  ends with the recognized pan. [Raw touch tests](../crates/cujuju-ui/tests/virtual_log.rs)
+  cover taps, long presses, still lifts, cancellation, caught momentum and child gestures.
+- **[Notice exits ignore live motion changes (#15)](https://github.com/Cujuju/gpui-toolkit/issues/15).**
+  The app preference was copied into the notice configuration. The queue now reads the
+  current preference, and the configuration holds only an explicit request.
+  [Notice tests](../crates/cujuju-ui/src/notices/tests.rs) switch the preference both ways.
+- **A key press resumed a paused notice.** GPUI drops hover on keyboard input by default,
+  so a notice could expire under a still pointer. The notice panel now opts out.
+
+## Platform limits
+
+Source findings come from reading GPUI 0.3.0 and its platform crates. They have not
+been observed on hardware.
+
+| Area | Finding | Basis |
+| --- | --- | --- |
+| Touch | No touch events found in the Windows, macOS or Linux backends. Tests use GPUI's own dispatch. Tracked in [#12](https://github.com/Cujuju/gpui-toolkit/issues/12). | Source |
+| Reduced motion | Apps can set `App::set_reduce_motion`, and components honor it. No backend was found that reads the OS preference. | Tests for the app setting, source for the OS |
+| Window blur | Blurs the desktop behind a window on Windows, macOS and KDE Wayland. | Source |
+| Element blur | No API was found to blur content inside a window, so in-window panels need an opaque or tinted fallback. | Source |
+| X11 work area | GPUI returns the full display, so automatic notice placement cannot avoid panels and uses the bottom right. | Source |
+| Wayland notices | Inline or host delivery. No overlay window. | [PORT.md](../PORT.md) |
+
+## Evidence matrix
+
+Collect this on the final integrated revision. Automated rows run everywhere. Other
+rows need a person or a visible desktop.
+
+| Check | Windows 11 | Windows 10 | macOS | Linux |
+| --- | --- | --- | --- | --- |
+| Format, build, tests, Clippy | Pending | Pending | Pending | Pending |
+| Screen reader names, roles and focus | Pending | Pending | Pending | Pending |
+| IME composition and candidate window | Needs a second input language | Pending | Pending | Pending |
+| Window blur over a patterned test window | Not visible over remote desktop | Pending | Pending | Pending |
+| Mixed scale and moving between displays | Needs a second display | Pending | Pending | Pending |
+| 100,000-row scrolling, frame times | Remote display only | Pending | Pending | Pending |
+| Two windows, Escape and focus isolation | Pending | Pending | Pending | Pending |
+| Physical touch | No digitizer | Pending | Not applicable | Pending |
+
+## Running the checks
+
+```sh
+cargo fmt --all -- --check
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo build --locked --workspace
+```
+
+The playground reads `APPDATA` before `XDG_CONFIG_HOME` on every platform. Point both
+at a new empty folder, for the playground process only.
+
+macOS and Linux:
+
+```sh
+dir=$(mktemp -d)
+env APPDATA="$dir" XDG_CONFIG_HOME="$dir" cargo run --locked -p playground
+```
+
+Windows PowerShell:
+
+```powershell
+$dir = (New-Item -ItemType Directory (Join-Path $env:TEMP "gpui-playground-$(New-Guid)")).FullName
+cmd /c "set APPDATA=$dir&& set XDG_CONFIG_HOME=$dir&& cargo run --locked -p playground"
+```
+
+Capture only the playground and a patterned background window made for the test.
+Record the commit, OS version, GPU, scale and input language with each result.

@@ -343,6 +343,12 @@ notarized acceptance, actual OS translocation, and Windows UAC and NSIS checks r
 - [ ] Reconcile package exports, tests, design notes and playground cases with this register. Record any new cases or justified exclusions.
 - [ ] Verify Windows, macOS and Linux input, accessibility, window scaling, motion, high-volume scrolling and multi-window behavior.
 
+The [parity audit](docs/parity-audit.md) lists each package, behavior this register does not name,
+platform limits and the evidence still needed. Raw touches run through GPUI's recognizer in
+[log tests](crates/cujuju-ui/tests/virtual_log.rs). [Platform tests](crates/cujuju-ui/tests/platform.rs)
+cover the accessibility tree, five display scales, key release by focus and two independent windows.
+Both use GPUI's test platform and do not replace runs on hardware.
+
 ## Exclusions
 
 - `capacitor-live-updates` distributes web bundles to a Capacitor runtime. Native desktop binaries use the updater in phase 7.
