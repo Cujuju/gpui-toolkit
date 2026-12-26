@@ -131,6 +131,11 @@ A third review found four more:
 - **On Windows, a pointer that left before the first notice still paused it.** A unit test covers
   the decision. The Windows hover report itself has no automated test.
 
+A fourth review found two more:
+
+- **A tap whose release a row captured left another log's mouse contact held.**
+- **Notices stayed paused after a hovered custom card stopped rendering.**
+
 The dock audit found these:
 
 - **The current breadcrumb was not marked ([#19](https://github.com/Cujuju/gpui-toolkit/issues/19)).**
