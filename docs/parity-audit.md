@@ -159,15 +159,21 @@ A fifth and sixth review found two more, plus an older defect tracked in
 
 A seventh review found two more:
 
-- **A log held or still scrolling while it moved to another window stayed in scrolling mode.** It
-  now lets go when the new window paints it, and follows that window's frames, focus and
-  visibility.
+- **A log held or still scrolling while it moved to another window stayed in scrolling mode.** Each
+  window now has its own contact, which ends when that window stops painting the log.
 - **A notice under an overlay that blocks the mouse but not scrolling stayed paused.**
 
-One limit remains: an element painted before every log can capture these events first. If it
-hides only a tap's press, the tap's release ends the mouse's hold. If it hides a real release, the
-log stays held until a log hears a later end: a mouse move with no button pressed, or another
-pan's end. Losing window focus also ends it.
+An eighth review found one more. It also found gaps in the fix for moved logs:
+
+- **On X11, a notice under a still pointer kept running after a window over it went away.** GPUI's
+  report that the window is hovered now counts as a return. A unit test covers the decision.
+  X11 itself was not run. GPUI's position is out of date if the pointer moved in the other window,
+  so the notice can pause or run wrongly until the next move.
+
+One limit remains in the log: an element painted before every log can capture these events
+first. If it hides only a tap's press, the tap's release ends the mouse's hold. If it hides a real
+release, the log stays held until a log hears a later end: a mouse move with no button pressed, or
+another pan's end. The hold also ends when the window loses focus or stops showing the log.
 
 The dock audit found these:
 
