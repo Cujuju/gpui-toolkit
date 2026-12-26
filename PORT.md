@@ -7,13 +7,23 @@ Split entries when individual cases have different outcomes. Record exclusions w
 
 ## [1. Foundation and native playground](https://github.com/Cujuju/gpui-toolkit/issues/2)
 
-- [x] Open the native GPUI playground and route Tab, Shift+Tab, Enter and Space. [Playground and interaction tests](playground/src/main.rs)
-- [ ] Recreate clipped parent fixtures, event logs and theme switching from the source playground.
-- [ ] `hooks` — hotkeys, active window, debounce, async status and after-frame scheduling.
-- [ ] `hooks` — settings, persisted maps and sets, appearance changes, visibility and measured bounds.
-- [ ] `hooks` — outside clicks and scrolling, reserved screen edges and one Escape owner per dismissal.
-- [ ] `hooks` — track drags through cancellation, lost release and focus loss. Suppress the trailing click.
-- [ ] Exercise native text selection, composition, clipboard and editing history for shared input fields.
+- [x] Direct Zed GPUI and gpui_platform, page remounting, appearance and keyboard navigation. [Shell](playground/src/main.rs) and [filter interaction tests](playground/src/filters.rs)
+- [x] Clipped, scrolling, narrow, bottom and right-edge parents. [Fixtures](playground/src/fixtures.rs) and [GPUI tests](playground/src/fixture_tests.rs)
+- [x] Newest-first event log with millisecond UTC stamps, compact payloads, 300-entry limit and clear. [Log and test](playground/src/log.rs)
+- [x] Hotkey aliases and modifiers, window activation, visibility, responsive width, appearance and measured intersections. [Window hooks](crates/cujuju-ui/src/hooks/events.rs), [tests](crates/cujuju-ui/src/hooks/tests.rs) and [live demo](playground/src/foundation.rs)
+- [x] Trailing values and callbacks, cancel, flush, frame supersession, async success, error, reset and stale results. [Timers](crates/cujuju-ui/src/hooks/timing.rs) and [clock tests](crates/cujuju-ui/src/hooks/tests.rs)
+- [x] JSON settings, missing and corrupt files, unavailable storage, nullable values and ordered maps and sets with custom string codecs. [Settings](crates/cujuju-core/src/settings.rs) and [round trips](crates/cujuju-core/tests/foundation.rs)
+- [x] Reserved viewport edges, outside presses and scrolling, opener ancestry, transparent hints, editor precedence, veto and one dismissal per Escape. [Ownership](crates/cujuju-ui/src/hooks/escape.rs), [stack tests](crates/cujuju-ui/src/hooks/tests.rs) and [fixture tests](playground/src/fixture_tests.rs)
+- [x] Release, lost release, Escape, context menu, blur, touch cancellation, lost capture, disposal and trailing click suppression. [Tracking](crates/cujuju-ui/src/hooks/tracking.rs) and [GPUI dispatch tests](playground/src/fixture_tests.rs)
+- [x] Single-line grapheme editing, pointer and keyboard selection, clipboard, history, UTF-16 composition, range geometry and hit testing. [Editor tests](crates/cujuju-core/tests/foundation.rs) and [GPUI input tests](crates/cujuju-ui/src/input/tests.rs)
+
+macOS native run with isolated settings confirmed note, page and light-theme restoration
+after restart, selection, undo, debounce, async completion, the clipped and edge panels,
+Escape cancellation and a separate subsequent click. The [dark tokens](crates/cujuju-ui/src/theme.rs)
+follow the pinned shell. Light is a native companion palette. GPUI supplies touch identity
+and keyboard dispatch. Lost capture is detected on the next pointer event. The clipboard
+and IME range tests use GPUI's test platform. Physical IME candidate windows and the
+Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
 
 ## [2. Surfaces and overlays](https://github.com/Cujuju/gpui-toolkit/issues/3)
 
@@ -38,7 +48,7 @@ Split entries when individual cases have different outcomes. Record exclusions w
 ## [4. Controls and flyouts](https://github.com/Cujuju/gpui-toolkit/issues/5)
 
 - [x] `tri-state-chip` — cycle, maintain disjoint ordered groups and preserve snapshots. [Model and tests](crates/cujuju-core/src/selection.rs)
-- [x] `tri-state-chip` — controlled glyph variant, click and keyboard activation. [Control](crates/cujuju-ui/src/lib.rs) and [interaction tests](playground/src/main.rs)
+- [x] `tri-state-chip` — controlled glyph variant, click and keyboard activation. [Control](crates/cujuju-ui/src/lib.rs) and [interaction tests](playground/src/filters.rs)
 - [ ] `tri-state-chip` — disabled state, custom cycle, label and glyph overrides, accessible announcements and remaining indicators.
 - [ ] `chip-flyout` — multi and tri-state selection, active chips, stable group ordering, tabs, async search and focus return.
 - [ ] `select-flyout` — list navigation, typeahead, scrolling, disabled options, selection and focus return.
