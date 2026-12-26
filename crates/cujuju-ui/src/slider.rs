@@ -6,9 +6,9 @@ use crate::{
 };
 use cujuju_core::snap_to_step;
 use gpui::{
-    AccessibleAction, App, Bounds, Context, DispatchPhase, ElementId, Entity, FocusHandle, Hsla,
-    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Orientation, Pixels, Role,
-    SharedString, Window, canvas, div, prelude::*, px,
+    AccessibleAction, App, Bounds, Context, DispatchPhase, ElementId, Entity, FocusHandle,
+    HitboxBehavior, HitboxId, Hsla, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
+    Orientation, Pixels, Role, SharedString, Window, canvas, div, prelude::*, px,
 };
 use std::{ops::RangeInclusive, rc::Rc};
 
@@ -25,6 +25,7 @@ struct SliderState {
     focus: FocusHandle,
     drag: PointerDrag,
     bounds: Bounds<Pixels>,
+    hitbox: Option<HitboxId>,
 }
 
 impl SliderState {
@@ -33,6 +34,7 @@ impl SliderState {
             focus: cx.focus_handle(),
             drag: PointerDrag::default(),
             bounds: Bounds::default(),
+            hitbox: None,
         }
     }
 }
@@ -184,6 +186,9 @@ impl RenderOnce for Slider {
                     cx.stop_propagation();
                     let bounds = state.update(cx, |state, _| {
                         state.drag.press(true);
+                        if let Some(hitbox) = state.hitbox {
+                            state.drag.capture(hitbox, window);
+                        }
                         state.bounds
                     });
                     change.to_pointer(event.position.x, bounds, window, cx);
@@ -216,7 +221,13 @@ fn paint_slider(
     let muted: Hsla = palette.muted.into();
     let measured = state.clone();
     canvas(
-        move |bounds, _, cx| measured.update(cx, |state, _| state.bounds = bounds),
+        move |bounds, window, cx| {
+            let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+            measured.update(cx, |state, _| {
+                state.bounds = bounds;
+                state.hitbox = Some(hitbox.id);
+            });
+        },
         move |bounds, _, window, _| {
             let center = bounds.center().y;
             let at = |fraction: f32| {
@@ -253,16 +264,25 @@ fn paint_slider(
                 if phase != DispatchPhase::Capture || !moved.read(cx).drag.active() {
                     return;
                 }
-                if event.pressed_button == Some(MouseButton::Left) {
+                // A dialog that opens during the drag takes the pointer away.
+                if moved.read(cx).drag.lost_capture(window) {
+                    moved.update(cx, |state, _| state.drag.finish(DragReason::LostCapture));
+                } else if event.pressed_button == Some(MouseButton::Left) {
                     let bounds = moved.read(cx).bounds;
                     change.to_pointer(event.position.x, bounds, window, cx);
                 } else {
-                    moved.update(cx, |state, _| state.drag.finish(DragReason::LostRelease));
+                    moved.update(cx, |state, _| {
+                        state.drag.finish(DragReason::LostRelease);
+                        state.drag.release_capture(window);
+                    });
                 }
             });
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
-                    released.update(cx, |state, _| state.drag.release(event));
+                    released.update(cx, |state, _| {
+                        state.drag.release(event);
+                        state.drag.release_capture(window);
+                    });
                 }
             });
         },

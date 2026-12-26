@@ -1,11 +1,11 @@
 //! A modal confirmation for actions that destroy data or cannot be undone.
 
 use crate::{
-    layer::{Layer, LayerKind, Overlay, floating, watch_escape},
+    layer::{Layer, LayerKind, Overlay, floating, watch_escape, watch_release},
     theme::theme,
 };
 use gpui::{
-    Animation, AnimationExt, App, Context, Entity, FocusHandle, Focusable, FontWeight,
+    Animation, AnimationExt, App, Context, Entity, FocusHandle, Focusable, FontWeight, Keystroke,
     KeystrokeEvent, Point, Rgba, Role, SharedString, Subscription, Task, Window, black, div,
     prelude::*, px, rgb, white,
 };
@@ -108,7 +108,21 @@ impl AlertDialogOptions {
     }
 }
 
+/// Shortcuts the system handles, such as Alt+F4. A dialog lets them through.
+fn is_system_shortcut(keystroke: &Keystroke) -> bool {
+    let (key, modifiers) = (keystroke.key.as_str(), keystroke.modifiers);
+    if cfg!(target_os = "macos") {
+        modifiers.platform && matches!(key, "q" | "h" | "m")
+    } else {
+        modifiers.alt && matches!(key, "f4" | "space")
+    }
+}
+
 /// Render this entity as a child of the root view. It draws only while open.
+///
+/// While it is in front, key bindings, `on_key_down`, `on_key_up` and pointer listeners of the
+/// page do not run. GPUI has no way to hold back capture listeners, such as `capture_key_down`
+/// on the root view or `Window::on_mouse_event`. Those must check `is_open` themselves.
 pub struct AlertDialog {
     layer: Layer,
     options: AlertDialogOptions,
@@ -129,31 +143,20 @@ impl AlertDialog {
         let this = cx.weak_entity();
         subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
             if let Some(this) = this.upgrade() {
-                Self::contain_tab(&this, event, window, cx);
+                Self::contain_key(&this, event, window, cx);
             }
         }));
         subscriptions.push(cx.on_focus_out(&scope, window, |this, event, window, cx| {
-            // Focus events also fire when the window itself is deactivated.
-            if this.is_open()
+            // Focus may move to a surface opened later. Focus events also fire when the window
+            // itself is deactivated.
+            if this.is_in_front(window)
                 && window.is_window_active()
                 && let Some(previous) = event.blurred.upgrade()
             {
                 window.focus(&previous, cx);
             }
         }));
-        subscriptions.push(cx.on_release_in(window, |this, window, cx| {
-            if this.is_open() {
-                // The dialog has left the page, so it no longer counts as containing focus.
-                if [&this.scope, &this.cancel, &this.confirm]
-                    .iter()
-                    .any(|focus| focus.is_focused(window))
-                {
-                    window.blur(cx);
-                }
-                this.layer.close();
-                this.layer.restore_focus(&this.scope, window, cx);
-            }
-        }));
+        subscriptions.push(watch_release(window, cx));
         Self {
             layer: Layer::new(LayerKind::Modal, window, cx),
             options: AlertDialogOptions::new(""),
@@ -175,6 +178,10 @@ impl AlertDialog {
         self.pending
     }
 
+    fn is_in_front(&self, window: &Window) -> bool {
+        self.layer.is_in(window) && self.layer.owner().is_top()
+    }
+
     /// Opens with focus on Cancel. Does nothing while already open.
     pub fn open(
         &mut self,
@@ -188,6 +195,9 @@ impl AlertDialog {
         self.options = options;
         self.error = None;
         self.layer.open(window, cx);
+        // Ends a drag on the page: it must not go on beneath the dialog.
+        window.release_pointer();
+        cx.stop_active_drag(window);
         window.focus(&self.cancel, cx);
         cx.notify();
     }
@@ -199,9 +209,11 @@ impl AlertDialog {
         }
         self.session += 1;
         self.pending = false;
-        self.layer.close();
+        self.layer.close(window, cx);
         self.layer.restore_focus(&self.scope, window, cx);
-        if let Some(on_close) = self.options.on_close.clone() {
+        // Host callbacks may own this dialog, so a closed one must not keep them.
+        let options = std::mem::replace(&mut self.options, AlertDialogOptions::new(""));
+        if let Some(on_close) = options.on_close {
             window.defer(cx, move |window, cx| on_close(window, cx));
         }
         cx.notify();
@@ -271,26 +283,46 @@ impl AlertDialog {
             .detach();
     }
 
-    /// Tab moves between the two buttons and never leaves the dialog.
-    fn contain_tab(this: &Entity<Self>, event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    /// Handles every key itself while the dialog is in front. This runs before key bindings, so
+    /// a shortcut of the page cannot act behind the dialog.
+    fn contain_key(this: &Entity<Self>, event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         let dialog = this.read(cx);
-        let modifiers = event.keystroke.modifiers;
-        if event.keystroke.key != "tab"
-            || modifiers.control
-            || modifiers.alt
-            || modifiers.platform
-            || !dialog.is_open()
-            || !dialog.layer.owner().is_top()
-            || !dialog.layer.is_in(window)
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if window.default_prevented()
+            || !dialog.is_in_front(window)
+            || is_system_shortcut(keystroke)
         {
             return;
         }
-        let next = if dialog.cancel.is_focused(window) {
-            dialog.confirm.clone()
-        } else {
-            dialog.cancel.clone()
-        };
-        window.focus(&next, cx);
+        let (on_cancel, on_confirm) = (
+            dialog.cancel.is_focused(window),
+            dialog.confirm.is_focused(window),
+        );
+        match keystroke.key.as_str() {
+            "escape" if !modifiers.modified() => {
+                // A tooltip above the dialog may be the one to close.
+                let owner = dialog.layer.owner().clone();
+                owner.dismiss(window, cx, |window, cx| Self::escape(this, window, cx));
+                return;
+            }
+            // Tab moves between the two buttons and never leaves the dialog.
+            "tab" if !(modifiers.control || modifiers.alt || modifiers.platform) => {
+                let next = if on_cancel {
+                    dialog.confirm.clone()
+                } else {
+                    dialog.cancel.clone()
+                };
+                window.focus(&next, cx);
+            }
+            "enter" | "space" if !modifiers.modified() && on_cancel => {
+                this.update(cx, |dialog, cx| dialog.request_close(window, cx));
+            }
+            "enter" | "space" if !modifiers.modified() && on_confirm => {
+                Self::run_confirm(this, window, cx);
+            }
+            _ => {}
+        }
         window.prevent_default();
         cx.stop_propagation();
     }
@@ -308,11 +340,19 @@ impl Overlay for AlertDialog {
     }
 
     fn focus_scopes(&self) -> Vec<FocusHandle> {
-        vec![self.scope.clone()]
+        vec![
+            self.scope.clone(),
+            self.cancel.clone(),
+            self.confirm.clone(),
+        ]
     }
 
     fn escape(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         this.update(cx, |dialog, cx| dialog.request_close(window, cx));
+    }
+
+    fn close_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(window, cx);
     }
 }
 
@@ -353,6 +393,7 @@ fn spinner(cx: &App) -> impl IntoElement {
 
 impl Render for AlertDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.layer.place_in_tree(None, cx);
         if !self.is_open() {
             return div().absolute().into_any_element();
         }
@@ -416,15 +457,12 @@ impl Render for AlertDialog {
             .debug_selector(|| "alert-dialog".into())
             .track_focus(&self.scope)
             // Keys never reach the page beneath a modal.
-            .on_key_down({
-                let (this, owner) = (cx.entity(), self.layer.owner().clone());
-                move |event, window, cx| {
+            .on_key_down(|event, _, cx| {
+                if !is_system_shortcut(&event.keystroke) {
                     cx.stop_propagation();
-                    if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
-                        owner.dismiss(window, cx, |window, cx| Self::escape(&this, window, cx));
-                    }
                 }
             })
+            .on_key_up(|_, _, cx| cx.stop_propagation())
             .role(Role::AlertDialog)
             .aria_label(options.title.clone())
             .when_some(options.description.clone(), |panel, text| {

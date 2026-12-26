@@ -6,8 +6,8 @@ use cujuju_ui::{
         ContextMenu, ContextMenuOptions, MenuButton, MenuEntry, MenuItem, MenuSlider, Submenu,
     },
     glass::{
-        GlassBackdrop, GlassStyle, MenuTintKnobs, glass_menu, glass_panel, menu_tint_section,
-        set_window_blur, window_blur_supported,
+        GlassBackdrop, GlassStyle, MenuTintKnobs, can_request_window_blur, glass_menu, glass_panel,
+        menu_tint_section, set_window_blur,
     },
     popover::{Placement, PopoverState, anchored_popover, popover_anchor},
     theme::theme,
@@ -98,7 +98,8 @@ impl Surfaces {
     }
 
     fn confirm(&mut self, failing: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.entity();
+        // The page owns the dialog, so callbacks stored in the dialog must not own the page.
+        let this = cx.weak_entity();
         self.fail = failing;
         let closed = this.clone();
         let options = AlertDialogOptions::new("Delete this layout?")
@@ -106,10 +107,12 @@ impl Surfaces {
             .confirm_label("Delete")
             .destructive()
             .on_confirm(move |_, cx| {
-                let fail = this.update(cx, |this, cx| {
-                    this.record("dialog", "confirming", cx);
-                    std::mem::take(&mut this.fail)
-                });
+                let fail = this
+                    .update(cx, |this, cx| {
+                        this.record("dialog", "confirming", cx);
+                        std::mem::take(&mut this.fail)
+                    })
+                    .unwrap_or_default();
                 let timer = cx.background_executor().timer(SIMULATED_WORK);
                 Confirm::Pending(cx.spawn(async move |_| {
                     timer.await;
@@ -121,7 +124,9 @@ impl Surfaces {
                 }))
             })
             .on_close(move |_, cx| {
-                closed.update(cx, |this, cx| this.record("dialog", "closed", cx));
+                closed
+                    .update(cx, |this, cx| this.record("dialog", "closed", cx))
+                    .ok();
             });
         self.dialog
             .update(cx, |dialog, cx| dialog.open(options, window, cx));
@@ -134,13 +139,14 @@ impl Surfaces {
     }
 
     fn menu_options(&self, cx: &mut Context<Self>) -> ContextMenuOptions {
-        let this = cx.entity();
+        let this = cx.weak_entity();
         let act = {
             let this = this.clone();
             move |name: &'static str| {
                 let this = this.clone();
                 move |_: &mut Window, cx: &mut App| {
-                    this.update(cx, |this, cx| this.record("menu", name, cx));
+                    this.update(cx, |this, cx| this.record("menu", name, cx))
+                        .ok();
                 }
             }
         };
@@ -156,23 +162,30 @@ impl Surfaces {
                 .into(),
             MenuEntry::Divider,
             MenuItem::new("Show grid", move |_, cx| {
-                toggle.update(cx, |this, cx| {
-                    this.grid = !this.grid;
-                    this.record("grid", this.grid, cx);
-                });
+                toggle
+                    .update(cx, |this, cx| {
+                        this.grid = !this.grid;
+                        this.record("grid", this.grid, cx);
+                    })
+                    .ok();
             })
-            .checked(move |cx| grid.read(cx).grid)
+            .checked(move |cx| grid.upgrade().is_some_and(|this| this.read(cx).grid))
             .keep_open()
             .into(),
             MenuSlider::new(
                 "Zoom",
                 50. ..=200.,
-                move |cx| zoom.read(cx).zoom,
+                move |cx| {
+                    zoom.upgrade()
+                        .map_or(DEFAULT_ZOOM, |this| this.read(cx).zoom)
+                },
                 move |value, _, cx| {
-                    set_zoom.update(cx, |this, cx| {
-                        this.zoom = value;
-                        this.record("zoom", value, cx);
-                    });
+                    set_zoom
+                        .update(cx, |this, cx| {
+                            this.zoom = value;
+                            this.record("zoom", value, cx);
+                        })
+                        .ok();
                 },
             )
             .step(5.)
@@ -196,7 +209,8 @@ impl Surfaces {
             .into(),
             MenuEntry::Divider,
             MenuItem::new("Delete…", move |window, cx| {
-                this.update(cx, |this, cx| this.confirm(false, window, cx));
+                this.update(cx, |this, cx| this.confirm(false, window, cx))
+                    .ok();
             })
             .danger()
             .into(),
@@ -532,8 +546,8 @@ impl Render for BlurWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let blurred = self.backdrop == GlassBackdrop::WindowBlur;
-        let status = match (blurred, window_blur_supported()) {
-            (true, _) => "The desktop behind this window is blurred.",
+        let status = match (blurred, can_request_window_blur()) {
+            (true, _) => "Blur is requested. If the desktop looks sharp, turn it off.",
             (false, true) => "Blur is off, so surfaces are solid.",
             (false, false) => "Blur is unavailable here, so surfaces are solid.",
         };
@@ -602,6 +616,39 @@ mod tests {
         assert!(open(&outer, cx) && !open(&nested, cx));
         cx.simulate_keystrokes("escape");
         assert!(!open(&outer, cx));
+    }
+
+    #[gpui::test]
+    fn a_page_removed_with_its_overlays_open_is_freed(cx: &mut TestAppContext) {
+        struct Host(Option<Entity<Surfaces>>);
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().children(self.0.clone())
+            }
+        }
+        cx.update(crate::bind_keys);
+        let (host, cx) =
+            cx.add_window_view(|window, cx| Host(Some(cx.new(|cx| Surfaces::new(window, cx)))));
+        cx.run_until_parked();
+        let page = host.read_with(cx, |host, _| host.0.clone().unwrap().downgrade());
+        click(cx, "open-popover");
+        cx.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                page.open_menu(Point::default(), window, cx);
+                page.confirm(false, window, cx);
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        host.update(cx, |host, cx| {
+            host.0 = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // GPUI keeps the last frame's listeners until the frame after it.
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert!(page.upgrade().is_none());
     }
 
     #[gpui::test]

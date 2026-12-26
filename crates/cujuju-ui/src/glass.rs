@@ -160,15 +160,17 @@ pub(crate) fn host_palette(cx: &App) -> GlassMenuPalette {
     }
 }
 
-/// True where GPUI can blur the desktop behind a window. Linux support depends on the
-/// compositor, so it counts as unsupported.
-pub fn window_blur_supported() -> bool {
+/// True on platforms where GPUI can ask for desktop blur. The system may still decline: Windows
+/// needs build 17763 or later, and GPUI does not report the outcome. Linux support depends on
+/// the compositor, so it counts as unavailable.
+pub fn can_request_window_blur() -> bool {
     cfg!(any(target_os = "windows", target_os = "macos"))
 }
 
-/// Turns desktop blur on or off for a window and returns the backdrop its surfaces should use.
+/// Asks for desktop blur, or turns it off, and returns the backdrop surfaces should use. Offer
+/// users a way to turn it off, because a declined request leaves the window see-through.
 pub fn set_window_blur(enabled: bool, window: &Window) -> GlassBackdrop {
-    if enabled && window_blur_supported() {
+    if enabled && can_request_window_blur() {
         window.set_background_appearance(WindowBackgroundAppearance::Blurred);
         GlassBackdrop::WindowBlur
     } else {

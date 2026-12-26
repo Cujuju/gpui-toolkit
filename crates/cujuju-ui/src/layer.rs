@@ -24,11 +24,18 @@ pub(crate) enum LayerKind {
     Modal,
     /// Never dismisses or blocks another layer.
     Hint,
+    /// A hint that only its host can remove, so it takes no Escape.
+    Label,
 }
+
+type Close = Box<dyn Fn(&mut Window, &mut App)>;
 
 struct Record {
     window: WindowId,
     owner: EscapeOwner,
+    /// The surface this one was opened from. It closes with that surface.
+    parent: RefCell<Weak<Record>>,
+    close: Close,
     /// The surface this one is drawn inside.
     outer: RefCell<Weak<Record>>,
     /// False while closed or while its anchor is out of view.
@@ -45,6 +52,15 @@ impl Record {
     fn is_drawn(&self) -> bool {
         let outer = self.outer.borrow().upgrade();
         self.drawn.get() && outer.is_none_or(|outer| outer.is_drawn())
+    }
+
+    fn is_hint(&self) -> bool {
+        matches!(self.kind, LayerKind::Hint | LayerKind::Label)
+    }
+
+    fn opened_from(&self, other: &Rc<Record>) -> bool {
+        let parent = self.parent.borrow().upgrade();
+        parent.is_some_and(|parent| Rc::ptr_eq(&parent, other) || parent.opened_from(other))
     }
 }
 
@@ -77,10 +93,30 @@ pub(crate) struct Layer {
 }
 
 impl Layer {
-    pub fn new(kind: LayerKind, window: &Window, cx: &mut App) -> Self {
+    pub fn new<T: Overlay>(kind: LayerKind, window: &Window, cx: &mut Context<T>) -> Self {
+        let this = cx.weak_entity();
+        Self::with_close(kind, window, cx, move |window, cx| {
+            this.update(cx, |this, cx| this.close_surface(window, cx))
+                .ok();
+        })
+    }
+
+    /// A panel that its host shows by rendering it.
+    pub fn label(window: &Window, cx: &mut App) -> Self {
+        Self::with_close(LayerKind::Label, window, cx, |_, _| {})
+    }
+
+    fn with_close(
+        kind: LayerKind,
+        window: &Window,
+        cx: &mut App,
+        close: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
         let record = Rc::new(Record {
             window: window.window_handle().window_id(),
             owner: EscapeOwner::new(window, cx),
+            parent: RefCell::default(),
+            close: Box::new(close),
             outer: RefCell::default(),
             drawn: Cell::default(),
             kind,
@@ -106,15 +142,54 @@ impl Layer {
         let layers = cx.default_global::<Layers>();
         layers.last_order += 1;
         self.record.order.set(Some(layers.last_order));
+        // Registering here, not while drawing, keeps Escape in opening order.
+        if self.record.kind != LayerKind::Label {
+            self.record.owner.open(None, self.record.is_hint());
+        }
         let focused = window.focused(cx).map(|focus| focus.downgrade());
         *self.record.return_focus.borrow_mut() = focused;
     }
 
-    pub fn close(&self) {
-        self.record.order.set(None);
+    /// Surfaces opened from this one close afterwards, through their own entities.
+    pub fn close(&self, window: &Window, cx: &mut App) {
+        if self.record.order.take().is_none() {
+            return;
+        }
         self.record.drawn.set(false);
         self.record.bounds.borrow_mut().clear();
         self.record.owner.close();
+        let mut children: Vec<_> = cx
+            .global::<Layers>()
+            .open_in(self.record.window)
+            .filter(|(_, record)| {
+                let parent = record.parent.borrow().upgrade();
+                parent.is_some_and(|parent| Rc::ptr_eq(&parent, &self.record))
+            })
+            .collect();
+        if children.is_empty() {
+            return;
+        }
+        children.sort_by_key(|(order, _)| std::cmp::Reverse(*order));
+        // A child may be the caller, so wait until its update has ended.
+        window.defer(cx, move |window, cx| {
+            for (order, record) in children {
+                if record.order.get() == Some(order) {
+                    (record.close)(window, cx);
+                }
+            }
+        });
+    }
+
+    /// Call on every render, also while closed, to learn which surface this one opens from.
+    /// `parent` names it when it is not the surface being drawn around this one.
+    pub fn place_in_tree(&self, parent: Option<&Layer>, cx: &mut App) {
+        let enclosing = cx.default_global::<Layers>().nesting.last();
+        let outer = enclosing.map(Rc::downgrade).unwrap_or_default();
+        *self.record.parent.borrow_mut() = match parent {
+            Some(parent) => Rc::downgrade(&parent.record),
+            None => outer.clone(),
+        };
+        *self.record.outer.borrow_mut() = outer;
     }
 
     /// Returns focus to where it was before opening, unless the user has moved it elsewhere.
@@ -193,9 +268,13 @@ impl Layer {
 
     /// True when a point belongs to this layer or to a layer opened from it.
     pub fn owns(&self, position: Point<Pixels>, cx: &App) -> bool {
-        let order = self.record.order.get();
-        order.is_some() && self.top_order_at(position, cx) == order
-            || self.record.owner.owns_above(position)
+        let top = self.top_order_at(position, cx);
+        cx.global::<Layers>()
+            .open_in(self.record.window)
+            .filter(|(_, record)| {
+                Rc::ptr_eq(record, &self.record) || record.opened_from(&self.record)
+            })
+            .any(|(order, record)| top == Some(order) || record.owner.owns_above(position))
     }
 
     /// True when no layer above this one covers the point.
@@ -207,11 +286,8 @@ impl Layer {
 /// True while a popover, menu or dialog is open in this window.
 pub(crate) fn any_surface_open(window: &Window, cx: &App) -> bool {
     let window = window.window_handle().window_id();
-    cx.try_global::<Layers>().is_some_and(|layers| {
-        layers
-            .open_in(window)
-            .any(|(_, record)| record.kind != LayerKind::Hint)
-    })
+    cx.try_global::<Layers>()
+        .is_some_and(|layers| layers.open_in(window).any(|(_, record)| !record.is_hint()))
 }
 
 pub(crate) trait Overlay: Sized + 'static {
@@ -219,6 +295,25 @@ pub(crate) trait Overlay: Sized + 'static {
     /// Handles focused inside the surface, whose own Escape handlers run first.
     fn focus_scopes(&self) -> Vec<FocusHandle>;
     fn escape(this: &Entity<Self>, window: &mut Window, cx: &mut App);
+    /// Closes without asking, because the surface it was opened from has closed.
+    fn close_surface(&mut self, window: &mut Window, cx: &mut Context<Self>);
+}
+
+/// Closes a surface that is removed while open and returns focus from it.
+pub(crate) fn watch_release<T: Overlay>(window: &Window, cx: &mut Context<T>) -> Subscription {
+    cx.on_release_in(window, |this, window, cx| {
+        let layer = this.layer().clone();
+        let scopes = this.focus_scopes();
+        let Some(scope) = scopes.first().filter(|_| layer.is_open()) else {
+            return;
+        };
+        // The surface has left the page, so its scope no longer counts as containing focus.
+        if scopes.iter().any(|scope| scope.is_focused(window)) {
+            window.blur(cx);
+        }
+        layer.close(window, cx);
+        layer.restore_focus(scope, window, cx);
+    })
 }
 
 /// Routes Escape to the topmost layer. Focused content in the layer sees the key first.
@@ -263,41 +358,33 @@ type Press = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 /// hidden when `place` returns `None`.
 pub(crate) struct Floating {
     layer: Layer,
-    parent: Option<EscapeOwner>,
     round: usize,
     part: usize,
     content: Option<AnyElement>,
     place: Option<Place>,
     on_outside_press: Option<Press>,
-    registered: bool,
     visible: bool,
 }
 
+/// Call `Layer::place_in_tree` first.
 pub(crate) fn floating(
     layer: &Layer,
     content: impl IntoElement,
     place: impl FnOnce(Size<Pixels>, &mut Window, &mut App) -> Option<Point<Pixels>> + 'static,
 ) -> Floating {
+    let outer = layer.record.outer.borrow().upgrade();
     Floating {
         layer: layer.clone(),
-        parent: None,
-        round: 0,
+        round: outer.map_or(1, |outer| outer.round.get() + 1),
         part: 0,
         content: Some(content.into_any_element()),
         place: Some(Box::new(place)),
         on_outside_press: None,
-        registered: false,
         visible: false,
     }
 }
 
 impl Floating {
-    /// Names an owner for a surface rendered outside it.
-    pub fn parent(mut self, parent: Option<EscapeOwner>) -> Self {
-        self.parent = parent;
-        self
-    }
-
     /// Orders the panels of a surface that has several, such as a menu and its submenus.
     pub fn part(mut self, part: usize) -> Self {
         self.part = part;
@@ -360,20 +447,6 @@ impl Element for FloatingElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let this = &mut self.0;
-        if !this.registered {
-            this.registered = true;
-            let enclosing = cx.default_global::<Layers>().nesting.last().cloned();
-            this.round = enclosing.as_ref().map_or(1, |outer| outer.round.get() + 1);
-            *this.layer.record.outer.borrow_mut() =
-                enclosing.as_ref().map(Rc::downgrade).unwrap_or_default();
-            let parent = this
-                .parent
-                .take()
-                .or(enclosing.map(|outer| outer.owner.clone()));
-            let hint = this.layer.record.kind == LayerKind::Hint;
-            this.layer.record.owner.open(parent.as_ref(), hint);
-        }
         // The surface takes no space where it is declared.
         let style = Style {
             position: Position::Absolute,
@@ -400,13 +473,11 @@ impl Element for FloatingElement {
             let order = this.order();
             let mut later = FloatingElement(Floating {
                 layer: this.layer.clone(),
-                parent: None,
                 round: this.round + 1,
                 part: this.part,
                 content: Some(content),
                 place: Some(place),
                 on_outside_press: this.on_outside_press.take(),
-                registered: true,
                 visible: false,
             })
             .into_any_element();
@@ -426,7 +497,7 @@ impl Element for FloatingElement {
         if let Some(origin) = place(measured, window, cx) {
             this.layer.record.drawn.set(true);
             let bounds = Bounds::new(origin, measured);
-            if this.layer.record.kind != LayerKind::Hint {
+            if !this.layer.record.is_hint() {
                 window.insert_hitbox(bounds, HitboxBehavior::BlockMouse);
                 this.layer.set_part(this.part, Some(bounds));
             }

@@ -290,6 +290,117 @@ fn escape_follows_opening_order_rather_than_tree_order(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn escape_follows_opening_order_within_one_update(cx: &mut TestAppContext) {
+    // `sibling` is drawn first but opened last, before either has been drawn.
+    let ((outer, _, sibling), _, cx) = nested(cx);
+    cx.update(|window, cx| {
+        outer.update(cx, |state, cx| state.open(window, cx));
+        sibling.update(cx, |state, cx| state.open(window, cx));
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    assert!(is_open(&outer, cx) && !is_open(&sibling, cx));
+}
+
+#[gpui::test]
+fn closing_a_popover_closes_what_was_opened_from_it(cx: &mut TestAppContext) {
+    let ((outer, inner, sibling), _, cx) = nested(cx);
+    for state in [&sibling, &outer, &inner] {
+        open(state, cx);
+    }
+    cx.update(|window, cx| outer.update(cx, |state, cx| state.close(window, cx)));
+    cx.run_until_parked();
+    assert!(!is_open(&outer, cx) && !is_open(&inner, cx) && is_open(&sibling, cx));
+    // The closed child holds no Escape, and the parent reopens without it.
+    open(&outer, cx);
+    assert!(!cx.shows("inner"));
+    cx.simulate_keystrokes("escape");
+    assert!(!is_open(&outer, cx) && is_open(&sibling, cx));
+}
+
+#[gpui::test]
+fn reopening_at_once_starts_without_the_nested_popover(cx: &mut TestAppContext) {
+    let ((outer, inner, _), _, cx) = nested(cx);
+    open(&outer, cx);
+    open(&inner, cx);
+    cx.update(|window, cx| {
+        outer.update(cx, |state, cx| {
+            state.close(window, cx);
+            state.open(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(is_open(&outer, cx) && !is_open(&inner, cx));
+}
+
+/// `child` is drawn beside its parent, vetoes every dismissal and reports the others.
+#[allow(clippy::type_complexity)]
+fn separate_child(
+    cx: &mut TestAppContext,
+) -> (
+    (Rc<RefCell<Option<State>>>, State, FocusHandle, FocusHandle),
+    Entity<Host>,
+    &mut VisualTestContext,
+) {
+    host(
+        cx,
+        |window, cx| {
+            let parent = Rc::new(RefCell::new(Some(state(window, cx))));
+            let handles = (cx.focus_handle(), cx.focus_handle());
+            (parent, state(window, cx), handles.0, handles.1)
+        },
+        |(parent, child, page, field), _, _| {
+            let parent = parent.borrow().clone();
+            div()
+                .child(place(600., 20., 50., 30.).track_focus(page))
+                .children(parent.as_ref().map(|parent| {
+                    place(100., 100., 100., 30.).child(popover_anchor(parent, target()))
+                }))
+                .children(
+                    parent
+                        .as_ref()
+                        .map(|parent| anchored_popover(parent, panel("parent", 180., 120.))),
+                )
+                .child(place(400., 100., 100., 30.).child(popover_anchor(child, target())))
+                .children(parent.as_ref().map(|parent| {
+                    anchored_popover(child, panel("child", 100., 100.).track_focus(field))
+                        .parent(parent)
+                        .veto_dismiss(|_, _, _| true)
+                }))
+        },
+    )
+}
+
+#[gpui::test]
+fn a_child_drawn_elsewhere_closes_with_its_parent(cx: &mut TestAppContext) {
+    let ((slot, child, page, field), _, cx) = separate_child(cx);
+    let parent = slot.borrow().clone().unwrap();
+    cx.move_focus(&page);
+    open(&parent, cx);
+    open(&child, cx);
+    cx.move_focus(&field);
+    cx.click_on("child");
+    assert!(is_open(&parent, cx) && is_open(&child, cx));
+    // The child refuses to be dismissed, but it cannot stay without its parent.
+    cx.click_at(600., 500.);
+    assert!(!is_open(&parent, cx) && !is_open(&child, cx));
+    assert!(cx.has_focus(&page));
+}
+
+#[gpui::test]
+fn removing_an_open_popover_closes_its_child(cx: &mut TestAppContext) {
+    let ((slot, child, ..), _, cx) = separate_child(cx);
+    let parent = slot.borrow().clone().unwrap();
+    open(&parent, cx);
+    open(&child, cx);
+    drop(parent);
+    slot.borrow_mut().take();
+    cx.redraw();
+    cx.redraw();
+    assert!(!is_open(&child, cx) && !cx.shows("child"));
+}
+
+#[gpui::test]
 fn focus_returns_unless_the_user_moved_it(cx: &mut TestAppContext) {
     let ((state, trigger, field, other), _, cx) = host(
         cx,

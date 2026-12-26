@@ -3,7 +3,7 @@ use cujuju_ui::{
     alert_dialog::{AlertDialog, AlertDialogOptions, Confirm},
     popover::{PopoverState, anchored_popover, popover_anchor},
 };
-use gpui::SharedString;
+use gpui::{SharedString, Task};
 
 type Dialog = Entity<AlertDialog>;
 type Outcome = Result<(), SharedString>;
@@ -352,4 +352,169 @@ fn an_open_dialog_keeps_escape_and_all_pointer_input_from_the_page(cx: &mut Test
     cx.simulate_keystrokes("escape");
     assert!(!is_open(&dialog, cx) && cx.has_focus(&page));
     assert!(taken(&log).is_empty(), "the page must not see the Escape");
+}
+
+gpui::actions!(dialog_tests, [PageShortcut]);
+
+/// A page that logs a bound shortcut and raw key presses and releases, with two dialogs.
+#[allow(clippy::type_complexity)]
+fn listening_page(
+    cx: &mut TestAppContext,
+) -> ((Dialog, Dialog, FocusHandle, Log), &mut VisualTestContext) {
+    cx.update(|cx| {
+        cx.bind_keys(
+            ["ctrl-k", "enter", "space", "escape", "tab", "a"]
+                .map(|key| gpui::KeyBinding::new(key, PageShortcut, None)),
+        )
+    });
+    let (state, _, cx) = host(
+        cx,
+        |window, cx| {
+            let dialog =
+                |cx: &mut App, window: &mut Window| cx.new(|cx| AlertDialog::new(window, cx));
+            let (first, second) = (dialog(cx, window), dialog(cx, window));
+            (first, second, cx.focus_handle(), Log::default())
+        },
+        |(first, second, page, log), _, _| {
+            let (action, down, up) = (log.clone(), log.clone(), log.clone());
+            div()
+                .size_full()
+                .track_focus(page)
+                .on_action(move |_: &PageShortcut, _, _| note(&action, "action"))
+                .on_key_down(move |event, _, _| {
+                    note(&down, format!("down {}", event.keystroke.key))
+                })
+                .on_key_up(move |event, _, _| note(&up, format!("up {}", event.keystroke.key)))
+                .child(first.clone())
+                .child(second.clone())
+        },
+    );
+    let page = state.2.clone();
+    cx.move_focus(&page);
+    (state, cx)
+}
+
+#[gpui::test]
+fn shortcuts_and_keys_of_the_page_stop_while_a_dialog_is_open(cx: &mut TestAppContext) {
+    let ((dialog, _, page, log), cx) = listening_page(cx);
+    cx.press("ctrl-k");
+    assert_eq!(taken(&log), ["action", "up k"]);
+
+    let confirmed = log.clone();
+    let options = delete().on_confirm(move |_, _| {
+        note(&confirmed, "confirmed");
+        Confirm::Pending(Task::ready(Err("Try again".into())))
+    });
+    open(&dialog, options, cx);
+    cx.press("ctrl-k a f5 tab");
+    assert!(taken(&log).is_empty() && is_open(&dialog, cx));
+    // The buttons still work although the page binds the same keys.
+    cx.press("enter");
+    assert_eq!(taken(&log), ["confirmed"]);
+    cx.press("space");
+    assert_eq!(taken(&log), ["confirmed"]);
+    cx.simulate_keystrokes("escape");
+    assert!(!is_open(&dialog, cx) && cx.has_focus(&page));
+    assert!(taken(&log).is_empty());
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn a_dialog_leaves_window_shortcuts_to_the_system(cx: &mut TestAppContext) {
+    let ((dialog, _, _, log), cx) = listening_page(cx);
+    open(&dialog, delete(), cx);
+    // Windows closes the window only when the app lets the key pass.
+    for (key, passes) in [("alt-f4", true), ("alt-space", true), ("alt-a", false)] {
+        cx.press(key);
+        assert_eq!(!taken(&log).is_empty(), passes, "{key}");
+    }
+    assert!(is_open(&dialog, cx));
+}
+
+#[gpui::test]
+fn a_second_dialog_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
+    let ((first, second, page, log), cx) = listening_page(cx);
+    let confirmed = log.clone();
+    open(
+        &first,
+        delete().on_confirm(move |_, _| {
+            note(&confirmed, "first");
+            Confirm::Done
+        }),
+        cx,
+    );
+    cx.simulate_keystrokes("tab");
+    let confirmed = log.clone();
+    open(
+        &second,
+        AlertDialogOptions::new("Really?").on_confirm(move |_, _| {
+            note(&confirmed, "second");
+            Confirm::Done
+        }),
+        cx,
+    );
+    cx.press("tab enter");
+    // One press closes one dialog, and focus is back on the first one's Delete button.
+    assert!(is_open(&first, cx) && !is_open(&second, cx));
+    assert_eq!(taken(&log), ["second"]);
+    cx.press("enter");
+    assert!(!is_open(&first, cx) && cx.has_focus(&page));
+    assert_eq!(taken(&log), ["first", "up enter"]);
+}
+
+#[gpui::test]
+fn a_slider_drag_ends_when_a_dialog_opens(cx: &mut TestAppContext) {
+    let ((dialog, value), _, cx) = host(
+        cx,
+        |window, cx| {
+            let dialog = cx.new(|cx| AlertDialog::new(window, cx));
+            (dialog, Rc::new(RefCell::new(0.)))
+        },
+        |(dialog, value), _, _| {
+            let store = value.clone();
+            let shown = *value.borrow();
+            let slider = cujuju_ui::slider::slider(
+                "zoom",
+                "Zoom",
+                shown,
+                0. ..=100.,
+                move |to, window, _| {
+                    *store.borrow_mut() = to;
+                    window.refresh();
+                },
+            );
+            div()
+                .child(place(100., 20., 212., 16.).child(slider))
+                .child(dialog.clone())
+        },
+    );
+    let left = gpui::MouseButton::Left;
+    let drag = |cx: &mut VisualTestContext, x: f32| {
+        cx.simulate_mouse_move(at(x, 28.), Some(left), Modifiers::default());
+        cx.run_until_parked();
+    };
+    cx.simulate_mouse_down(at(156., 28.), left, Modifiers::default());
+    drag(cx, 206.);
+    assert_eq!(*value.borrow(), 50.);
+    open(&dialog, delete(), cx);
+    drag(cx, 256.);
+    assert_eq!(*value.borrow(), 50.);
+    // Closing during the same press does not bring the drag back.
+    cx.simulate_keystrokes("escape");
+    drag(cx, 256.);
+    assert_eq!(*value.borrow(), 50.);
+    cx.simulate_mouse_up(at(256., 28.), left, Modifiers::default());
+    cx.simulate_mouse_down(at(256., 28.), left, Modifiers::default());
+    assert_eq!(*value.borrow(), 75.);
+}
+
+#[gpui::test]
+fn a_closed_dialog_forgets_its_callbacks(cx: &mut TestAppContext) {
+    let (dialog, _, cx) = page(cx);
+    let held = Rc::new(());
+    let options = [held.clone(), held.clone()];
+    open(&dialog, delete().on_close(move |_, _| _ = &options), cx);
+    assert_eq!(Rc::strong_count(&held), 3);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(Rc::strong_count(&held), 1);
 }

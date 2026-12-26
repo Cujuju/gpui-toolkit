@@ -6,6 +6,7 @@ use crate::{
     input::TextInput,
     layer::{
         Layer, LayerKind, Overlay, extent, floating, overlay_probe, position, rect, watch_escape,
+        watch_release,
     },
     slider::slider,
     theme::theme,
@@ -378,6 +379,9 @@ type Stop = (usize, usize);
 /// The root menu or one open submenu.
 struct Level {
     entries: Rc<[MenuEntry]>,
+    label: SharedString,
+    /// Holds focus while no control in this level does.
+    focus: FocusHandle,
     search: Option<Entity<TextInput>>,
     scroll: ScrollHandle,
     /// Scroll position when this level's submenu opened.
@@ -390,9 +394,11 @@ struct Level {
 }
 
 impl Level {
-    fn new(entries: Rc<[MenuEntry]>) -> Self {
+    fn new(entries: Rc<[MenuEntry]>, label: SharedString, cx: &App) -> Self {
         Self {
             entries,
+            label,
+            focus: cx.focus_handle(),
             search: None,
             scroll: ScrollHandle::new(),
             submenu_scroll: Point::default(),
@@ -401,6 +407,14 @@ impl Level {
             triggers: HashMap::new(),
             stops: HashMap::new(),
             _search_changed: None,
+        }
+    }
+
+    /// Where focus goes when a submenu that held it closes.
+    fn resting_focus(&self, cx: &App) -> FocusHandle {
+        match &self.search {
+            Some(search) => search.focus_handle(cx),
+            None => self.focus.clone(),
         }
     }
 
@@ -453,7 +467,8 @@ pub struct ContextMenu {
 
 impl ContextMenu {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let subscriptions = Vec::from(watch_escape(cx));
+        let mut subscriptions = Vec::from(watch_escape(cx));
+        subscriptions.push(watch_release(window, cx));
         Self {
             layer: Layer::new(LayerKind::Panel, window, cx),
             focus: cx.focus_handle(),
@@ -477,7 +492,7 @@ impl ContextMenu {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.levels = vec![Level::new(options.entries.clone())];
+        self.levels = vec![Level::new(options.entries.clone(), "".into(), cx)];
         self.options = options;
         self.position = position;
         self.timer = None;
@@ -487,10 +502,17 @@ impl ContextMenu {
     }
 
     /// Moves an open menu. Its submenus close.
-    pub fn move_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+    pub fn move_to(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.position != position {
             self.position = position;
-            self.set_submenu(0, None, cx);
+            if let Some(focus) = self.set_submenu(0, None, window, cx) {
+                window.focus(&focus, cx);
+            }
             cx.notify();
         }
     }
@@ -501,9 +523,11 @@ impl ContextMenu {
         }
         self.levels.clear();
         self.timer = None;
-        self.layer.close();
+        self.layer.close(window, cx);
         self.layer.restore_focus(&self.focus, window, cx);
-        if let Some(on_close) = self.options.on_close.clone() {
+        // Host callbacks may own this menu, so a closed one must not keep them.
+        let options = std::mem::replace(&mut self.options, ContextMenuOptions::new([]));
+        if let Some(on_close) = options.on_close {
             window.defer(cx, move |window, cx| on_close(window, cx));
         }
         cx.notify();
@@ -519,18 +543,28 @@ impl ContextMenu {
         )
     }
 
-    fn set_submenu(&mut self, level: usize, row: Option<usize>, cx: &mut Context<Self>) {
-        if let Some(menu) = self.levels.get_mut(level) {
-            menu.hover.set(row);
-            self.sync_levels(level, cx);
-        }
+    #[must_use = "focus the returned handle"]
+    fn set_submenu(
+        &mut self,
+        level: usize,
+        row: Option<usize>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<FocusHandle> {
+        self.levels.get_mut(level)?.hover.set(row);
+        self.sync_levels(level, window, cx)
     }
 
-    /// Rebuilds the levels below `level` when its open submenu has changed.
-    fn sync_levels(&mut self, level: usize, cx: &mut Context<Self>) {
-        let Some(menu) = self.levels.get(level) else {
-            return;
-        };
+    /// Rebuilds the levels below `level` when its open submenu has changed. Returns where focus
+    /// must go: into a new search field, or back to `level` from a submenu that closed.
+    #[must_use = "focus the returned handle"]
+    fn sync_levels(
+        &mut self,
+        level: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<FocusHandle> {
+        let menu = self.levels.get(level)?;
         let submenu = menu
             .hover
             .active()
@@ -542,21 +576,25 @@ impl ContextMenu {
             _ => false,
         };
         if unchanged {
-            return;
+            return None;
         }
+        let held_focus = self.focused_level(window, cx) > level;
+        let mut focus = held_focus.then(|| self.levels[level].resting_focus(cx));
         self.levels.truncate(level + 1);
         if let Some(submenu) = submenu {
             let offset = self.levels[level].scroll.offset();
             self.levels[level].submenu_scroll = offset;
-            let mut child = Level::new(submenu.entries);
+            let mut child = Level::new(submenu.entries, submenu.label, cx);
             if submenu.searchable {
                 let input = cx.new(|cx| TextInput::new("", cx));
+                focus = Some(input.focus_handle(cx));
                 child._search_changed = Some(cx.observe(&input, |_, _, cx| cx.notify()));
                 child.search = Some(input);
             }
             self.levels.push(child);
         }
         cx.notify();
+        focus
     }
 
     fn open_submenu(
@@ -567,7 +605,7 @@ impl ContextMenu {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_submenu(level, Some(row), cx);
+        let focus = self.set_submenu(level, Some(row), window, cx);
         let Some(child) = self.levels.get(level + 1) else {
             return;
         };
@@ -576,6 +614,8 @@ impl ContextMenu {
             window.focus(&focus, cx);
         } else if keyboard && let Some(&first) = child.enabled_stops(cx).first() {
             self.focus_stop(level + 1, first, window, cx);
+        } else if let Some(focus) = focus {
+            window.focus(&focus, cx);
         }
     }
 
@@ -633,17 +673,8 @@ impl ContextMenu {
                 flyout: flyout.map(rect),
                 now,
             };
-            let before = level.hover.active();
             self.levels[index].hover.pointer_moved(sample);
-            let after = self.levels[index].hover.active();
-            self.sync_levels(index, cx);
-            if after != before
-                && let Some(search) = self
-                    .levels
-                    .get(index + 1)
-                    .and_then(|child| child.search.clone())
-            {
-                let focus = search.focus_handle(cx);
+            if let Some(focus) = self.sync_levels(index, window, cx) {
                 window.focus(&focus, cx);
             }
         }
@@ -666,7 +697,9 @@ impl ContextMenu {
                     for index in 0..this.levels.len() {
                         if let Some(level) = this.levels.get_mut(index) {
                             level.hover.tick(now);
-                            this.sync_levels(index, cx);
+                        }
+                        if let Some(focus) = this.sync_levels(index, window, cx) {
+                            window.focus(&focus, cx);
                         }
                     }
                     this.schedule_aim(window, cx);
@@ -681,7 +714,8 @@ impl ContextMenu {
         self.levels
             .iter()
             .rposition(|level| {
-                level.stops.values().any(|focus| focus.is_focused(window))
+                level.focus.contains_focused(window, cx)
+                    || level.stops.values().any(|focus| focus.is_focused(window))
                     || level
                         .search
                         .as_ref()
@@ -727,9 +761,11 @@ impl ContextMenu {
             "left" if !searching && index > 0 => {
                 let parent = index - 1;
                 let row = self.levels[parent].hover.active();
-                self.set_submenu(parent, None, cx);
+                let focus = self.set_submenu(parent, None, window, cx);
                 if let Some(row) = row {
                     self.focus_stop(parent, (row, 0), window, cx);
+                } else if let Some(focus) = focus {
+                    window.focus(&focus, cx);
                 }
                 cx.stop_propagation();
                 return;
@@ -777,6 +813,10 @@ impl Overlay for ContextMenu {
 
     fn escape(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         this.update(cx, |menu, cx| menu.close(window, cx));
+    }
+
+    fn close_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(window, cx);
     }
 }
 
@@ -1128,7 +1168,15 @@ impl ContextMenu {
             .track_scroll(&self.levels[index].scroll)
             .when_some(header, |menu, header| menu.title_element(header))
             .when_some(search, |menu, search| {
-                menu.pinned(div().p_2().bg(palette.chrome_bg).child(search))
+                menu.pinned(
+                    div()
+                        .id("search")
+                        .role(Role::Search)
+                        .aria_label(format!("Search {}", level.label))
+                        .p_2()
+                        .bg(palette.chrome_bg)
+                        .child(search),
+                )
             })
             .children(entries)
             .when(empty, |menu| {
@@ -1146,6 +1194,7 @@ impl ContextMenu {
         let panel = div()
             .id(("level", index))
             .debug_selector(move || format!("menu-level-{index}"))
+            .track_focus(&level.focus)
             .role(Role::Menu)
             .flex()
             .flex_col()
@@ -1205,6 +1254,7 @@ impl Render for Reason {
 
 impl Render for ContextMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.layer.place_in_tree(None, cx);
         if !self.is_open() {
             return div().absolute().into_any_element();
         }
@@ -1212,8 +1262,11 @@ impl Render for ContextMenu {
         let scrolled = self.levels.iter().position(|level| {
             level.hover.active().is_some() && level.scroll.offset() != level.submenu_scroll
         });
-        if let Some(level) = scrolled {
-            self.set_submenu(level, None, cx);
+        if let Some(level) = scrolled
+            && let Some(focus) = self.set_submenu(level, None, window, cx)
+        {
+            // Focus cannot change while drawing.
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
         let levels: Vec<_> = (0..self.levels.len())
             .map(|index| self.render_level(index, window, cx))

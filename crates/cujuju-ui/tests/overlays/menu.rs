@@ -79,7 +79,7 @@ fn opens_at_the_pointer_and_stays_inside_the_window(cx: &mut TestAppContext) {
     open_at(&menu, 795., 595., edit(&log), cx);
     let (_, _, right, bottom) = corners(cx.bounds("menu-level-0"));
     assert_eq!((right, bottom), (796., 596.));
-    cx.update(|_, cx| menu.update(cx, |menu, cx| menu.move_to(at(50., 60.), cx)));
+    cx.update(|window, cx| menu.update(cx, |menu, cx| menu.move_to(at(50., 60.), window, cx)));
     cx.run_until_parked();
     assert_eq!(cx.bounds("menu-level-0").origin, at(50., 60.));
 }
@@ -484,4 +484,116 @@ fn rows_are_named_for_screen_readers(cx: &mut TestAppContext) {
     for text in ["\"Menu\"", "\"MenuItem\"", "Recent", "Symbols", "expanded"] {
         assert!(tree.contains(text), "{text} missing from {tree}");
     }
+}
+
+/// Recent, whose submenu is searchable, then Symbols, also searchable, then Paste.
+fn searchable(log: &Log) -> ContextMenuOptions {
+    let submenu = |name: &'static str, rows: [&'static str; 2]| {
+        Submenu::new(name, rows.map(|row| item(log, row).into())).searchable()
+    };
+    ContextMenuOptions::new([
+        submenu("Recent", ["One", "Two"]).into(),
+        submenu("Symbols", ["AAPL", "MSFT"]).into(),
+        item(log, "Paste").into(),
+    ])
+}
+
+#[gpui::test]
+fn a_submenu_that_opens_after_a_rest_takes_typing(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let (menu, _, cx) = page(cx);
+    open_at(&menu, 100., 100., searchable(&log), cx);
+    let row = cx.bounds("menu-Recent");
+    let (edge, bottom) = (f32::from(row.right()), f32::from(row.bottom()));
+    cx.move_to(edge - 30., bottom - 3.);
+    cx.simulate_input("one");
+    assert!(cx.shows("menu-One") && !cx.shows("menu-Two"));
+    // Rest on Symbols, on the way to the open submenu, until it takes over.
+    cx.move_to(edge - 10., bottom + 6.);
+    assert!(cx.shows("menu-One"));
+    cx.wait(2000);
+    assert!(cx.shows("menu-AAPL") && cx.shows("menu-MSFT"));
+    cx.simulate_input("ms");
+    assert!(!cx.shows("menu-AAPL") && cx.shows("menu-MSFT"));
+    cx.press("down enter");
+    assert_eq!(taken(&log), ["MSFT"]);
+}
+
+#[gpui::test]
+fn keys_work_in_the_parent_after_a_focused_submenu_closes(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let (menu, page, cx) = page(cx);
+    open_at(&menu, 100., 100., searchable(&log), cx);
+    cx.hover("menu-Recent");
+    assert!(cx.shows("menu-level-1"));
+    cx.hover("menu-Paste");
+    cx.wait(2000);
+    assert!(!cx.shows("menu-level-1"));
+    cx.press("up enter");
+    assert_eq!(taken(&log), ["Paste"]);
+    assert!(!is_open(&menu, cx) && cx.has_focus(&page));
+
+    // The same when moving the menu closes the submenu.
+    open_at(&menu, 100., 100., searchable(&log), cx);
+    cx.hover("menu-Recent");
+    cx.update(|window, cx| menu.update(cx, |menu, cx| menu.move_to(at(300., 300.), window, cx)));
+    cx.run_until_parked();
+    assert!(!cx.shows("menu-level-1"));
+    cx.press("up enter");
+    assert_eq!(taken(&log), ["Paste"]);
+}
+
+#[gpui::test]
+fn keys_work_after_scrolling_closes_a_focused_submenu(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let (menu, _, cx) = page(cx);
+    let mut entries: Vec<MenuEntry> = vec![
+        Submenu::new("Recent", [item(&log, "One").into()])
+            .searchable()
+            .into(),
+    ];
+    entries.extend((0..60).map(|_| item(&log, "Row").into()));
+    entries.push(item(&log, "Last").into());
+    open_at(&menu, 100., 100., ContextMenuOptions::new(entries), cx);
+    cx.hover("menu-Recent");
+    assert!(cx.shows("menu-level-1"));
+    cx.wheel(at(110., 300.), -40.);
+    assert!(!cx.shows("menu-level-1") && is_open(&menu, cx));
+    cx.press("up enter");
+    assert_eq!(taken(&log), ["Last"]);
+}
+
+#[gpui::test]
+fn a_search_field_is_named_after_its_submenu(cx: &mut TestAppContext) {
+    let (menu, _, cx) = page(cx);
+    open_at(&menu, 100., 100., searchable(&Log::default()), cx);
+    cx.hover("menu-Symbols");
+    let tree = cx.accessible();
+    assert!(tree.contains("Search Symbols"), "{tree}");
+}
+
+#[gpui::test]
+fn a_menu_opened_over_a_dialog_works_by_keyboard(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let ((menu, dialog), _, cx) = host(
+        cx,
+        |window, cx| {
+            (
+                cx.new(|cx| ContextMenu::new(window, cx)),
+                cx.new(|cx| AlertDialog::new(window, cx)),
+            )
+        },
+        |(menu, dialog), _, _| div().child(menu.clone()).child(dialog.clone()),
+    );
+    cx.update(|window, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.open(AlertDialogOptions::new("Delete?"), window, cx)
+        })
+    });
+    open_at(&menu, 100., 100., edit(&log), cx);
+    cx.press("down enter");
+    assert_eq!(taken(&log), ["Cut", "closed"]);
+    // Focus is back on Cancel.
+    cx.press("enter");
+    assert!(!dialog.read_with(cx, |dialog, _| dialog.is_open()));
 }

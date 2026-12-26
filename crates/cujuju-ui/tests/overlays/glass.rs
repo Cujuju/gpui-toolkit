@@ -3,7 +3,7 @@ use cujuju_core::glass::{MenuTintKnobs, MenuTintPreset};
 use cujuju_ui::{
     glass::{
         GlassBackdrop, GlassMenu, GlassMenuOverrides, GlassStyle, glass_menu, menu_palette,
-        menu_tint_section, set_window_blur, window_blur_supported,
+        menu_tint_section, set_window_blur,
     },
     slider::slider,
 };
@@ -93,16 +93,14 @@ fn ink_stays_readable_on_light_and_dark_tints(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn blur_falls_back_to_an_opaque_backdrop(cx: &mut TestAppContext) {
+fn blur_is_requested_only_where_gpui_can_ask_for_it(cx: &mut TestAppContext) {
     let (_, _, cx) = host(cx, |_, _| (), |_, _, _| div());
     cx.update(|window, _| {
         assert_eq!(set_window_blur(false, window), GlassBackdrop::Opaque);
-        let expected = if window_blur_supported() {
-            GlassBackdrop::WindowBlur
-        } else {
-            GlassBackdrop::Opaque
-        };
-        assert_eq!(set_window_blur(true, window), expected);
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        assert_eq!(set_window_blur(true, window), GlassBackdrop::WindowBlur);
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        assert_eq!(set_window_blur(true, window), GlassBackdrop::Opaque);
     });
 }
 

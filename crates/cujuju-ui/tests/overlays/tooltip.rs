@@ -280,3 +280,95 @@ fn rows_are_described_to_screen_readers(cx: &mut TestAppContext) {
     let tree = cx.accessible();
     assert!(tree.contains("Bid: 101.2. Ask: 101.4"), "{tree}");
 }
+
+/// A quote inside an open popover. The rows and the disabled flag can change while it shows.
+#[allow(clippy::type_complexity)]
+fn changing(
+    cx: &mut TestAppContext,
+    configure: impl Fn(KvTooltip) -> KvTooltip + 'static,
+) -> (
+    (Entity<PopoverState>, Rc<RefCell<(&'static str, bool)>>),
+    &mut VisualTestContext,
+) {
+    let (state, _, cx) = host(
+        cx,
+        |window, cx| {
+            let state = cx.new(|cx| PopoverState::new(window, cx));
+            (state, Rc::new(RefCell::new(("1.00", false))))
+        },
+        move |(state, source), _, _| {
+            let (bid, disabled) = *source.borrow();
+            let tip = kv_tooltip("quote", [("Bid", bid)], target()).disabled(disabled);
+            div()
+                .child(place(100., 60., 100., 30.).child(popover_anchor(state, target())))
+                .child(anchored_popover(state, configure(tip)))
+        },
+    );
+    cx.update(|window, cx| state.0.update(cx, |state, cx| state.open(window, cx)));
+    cx.run_until_parked();
+    cx.move_to(120., 110.);
+    assert!(cx.shows(PANEL));
+    (state, cx)
+}
+
+fn change(
+    source: &RefCell<(&'static str, bool)>,
+    to: (&'static str, bool),
+    cx: &mut VisualTestContext,
+) {
+    *source.borrow_mut() = to;
+    cx.redraw();
+}
+
+#[gpui::test]
+fn a_withdrawn_panel_leaves_escape_to_the_surface_beneath(cx: &mut TestAppContext) {
+    for withdrawn in [("", false), ("1.00", true)] {
+        let mut cx = cx.new_app();
+        let ((popover, source), cx) = changing(&mut cx, |tip| tip);
+        change(&source, withdrawn, cx);
+        assert!(!cx.shows(PANEL));
+        cx.simulate_keystrokes("escape");
+        assert!(!popover.read_with(cx, |popover, _| popover.is_open()));
+    }
+}
+
+#[gpui::test]
+fn rows_that_come_back_show_again_and_take_escape(cx: &mut TestAppContext) {
+    let ((popover, source), cx) = changing(cx, |tip| tip);
+    change(&source, ("", false), cx);
+    change(&source, ("2.00", false), cx);
+    assert!(cx.shows(PANEL));
+    cx.simulate_keystrokes("escape");
+    assert!(!cx.shows(PANEL) && popover.read_with(cx, |popover, _| popover.is_open()));
+}
+
+#[gpui::test]
+fn a_frozen_panel_outlives_its_source_and_still_takes_escape(cx: &mut TestAppContext) {
+    let ((popover, source), cx) = changing(cx, |tip| tip.freeze_on_show());
+    change(&source, ("", false), cx);
+    assert!(cx.shows(PANEL));
+    cx.simulate_keystrokes("escape");
+    assert!(!cx.shows(PANEL) && popover.read_with(cx, |popover, _| popover.is_open()));
+    cx.simulate_keystrokes("escape");
+    assert!(!popover.read_with(cx, |popover, _| popover.is_open()));
+}
+
+#[gpui::test]
+fn a_host_controlled_panel_leaves_escape_alone(cx: &mut TestAppContext) {
+    let (state, _, cx) = host(
+        cx,
+        |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
+        |state, _, _| {
+            // The panel appears inside the popover, so it is the last to open.
+            let content = target().child(kv_tooltip_panel("bar", ROWS, at(400., 300.)));
+            div()
+                .child(place(100., 100., 100., 30.).child(popover_anchor(state, target())))
+                .child(anchored_popover(state, content))
+        },
+    );
+    cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
+    cx.run_until_parked();
+    assert!(cx.shows(PANEL));
+    cx.simulate_keystrokes("escape");
+    assert!(!state.read_with(cx, |state, _| state.is_open()));
+}

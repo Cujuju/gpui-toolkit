@@ -143,6 +143,15 @@ impl TooltipState {
         }
     }
 
+    /// Keeps the layer in step with the panel, so Escape is taken only while one is on screen.
+    fn sync_panel(&mut self, on_screen: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if on_screen && !self.layer.is_open() {
+            self.appear(window, cx);
+        } else if !on_screen && self.layer.is_open() {
+            self.disappear(window, cx);
+        }
+    }
+
     fn rules(&self, window: &Window, cx: &App) -> HoverRules {
         let blocked = self.config.defer_to_surfaces && any_surface_open(window, cx);
         HoverRules {
@@ -172,10 +181,10 @@ impl TooltipState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.intent.visible() && !was_visible {
-            self.appear(window, cx);
-        } else if !self.intent.visible() && was_visible {
-            self.disappear();
+        // The next render opens the layer, once it knows whether there is anything to show.
+        if !self.intent.visible() {
+            self.frozen = None;
+            self.sync_panel(false, window, cx);
         }
         if self.intent.visible() != was_visible {
             cx.notify();
@@ -212,9 +221,8 @@ impl TooltipState {
         }
     }
 
-    fn disappear(&mut self) {
-        self.layer.close();
-        self.frozen = None;
+    fn disappear(&mut self, window: &Window, cx: &mut App) {
+        self.layer.close(window, cx);
         self.panel = None;
         self.over_panel = false;
         self.shown_at = None;
@@ -278,6 +286,10 @@ impl Overlay for TooltipState {
 
     fn escape(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         this.update(cx, |this, cx| this.hide(window, cx));
+    }
+
+    fn close_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide(window, cx);
     }
 }
 
@@ -484,19 +496,18 @@ impl RenderOnce for KvTooltip {
             .filter(|text| !text.trim().is_empty())
             .unwrap_or_else(|| describe_entries(&entries));
         let describe = self.config.describe && !description.is_empty();
-        let has_content = !entries.is_empty() || self.extra.is_some();
+        let has_extra = self.extra.is_some();
         let requested = match (self.anchor, self.placement) {
             (Some(anchor), _) => Some(Some(anchor)),
             (None, TooltipPlacement::Cursor) => None,
             (None, _) => Some(None),
         };
 
-        let mut config = self.config;
-        config.rules.can_show &= has_content;
-        let shown = state.update(cx, |state, _| {
+        let config = self.config;
+        let shown = state.update(cx, |state, cx| {
+            state.layer.place_in_tree(None, cx);
             state.config = config;
-            let visible = state.intent.visible() && state.config.rules.can_show;
-            if visible && state.frozen.is_none() {
+            if state.intent.visible() && state.frozen.is_none() {
                 let interactive = state.config.rules.interactive;
                 if state.config.freeze || interactive {
                     state.frozen = Some(Frozen {
@@ -506,7 +517,15 @@ impl RenderOnce for KvTooltip {
                     });
                 }
             }
-            visible.then(|| {
+            // A frozen panel stays while the rows it holds exist, whatever happens to new ones.
+            let has_rows = match &state.frozen {
+                Some(frozen) if state.config.freeze => !frozen.entries.is_empty(),
+                _ => !entries.is_empty(),
+            };
+            let on_screen =
+                state.intent.visible() && state.config.rules.can_show && (has_rows || has_extra);
+            state.sync_panel(on_screen, window, cx);
+            on_screen.then(|| {
                 (
                     state.layer.clone(),
                     state.frozen.clone(),
@@ -679,7 +698,8 @@ pub struct KvTooltipPanel {
     show_empty: bool,
 }
 
-/// Render this only while it should be visible, for example over a hovered chart bar.
+/// Render this only while it should be visible, for example over a hovered chart bar. Its host
+/// also decides whether Escape hides it.
 pub fn kv_tooltip_panel<K: Into<SharedString>, V: Into<SharedString>>(
     id: impl Into<ElementId>,
     entries: impl IntoIterator<Item = (K, V)>,
@@ -722,7 +742,7 @@ impl RenderOnce for KvTooltipPanel {
             return div().absolute().into_any_element();
         }
         let state = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
-            let layer = Layer::new(LayerKind::Hint, window, cx);
+            let layer = Layer::label(window, cx);
             layer.open(window, cx);
             PanelState {
                 layer,
@@ -730,6 +750,7 @@ impl RenderOnce for KvTooltipPanel {
             }
         });
         let layer = state.read(cx).layer.clone();
+        layer.place_in_tree(None, cx);
         let content = panel(&entries, None)
             .id(self.id)
             .role(Role::Tooltip)

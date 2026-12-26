@@ -11,6 +11,7 @@ use crate::{
     hooks::floating_bounds,
     layer::{
         Layer, LayerKind, Overlay, extent, floating, overlay_probe, position, rect, watch_escape,
+        watch_release,
     },
 };
 pub use cujuju_core::overlay::Placement;
@@ -51,11 +52,13 @@ pub struct PopoverState {
     announced: bool,
     veto: Option<Veto>,
     on_dismiss: Option<OnDismiss>,
-    _escape: [Subscription; 2],
+    _subscriptions: Vec<Subscription>,
 }
 
 impl PopoverState {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut subscriptions = Vec::from(watch_escape(cx));
+        subscriptions.push(watch_release(window, cx));
         Self {
             layer: Layer::new(LayerKind::Panel, window, cx),
             focus: cx.focus_handle(),
@@ -67,7 +70,7 @@ impl PopoverState {
             announced: false,
             veto: None,
             on_dismiss: None,
-            _escape: watch_escape(cx),
+            _subscriptions: subscriptions,
         }
     }
 
@@ -88,10 +91,14 @@ impl PopoverState {
         }
     }
 
+    /// Popovers, menus and dialogs opened from this one close too.
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_open() {
-            self.layer.close();
+            self.layer.close(window, cx);
             self.shown = false;
+            // Host callbacks may own this state, so a closed popover must not keep them.
+            self.veto = None;
+            self.on_dismiss = None;
             self.layer.restore_focus(&self.focus, window, cx);
             self.redraw(cx);
         }
@@ -160,6 +167,10 @@ impl Overlay for PopoverState {
 
     fn escape(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         Self::dismiss(this, DismissReason::Escape, window, cx);
+    }
+
+    fn close_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(window, cx);
     }
 }
 
@@ -289,7 +300,8 @@ impl AnchoredPopover {
         self
     }
 
-    /// Runs after Escape or an outside press closes the popover.
+    /// Runs after Escape or an outside press closes the popover. Closing it in code, or closing
+    /// the popover it was opened from, does not run this.
     pub fn on_dismiss(
         mut self,
         listener: impl Fn(DismissReason, &mut Window, &mut App) + 'static,
@@ -308,10 +320,14 @@ impl AnchoredPopover {
 impl RenderOnce for AnchoredPopover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let view = window.current_view();
-        let (layer, focus) = self.state.update(cx, |state, _| {
+        let parent = self.parent.map(|parent| parent.read(cx).layer.clone());
+        let (layer, focus) = self.state.update(cx, |state, cx| {
+            state.layer.place_in_tree(parent.as_ref(), cx);
             state.view = Some(view);
-            state.veto = self.veto;
-            state.on_dismiss = self.on_dismiss;
+            if state.is_open() {
+                state.veto = self.veto;
+                state.on_dismiss = self.on_dismiss;
+            }
             state.side_anchor = self.side_anchor;
             (state.layer.clone(), state.focus.clone())
         });
@@ -332,9 +348,6 @@ impl RenderOnce for AnchoredPopover {
             .max_h((room.height - margin).max(px(0.)))
             .child(self.content);
 
-        let parent = self
-            .parent
-            .map(|parent| parent.read(cx).layer.owner().clone());
         let (state, placement, on_shown) = (self.state.clone(), self.placement, self.on_shown);
         floating(&layer, panel, move |measured, window, cx| {
             let bounds = rect(floating_bounds(window, cx));
@@ -366,7 +379,6 @@ impl RenderOnce for AnchoredPopover {
                 Some(position(origin))
             })
         })
-        .parent(parent)
         .on_outside_press({
             let state = self.state;
             move |event, window, cx| {

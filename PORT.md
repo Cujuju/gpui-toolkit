@@ -28,16 +28,17 @@ Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolki
 ## [2. Surfaces and overlays](https://github.com/Cujuju/gpui-toolkit/issues/3)
 
 - [x] `glass`: panel and menu palettes, host overrides, readable ink on light and dark tints, five presets, tint sliders and saved values. [Surfaces](crates/cujuju-ui/src/glass.rs), [tint model and tests](crates/cujuju-core/src/glass.rs) and [GPUI tests](crates/cujuju-ui/tests/overlays/glass.rs)
-- [x] `glass`: platform check, request for window blur and opaque fallback. [Surfaces](crates/cujuju-ui/src/glass.rs), [tests](crates/cujuju-ui/tests/overlays/glass.rs) and [live toggle](playground/src/surfaces.rs)
-- [ ] `glass`: confirm by eye that the desktop is blurred behind a window on Windows, macOS and Linux.
+- [x] `glass`: platform check, request for window blur, and opaque surfaces where GPUI cannot ask for it. [Surfaces](crates/cujuju-ui/src/glass.rs), [tests](crates/cujuju-ui/tests/overlays/glass.rs) and [live toggle](playground/src/surfaces.rs)
+- [ ] `glass`: confirm by eye that the desktop is blurred behind a window on Windows and macOS, in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
 - [x] `glass-menu`: title, long title, header actions, close control, plain surface, pinned content, footer and scrolling body. [Menu shell](crates/cujuju-ui/src/glass.rs) and [tests](crates/cujuju-ui/tests/overlays/glass.rs)
 - [x] `anchored-popover`: eight placements, centering, side anchors, clamping, reserved edges and anchor exclusion. [Popover](crates/cujuju-ui/src/popover.rs), [placement tests](crates/cujuju-core/src/overlay/placement.rs) and [GPUI tests](crates/cujuju-ui/tests/overlays/popover.rs)
-- [x] `anchored-popover`: nested ownership, dismissal veto, focus return, one shown callback per opening, and hiding while the anchor is clipped. [Popover](crates/cujuju-ui/src/popover.rs), [layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/popover.rs)
-- [x] `alert-dialog`: Cancel focus, focus containment and return, accessible name and description, and no pointer or key input reaching the page. [Dialog](crates/cujuju-ui/src/alert_dialog.rs) and [tests](crates/cujuju-ui/tests/overlays/dialog.rs)
+- [x] `anchored-popover`: nested ownership, Escape in opening order, children closing with their parent, dismissal veto, focus return, one shown callback per opening, and hiding while the anchor is clipped. [Popover](crates/cujuju-ui/src/popover.rs), [layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/popover.rs)
+- [x] `alert-dialog`: Cancel focus, focus containment and return, stacked dialogs, accessible name and description. [Dialog](crates/cujuju-ui/src/alert_dialog.rs) and [tests](crates/cujuju-ui/tests/overlays/dialog.rs)
+- [x] `alert-dialog`: page key bindings, key and pointer listeners and running drags stop while it is open. Window shortcuts such as Alt+F4 still work. [Dialog](crates/cujuju-ui/src/alert_dialog.rs) and [tests](crates/cujuju-ui/tests/overlays/dialog.rs)
 - [x] `alert-dialog`: pending, failed and retried confirmation, and results that arrive after closing. [Dialog](crates/cujuju-ui/src/alert_dialog.rs) and [tests](crates/cujuju-ui/tests/overlays/dialog.rs)
 - [x] `context-menu`: cursor placement, reserved edges, checks, disabled reasons, button rows, sliders, headers and custom rows. [Menu](crates/cujuju-ui/src/context_menu.rs) and [tests](crates/cujuju-ui/tests/overlays/menu.rs)
-- [x] `context-menu`: nested hover timing, diagonal travel, flipped submenus, search and keyboard navigation. [Hover model](crates/cujuju-core/src/overlay/submenu.rs) and [tests](crates/cujuju-ui/tests/overlays/menu.rs)
-- [x] `kv-tooltip`: key/value rows, hover intent, delayed dismissal, keyboard focus, frozen values, anchored placement and stable edge clamping. [Tooltip](crates/cujuju-ui/src/tooltip.rs), [intent model](crates/cujuju-core/src/overlay/hover.rs) and [tests](crates/cujuju-ui/tests/overlays/tooltip.rs)
+- [x] `context-menu`: nested hover timing, diagonal travel, flipped submenus, named search fields, keyboard navigation, and focus as submenus open and close. [Hover model](crates/cujuju-core/src/overlay/submenu.rs) and [tests](crates/cujuju-ui/tests/overlays/menu.rs)
+- [x] `kv-tooltip`: key/value rows, hover intent, delayed dismissal, keyboard focus, frozen values, anchored placement, stable edge clamping, and Escape only while a panel is on screen. [Tooltip](crates/cujuju-ui/src/tooltip.rs), [intent model](crates/cujuju-core/src/overlay/hover.rs) and [tests](crates/cujuju-ui/tests/overlays/tooltip.rs)
 
 The [Surfaces page](playground/src/surfaces.rs) ran natively on Windows 11 in the dark and
 light themes with isolated settings. Window captures confirmed nested popovers, a popover
@@ -50,6 +51,11 @@ GPUI blurs only what lies behind a window. Menus inside a window are therefore o
 blur strength and backdrop saturation have no controls, though saved values are kept.
 Surfaces beneath an open dialog are inert, so a press in the dialog does not dismiss them.
 Menus also move with the Up, Down, Home and End keys. Hosts store the tint JSON themselves.
+
+GPUI does not report whether the system accepted a blur request, so hosts should let users
+turn it off. It also cannot hold back capture listeners, such as `capture_key_down` on a root
+view, while a dialog is open. Those must check `AlertDialog::is_open`. The submenu search
+field has no placeholder yet. It can use the one phase 4 adds to the shared text input.
 
 ## [3. Workspace](https://github.com/Cujuju/gpui-toolkit/issues/4)
 
