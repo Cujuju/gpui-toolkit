@@ -53,7 +53,8 @@ impl AutoHide {
         }
     }
 
-    /// The pointer reached a rail button or header. `busy` is a touch, reorder or resize.
+    /// The pointer reached a rail button or header. `busy` is a touch, reorder, resize or
+    /// open menu.
     pub fn activator_entered(
         &mut self,
         id: &str,
@@ -83,6 +84,11 @@ impl AutoHide {
             self.opening = None;
         }
         self.surface_left(id)
+    }
+
+    /// Drops a pending open, as when a menu takes over from the button under the pointer.
+    pub fn cancel_opening(&mut self) {
+        self.opening = None;
     }
 
     pub fn surface_entered(&mut self, id: &str) {

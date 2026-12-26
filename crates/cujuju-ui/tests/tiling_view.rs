@@ -1,15 +1,20 @@
 use cujuju_ui::tiling::*;
-use cujuju_workspace::tiling::{DockSide, LayoutRect, SplitDir, TileNode, TileSize, TileSlot};
+use cujuju_workspace::tiling::{
+    AlignLayout, DockSide, LayoutRect, SplitDir, TileNode, TileSize, TileSlot,
+};
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    Pixels, Point, Render, Subscription, TestAppContext, VisualTestContext, Window, div, point,
-    prelude::*, px, size,
+    Pixels, Point, Render, ScrollHandle, SharedString, Subscription, TestAppContext,
+    VisualTestContext, Window, div, point, prelude::*, px, size,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 const HEADER: Pixels = px(30.);
+/// One display frame at 60 Hz.
+const FRAME: Duration = Duration::from_millis(16);
 const LEFT: Option<MouseButton> = Some(MouseButton::Left);
 
 /// A tile body with state of its own, to prove moves keep it.
@@ -30,18 +35,25 @@ struct Host {
     workspace: Entity<TilingWorkspace>,
     bodies: Rc<RefCell<HashMap<String, Entity<Body>>>>,
     events: Rc<RefCell<Vec<TilingEvent>>>,
+    scroll: Option<ScrollHandle>,
     _events: Subscription,
 }
 
 impl Render for Host {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.workspace.clone())
+        let page = div().id("page").size_full();
+        match &self.scroll {
+            Some(scroll) => page.overflow_y_scroll().track_scroll(scroll),
+            None => page,
+        }
+        .child(self.workspace.clone())
     }
 }
 
 fn tile(
     bodies: &Rc<RefCell<HashMap<String, Entity<Body>>>>,
     tile: &TileContext,
+    strip: &TabStripOptions,
     cx: &mut App,
 ) -> AnyElement {
     let body = bodies
@@ -69,7 +81,7 @@ fn tile(
                     grip.start_move(event, window, cx);
                 })
                 .child(tile.tab_target())
-                .child(tile.tab_strip(TabStripOptions::default())),
+                .child(tile.tab_strip(strip.clone())),
         )
         .child(body)
         .into_any_element()
@@ -80,6 +92,16 @@ fn open(
     options: TilingOptions,
     cx: &mut TestAppContext,
 ) -> (Entity<Host>, &mut VisualTestContext) {
+    open_with(layout, options, TabStripOptions::default(), cx)
+}
+
+fn open_with(
+    layout: Option<TileNode>,
+    options: TilingOptions,
+    strip: TabStripOptions,
+    cx: &mut TestAppContext,
+) -> (Entity<Host>, &mut VisualTestContext) {
+    let scroll = options.scroller.clone();
     let (host, cx) = cx.add_window_view(|window, cx| {
         let bodies = Rc::new(RefCell::new(HashMap::new()));
         let render = bodies.clone();
@@ -87,7 +109,7 @@ fn open(
             TilingWorkspace::new(
                 layout,
                 options,
-                move |context, _, cx| tile(&render, context, cx),
+                move |context, _, cx| tile(&render, context, &strip, cx),
                 window,
                 cx,
             )
@@ -101,6 +123,7 @@ fn open(
             workspace,
             bodies,
             events,
+            scroll,
             _events,
         }
     });
@@ -142,6 +165,11 @@ fn bounds(selector: &'static str, cx: &mut VisualTestContext) -> Bounds<Pixels> 
 
 fn press(at: Point<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+}
+
+fn click(selector: &'static str, cx: &mut VisualTestContext) {
+    let at = bounds(selector, cx).center();
+    cx.simulate_click(at, Modifiers::none());
 }
 
 fn drag_to(at: Point<Pixels>, cx: &mut VisualTestContext) {
@@ -547,4 +575,168 @@ fn folding_leaves_a_strip_and_reopens(cx: &mut TestAppContext) {
         shown.map(|b| f64::from(f32::from(b.size.width))),
         Some(rect.width)
     );
+}
+
+/// Runs `count` display frames, `FRAME` apart.
+fn frames(count: usize, cx: &mut VisualTestContext) {
+    for _ in 0..count {
+        cx.executor().advance_clock(FRAME);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_push_drag_at_the_edge_scrolls_and_a_shrink_settles(cx: &mut TestAppContext) {
+    let scroll = ScrollHandle::new();
+    let stack = TileNode::column([1.0, 1.0], [TileNode::tile("a"), TileNode::tile("b")]);
+    let options = TilingOptions {
+        vertical_resize: VerticalResize::Push,
+        scroller: Some(scroll.clone()),
+        ..small()
+    };
+    let (_, cx) = open(Some(stack), options, cx);
+    let divider = bounds("divider-[]-0", cx).center();
+    let low = point(divider.x, px(600.));
+    press(divider, cx);
+    drag_to(low, cx);
+    let pushed = bounds("tile-a", cx).size.height;
+    frames(20, cx);
+    let scrolled = scroll.offset().y;
+    assert!(scrolled < px(0.), "the page scrolled down");
+    assert!(
+        bounds("tile-a", cx).size.height > pushed,
+        "the edge kept following the pointer"
+    );
+    release(low, cx);
+
+    // Pulling the edge back up leaves space in view, which glides away after the release.
+    let divider = bounds("divider-[]-0", cx).center();
+    let high = point(divider.x, px(100.));
+    press(divider, cx);
+    drag_to(high, cx);
+    release(high, cx);
+    frames(60, cx);
+    let end = bounds("tile-b", cx).bottom();
+    assert!(scroll.offset().y == px(0.) || (end - px(608.)).abs() <= px(9.));
+    let still = scroll.offset();
+    frames(3, cx);
+    assert_eq!(scroll.offset(), still);
+}
+
+#[gpui::test]
+fn a_divider_lines_up_with_another_layout(cx: &mut TestAppContext) {
+    let sibling = TileNode::row([8.0, 7.0], [TileNode::tile("x"), TileNode::tile("y")]);
+    let options = TilingOptions {
+        align_with: vec![AlignLayout {
+            name: "Sibling".into(),
+            layout: Some(sibling),
+        }],
+        ..small()
+    };
+    let (host, cx) = open(pair(), options, cx);
+    let divider = bounds("divider-[]-0", cx).center();
+    let near = divider + point(px(24.), px(0.));
+    press(divider, cx);
+    drag_to(near, cx);
+    release(near, cx);
+    assert!((first_share(layout(&host, cx)) - 8.0 / 15.0).abs() < 1e-3);
+}
+
+struct Compare(Rc<RefCell<Vec<CenterDrop>>>);
+
+impl CenterDropHandler for Compare {
+    fn disabled_reason(&self, drop: &CenterDrop, _: &App) -> Option<SharedString> {
+        (drop.target_id == "a").then(|| "Pick another tile".into())
+    }
+    fn run(&self, drop: &CenterDrop, _: &mut Window, _: &mut App) {
+        self.0.borrow_mut().push(drop.clone());
+    }
+}
+
+#[gpui::test]
+fn a_host_center_action_runs_or_explains_why_not(cx: &mut TestAppContext) {
+    let ran = Rc::new(RefCell::new(Vec::new()));
+    let compare = CenterActionKind::Custom(Rc::new(Compare(ran.clone())));
+    let options = TilingOptions {
+        center_actions: Some(vec![
+            CenterAction::swap(),
+            CenterAction::new("Compare", compare),
+        ]),
+        ..small()
+    };
+    let (host, cx) = open(pair(), options, cx);
+    let onto_b = bounds("tile-b", cx).center();
+    drag_tile("grip-a", onto_b, cx);
+    release(onto_b, cx);
+    click("menu-item-Compare", cx);
+    let drop = CenterDrop {
+        moved_id: "a".into(),
+        target_id: "b".into(),
+    };
+    assert_eq!(ran.take(), [drop]);
+    assert_eq!(layout(&host, cx), pair());
+
+    let onto_a = bounds("tile-a", cx).center();
+    drag_tile("grip-b", onto_a, cx);
+    release(onto_a, cx);
+    click("menu-item-Compare", cx);
+    assert_eq!(ran.take(), []);
+}
+
+#[gpui::test]
+fn names_fold_to_icons_and_more_lists_every_tab(cx: &mut TestAppContext) {
+    let ids = [
+        "alpha-report",
+        "beta-report",
+        "gamma-report",
+        "delta-report",
+    ];
+    let group = TileSlot::group(0, ids).expect("a group");
+    let icon: TabIcon = Rc::new(|_, _, _| div().size(px(12.)).into_any_element());
+    let strip = TabStripOptions {
+        icon: Some(icon),
+        ..TabStripOptions::default()
+    };
+    let (host, cx) = open_with(Some(TileNode::Slot(group)), tabbed(), strip, cx);
+    let full = bounds("tab-beta-report", cx).size.width;
+    assert!(cx.debug_bounds("more-tabs").is_none());
+
+    cx.simulate_resize(size(px(180.), px(400.)));
+    cx.run_until_parked();
+    assert!(bounds("tab-beta-report", cx).size.width < full);
+    events(&host, cx);
+    click("more-tabs", cx);
+    assert_eq!(events(&host, cx), [TilingEvent::OverlayChanged(true)]);
+    let choice = bounds("menu-item-gamma-report", cx).center();
+    cx.simulate_click(choice, Modifiers::none());
+    assert!(cx.debug_bounds("body-gamma-report").is_some());
+    assert!(events(&host, cx).contains(&TilingEvent::OverlayChanged(false)));
+
+    cx.simulate_resize(size(px(808.), px(400.)));
+    cx.run_until_parked();
+    assert_eq!(bounds("tab-beta-report", cx).size.width, full);
+}
+
+#[gpui::test]
+fn expanding_one_tile_rolls_up_the_rest(cx: &mut TestAppContext) {
+    let strips = CollapseStrips::default();
+    let options = TilingOptions {
+        collapse: Some(strips),
+        ..small()
+    };
+    let (host, cx) = open(pair(), options, cx);
+    host.update(cx, |host, cx| {
+        host.workspace
+            .update(cx, |workspace, cx| workspace.expand_alone("a", cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(bounds("tile-b", cx).size.width, px(strips.strip_px as f32));
+    host.update(cx, |host, cx| {
+        host.workspace
+            .update(cx, |workspace, cx| workspace.collapse_alone("a", cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(bounds("tile-a", cx).size.width, px(strips.strip_px as f32));
+    assert!(bounds("tile-b", cx).size.width > px(strips.strip_px as f32));
 }

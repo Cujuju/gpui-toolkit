@@ -20,7 +20,7 @@ mod workspace;
 pub use guides::dock_zone_guides;
 pub use options::*;
 pub use readout::{Readout, ReadoutSide, resize_readout};
-pub use tab_strip::{TabBoundary, TabReorder, TabStripOptions};
+pub use tab_strip::{TabBoundary, TabIcon, TabReorder, TabStripOptions};
 pub use tile::{TabGroup, TileContext, no_drag};
 pub use workspace::TilingWorkspace;
 

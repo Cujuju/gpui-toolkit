@@ -42,6 +42,13 @@ pub(super) fn hint(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyV
     move |_, cx| cx.new(|_| Hint(text.clone())).into()
 }
 
+#[derive(Clone, Copy)]
+enum Control {
+    Pin,
+    Detach,
+    Close,
+}
+
 /// Which title bar a panel's controls sit in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Bar {
@@ -183,12 +190,7 @@ impl Dock {
             .ml_auto()
             .children(actions)
             .when(pinnable, |tail| {
-                let (icon, hint) = match (pinned, bar) {
-                    (true, _) => (Glyph::Pin, PINNED_HINT),
-                    (false, Bar::Flyout) => (Glyph::Unpinned, PIN_FLYOUT_HINT),
-                    (false, _) => (Glyph::Unpinned, PIN_HINT),
-                };
-                let pin = self.control("pin", id, icon, hint, pinned, cx);
+                let pin = self.control(Control::Pin, id, bar, cx);
                 // Unpinned pins stay out of the way until the bar is hovered.
                 let pin = pin.when(!pinned, |pin| {
                     pin.opacity(0.)
@@ -203,13 +205,7 @@ impl Dock {
                 )))
             })
             .when(detachable, |tail| {
-                let detached = self.is_detached(id);
-                let (icon, hint) = if detached {
-                    (Glyph::Attach, ATTACH_HINT)
-                } else {
-                    (Glyph::Detach, DETACH_HINT)
-                };
-                let button = self.control("detach", id, icon, hint, detached, cx);
+                let button = self.control(Control::Detach, id, bar, cx);
                 let id = id.to_owned();
                 tail.child(button.on_click(cx.listener(move |this, _, window, cx| {
                     if this.is_detached(&id) {
@@ -220,7 +216,7 @@ impl Dock {
                 })))
             })
             .when(closes, |tail| {
-                let close = self.control("close", id, Glyph::Close, CLOSE_HINT, false, cx);
+                let close = self.control(Control::Close, id, bar, cx);
                 let id = id.to_owned();
                 tail.child(
                     close.on_click(cx.listener(move |this, _, window, cx| match bar {
@@ -237,30 +233,46 @@ impl Dock {
             .into_any_element()
     }
 
+    /// What a title bar button shows now: its glyph, its hint, and whether it is lit.
+    fn face(&self, control: Control, id: &str, bar: Bar) -> (Glyph, &'static str, bool) {
+        match control {
+            Control::Pin if self.state.is_pinned(id) => (Glyph::Pin, PINNED_HINT, true),
+            Control::Pin if bar == Bar::Flyout => (Glyph::Unpinned, PIN_FLYOUT_HINT, false),
+            Control::Pin => (Glyph::Unpinned, PIN_HINT, false),
+            Control::Detach if self.is_detached(id) => (Glyph::Attach, ATTACH_HINT, true),
+            Control::Detach => (Glyph::Detach, DETACH_HINT, false),
+            Control::Close => (Glyph::Close, CLOSE_HINT, false),
+        }
+    }
+
     fn control(
         &self,
-        kind: &'static str,
+        control: Control,
         id: &str,
-        icon: Glyph,
-        label: &'static str,
-        lit: bool,
-        cx: &App,
+        bar: Bar,
+        cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let (theme, metrics) = (theme(cx), self.metrics());
         let accent = self.accent(id, cx);
+        let (kind, size) = match control {
+            Control::Pin => ("pin", metrics.pin),
+            Control::Detach => ("detach", metrics.icon),
+            Control::Close => ("close", metrics.icon),
+        };
+        let (icon, label, lit) = self.face(control, id, bar);
         let name = SharedString::from(format!("{kind}-{id}"));
         let selector = name.clone();
-        let size = if kind == "pin" {
-            metrics.pin
-        } else {
-            metrics.icon
-        };
+        let (dock, panel) = (cx.weak_entity(), id.to_owned());
         let color = if lit { accent } else { theme.muted };
         no_drag(div().id(name))
             .debug_selector(move || selector.to_string())
             .role(Role::Button)
             .aria_label(label)
-            .tooltip(hint(label.into()))
+            // The hint appears after a pause, and a click in it may change what the button does.
+            .tooltip(move |window, cx| {
+                let face = dock.read_with(cx, |dock, _| dock.face(control, &panel, bar));
+                hint(face.map_or(label, |(_, now, _)| now).into())(window, cx)
+            })
             .focusable()
             .tab_stop(true)
             .flex()

@@ -145,7 +145,8 @@ impl Dock {
             .role(Role::Button)
             .aria_label(label.clone())
             .aria_expanded(self.menu.is_some())
-            .tooltip(hint(label))
+            // The open menu says more than the hint, which would cover it.
+            .when(self.menu.is_none(), |button| button.tooltip(hint(label)))
             .track_focus(&focus)
             .relative()
             .flex()

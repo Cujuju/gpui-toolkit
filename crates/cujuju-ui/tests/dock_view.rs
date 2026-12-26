@@ -541,6 +541,18 @@ fn hovering_opens_a_flyout_and_leaving_closes_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_menu_stops_the_hover_under_it(cx: &mut TestAppContext) {
+    let (host, cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
+    let button = bounds("activator-a", cx).center();
+    cx.simulate_mouse_move(button, None, Modifiers::none());
+    cx.simulate_mouse_down(button, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(button, MouseButton::Right, Modifiers::none());
+    assert!(cx.debug_bounds("popup-menu").is_some());
+    wait(HOVER_OPEN_DELAY * 2, cx);
+    assert!(!is_open(&host, "a", cx));
+}
+
+#[gpui::test]
 fn flyouts_close_by_escape_outside_press_and_focus_leaving(cx: &mut TestAppContext) {
     let (host, cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
     click("activator-a", cx);
@@ -610,6 +622,23 @@ fn vertical_flyouts_drop_below_their_header(cx: &mut TestAppContext) {
         next,
         "nothing moves to make room"
     );
+}
+
+#[gpui::test]
+fn a_panel_once_hidden_by_the_rail_anchors_to_its_header(cx: &mut TestAppContext) {
+    let ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let (host, cx) = open(floating(), DockLook::default(), specs(&ids), cx);
+    cx.simulate_resize(size(px(900.), px(300.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("activator-h").is_none());
+    edit(&host, cx, |state| {
+        state.options.orientation = Orientation::Vertical;
+        state.set_open("h", true);
+    });
+    cx.simulate_resize(size(px(900.), px(900.)));
+    cx.run_until_parked();
+    let (header, flyout) = (bounds("header-h", cx), bounds("flyout-h", cx));
+    assert_eq!(flyout.origin, header.bottom_left());
 }
 
 #[gpui::test]

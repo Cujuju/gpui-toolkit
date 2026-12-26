@@ -42,6 +42,8 @@ impl Render for Dock {
         let members = if horizontal {
             self.columns(window, cx)
         } else {
+            // Every header shows here, so nothing hides behind the rail's overflow button.
+            self.overflowed.clear();
             self.stack(window, cx)
         };
         let gap = self.metrics().card_gap;

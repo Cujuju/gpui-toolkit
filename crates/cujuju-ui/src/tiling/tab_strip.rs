@@ -46,7 +46,7 @@ pub enum TabBoundary {
     Bounds,
 }
 
-type TabIcon = Rc<dyn Fn(&str, &mut Window, &mut App) -> AnyElement>;
+pub type TabIcon = Rc<dyn Fn(&str, &mut Window, &mut App) -> AnyElement>;
 type TabTrailing = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 #[derive(Clone)]

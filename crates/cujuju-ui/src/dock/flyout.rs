@@ -156,7 +156,7 @@ impl Dock {
         }
         let id = id.to_owned();
         element.on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-            let busy = this.gesture_running();
+            let busy = this.gesture_running() || this.menu.is_some();
             let timer = if *hovered {
                 this.auto_hide.activator_entered(&id, busy, &this.state)
             } else {

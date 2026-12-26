@@ -307,6 +307,7 @@ impl Dock {
             cx.notify();
         });
         self.menu = Some((menu, closed));
+        self.auto_hide.cancel_opening();
         cx.notify();
     }
 
