@@ -185,7 +185,7 @@ pub fn nightly(
         }
         if !release.is_prerelease {
             bail!(
-                "{tag} became stable during this upload, so promotion never checked {manifest_name}; {CHECK_AGAIN}"
+                "{tag} became stable during this upload, so promotion may have missed {manifest_name}; {CHECK_AGAIN}"
             );
         }
     }
