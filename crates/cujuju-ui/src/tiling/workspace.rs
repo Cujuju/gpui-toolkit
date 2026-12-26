@@ -56,7 +56,7 @@ pub struct TilingWorkspace {
     pub(super) trail_px: Option<f64>,
     pub(super) escape: EscapeOwner,
     overlay_open: bool,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<TilingEvent> for TilingWorkspace {}

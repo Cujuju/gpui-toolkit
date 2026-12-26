@@ -18,6 +18,8 @@ struct Stack {
 #[derive(Default)]
 struct Entry {
     transparent: Cell<bool>,
+    /// Open but not on screen, so skipped by routing.
+    suspended: Cell<bool>,
     parent: RefCell<Weak<Entry>>,
     bounds: RefCell<Vec<Bounds<Pixels>>>,
 }
@@ -56,6 +58,37 @@ impl EscapeOwner {
         entries.push(Rc::downgrade(&self.entry));
     }
 
+    /// Links an owner that is already open. `open` clears the link.
+    pub(crate) fn set_parent(&self, parent: Option<&Self>) {
+        *self.entry.parent.borrow_mut() =
+            parent.map(|p| Rc::downgrade(&p.entry)).unwrap_or_default();
+    }
+
+    /// False once the owner it was linked to has closed. True without a link.
+    pub(crate) fn is_parent_open(&self) -> bool {
+        let parent = self.entry.parent.borrow();
+        parent.ptr_eq(&Weak::new())
+            || self
+                .stack
+                .entries
+                .borrow()
+                .iter()
+                .any(|entry| entry.strong_count() > 0 && entry.ptr_eq(&parent))
+    }
+
+    pub(crate) fn set_suspended(&self, suspended: bool) {
+        self.entry.suspended.set(suspended);
+    }
+
+    /// Moves an open owner in front of the others.
+    pub(crate) fn raise(&self) {
+        let mut entries = self.stack.entries.borrow_mut();
+        if let Some(index) = entries.iter().position(|e| self.is(e)) {
+            let entry = entries.remove(index);
+            entries.push(entry);
+        }
+    }
+
     pub fn close(&self) {
         self.stack.entries.borrow_mut().retain(|e| !self.is(e));
         self.entry.bounds.borrow_mut().clear();
@@ -82,6 +115,7 @@ impl EscapeOwner {
             .iter()
             .rev()
             .filter_map(Weak::upgrade)
+            .filter(|entry| !entry.suspended.get())
         {
             if Rc::ptr_eq(&self.entry, &entry) {
                 return true;
@@ -101,6 +135,7 @@ impl EscapeOwner {
         entries[i + 1..]
             .iter()
             .filter_map(Weak::upgrade)
+            .filter(|child| !child.suspended.get())
             .any(|child| {
                 if !child.bounds.borrow().iter().any(|b| b.contains(&position)) {
                     return false;
@@ -139,7 +174,7 @@ impl EscapeOwner {
                 .iter()
                 .rev()
                 .filter_map(Weak::upgrade)
-                .next()
+                .find(|e| !e.suspended.get())
                 .is_some_and(|e| Rc::ptr_eq(&e, &self.entry))
         {
             return false;

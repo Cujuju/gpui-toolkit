@@ -1,4 +1,5 @@
 use super::*;
+use crate::layer::{Layer, LayerKind};
 mod dialog;
 mod lists;
 pub struct PatternChanged(pub TextMatch);
@@ -29,6 +30,8 @@ pub struct PatternBuilder {
     sample: Entity<TextInput>,
     testing: bool,
     editor: Option<Entity<PatternWorkshop>>,
+    /// Puts the workshop in order with other dialogs, menus and tooltips.
+    layer: Layer,
     focus: [FocusHandle; 4],
 }
 
@@ -63,6 +66,10 @@ impl PatternBuilder {
         .detach();
         let sample = cx.new(|cx| TextInput::multiline("", 2, cx).aria_label("Try it"));
         cx.observe(&sample, |_, _, cx| cx.notify()).detach();
+        let this = cx.weak_entity();
+        let layer = Layer::with_close(LayerKind::Modal, w, cx, move |w, cx| {
+            this.update(cx, |s, cx| s.close_editor(w, cx)).ok();
+        });
         Self {
             host: PatternHost::default(),
             tester: true,
@@ -75,8 +82,14 @@ impl PatternBuilder {
             sample,
             testing: false,
             editor: None,
+            layer,
             focus: METHODS.map(|_| cx.focus_handle().tab_stop(true)),
         }
+    }
+    fn close_editor(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.editor = None;
+        self.layer.close(w, cx);
+        cx.notify();
     }
     pub fn prepared(&self) -> Result<&PreparedText> {
         self.prepared.as_ref().map_err(Clone::clone)
@@ -131,7 +144,7 @@ impl PatternBuilder {
                 view
             });
             cx.subscribe_in(&editor, w, move |s, _, event, w, cx| {
-                s.editor = None;
+                s.close_editor(w, cx);
                 if let WorkshopEvent::Apply(value) = event {
                     s.drafts.remove(&Guided);
                     s.drafts.remove(&Regex);
@@ -141,6 +154,7 @@ impl PatternBuilder {
                 cx.notify();
             })
             .detach();
+            self.layer.open(w, cx);
             w.focus(&editor.focus_handle(cx), cx);
             self.editor = Some(editor);
             cx.notify();
@@ -226,6 +240,7 @@ impl PatternBuilder {
 
 impl Render for PatternBuilder {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.layer.place_in_tree(None, w, cx);
         let mode = self.mode();
         let t = theme(cx);
         let methods = row().children(METHODS.map(|m| {

@@ -1,5 +1,6 @@
 //! The one pointer gesture a workspace or dock runs at a time, followed across the whole window.
 use crate::hooks::{DragEnd, DragReason, EscapeOwner, PointerDrag};
+use crate::layer::{ModalOpened, modal_open};
 use gpui::{
     Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Subscription,
     Window,
@@ -119,14 +120,20 @@ pub(crate) fn listen<T: GestureOwner>(owner: &Entity<T>, window: &mut Window) {
     });
 }
 
-/// Ends gestures on window blur and routes Escape to the owner. Keep the subscriptions.
+/// Ends gestures when the window blurs or a dialog opens, and routes Escape to the owner. Keep
+/// the subscriptions.
 pub(crate) fn watch<T: GestureOwner>(
     window: &mut Window,
     cx: &mut Context<T>,
-) -> [Subscription; 2] {
+) -> [Subscription; 3] {
     let blur = cx.observe_window_activation(window, |this, window, cx| {
         if !window.is_window_active() {
             this.blurred(window, cx);
+        }
+    });
+    let modal = cx.observe_global_in::<ModalOpened>(window, |this, window, cx| {
+        if modal_open(window, cx) {
+            this.end_gesture(DragReason::LostCapture, window, cx);
         }
     });
     let this = cx.weak_entity();
@@ -142,5 +149,5 @@ pub(crate) fn watch<T: GestureOwner>(
             this.update(cx, |this, cx| this.escaped(window, cx)).ok();
         });
     });
-    [blur, intercept]
+    [blur, modal, intercept]
 }

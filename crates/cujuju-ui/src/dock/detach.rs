@@ -1,6 +1,6 @@
 //! Panels in windows of their own. The view moves between windows and is never rebuilt.
 use super::view::{Dock, DockViewEvent};
-use crate::hooks::drag_click_guard;
+use crate::hooks::{drag_click_guard, track_held_space};
 use crate::theme::theme;
 use crate::tiling::{length, number};
 use cujuju_workspace::dock::WindowGeometry;
@@ -63,7 +63,7 @@ impl Render for DetachedPanel {
             .dock
             .read_with(cx, |dock, _| dock.title(&self.id))
             .unwrap_or_else(|_| self.id.clone().into());
-        div()
+        let root = div()
             .debug_selector(move || selector)
             .track_focus(&self.focus)
             .relative()
@@ -98,7 +98,8 @@ impl Render for DetachedPanel {
                     .track_scroll(&self.scroll)
                     .child(self.content.clone()),
             )
-            .child(drag_click_guard())
+            .child(drag_click_guard());
+        track_held_space(root)
     }
 }
 

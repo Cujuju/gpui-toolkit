@@ -1,4 +1,6 @@
 use super::*;
+use crate::layer::floating;
+use gpui::Point;
 impl PatternBuilder {
     pub(super) fn dialog(
         &self,
@@ -40,18 +42,15 @@ impl PatternBuilder {
                     w.prevent_default();
                 }
             });
-        gpui::deferred(
-            gpui::anchored().position(Default::default()).child(
-                div()
-                    .w(size.width)
-                    .h(size.height)
-                    .occlude()
-                    .flex()
-                    .justify_center()
-                    .p(px(DIALOG_INSET))
-                    .bg(t.bg.opacity(0.84))
-                    .child(content),
-            ),
-        )
+        let backdrop = div()
+            .w(size.width)
+            .h(size.height)
+            .occlude()
+            .flex()
+            .justify_center()
+            .p(px(DIALOG_INSET))
+            .bg(t.bg.opacity(0.84))
+            .child(content);
+        floating(&self.layer, backdrop, |_, _, _| Some(Point::default()))
     }
 }

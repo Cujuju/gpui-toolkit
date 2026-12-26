@@ -1,0 +1,697 @@
+use crate::{button, log::EventLog, page_scroll, setting};
+use cujuju_core::settings::Setting;
+use cujuju_ui::{
+    alert_dialog::{AlertDialog, AlertDialogOptions, Confirm},
+    context_menu::{
+        ContextMenu, ContextMenuOptions, MenuButton, MenuEntry, MenuItem, MenuSlider, Submenu,
+    },
+    glass::{
+        GlassBackdrop, GlassStyle, MenuTintKnobs, can_request_window_blur, glass_menu, glass_panel,
+        menu_tint_section, set_window_blur,
+    },
+    popover::{Placement, PopoverState, anchored_popover, popover_anchor},
+    theme::theme,
+    tooltip::{TooltipPlacement, kv_tooltip, native_tooltip},
+};
+use gpui::{
+    AnyView, App, Bounds, Context, Div, Entity, FontWeight, MouseButton, Pixels, Point, Role,
+    ScrollHandle, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
+    prelude::*, px, size,
+};
+use serde::Serialize;
+use std::time::Duration;
+
+const SIMULATED_WORK: Duration = Duration::from_millis(1500);
+const TINT_WIDTH: f32 = 300.;
+const PANEL_WIDTH: f32 = 230.;
+const PANEL_HEIGHT: f32 = 190.;
+const NESTED_WIDTH: f32 = 180.;
+const LIST_HEIGHT: f32 = 118.;
+const MENU_AREA_HEIGHT: f32 = 84.;
+const PANEL_ROWS: usize = 12;
+const LIST_ROWS: usize = 10;
+const DEFAULT_ZOOM: f32 = 100.;
+const BLUR_WINDOW: (f32, f32) = (440., 330.);
+const TITLEBAR_HEIGHT: f32 = 36.;
+
+const PLACEMENTS: [(Placement, &str); 8] = [
+    (Placement::BelowStart, "Below start"),
+    (Placement::BelowEnd, "Below end"),
+    (Placement::AboveStart, "Above start"),
+    (Placement::AboveEnd, "Above end"),
+    (Placement::RightStart, "Right start"),
+    (Placement::RightEnd, "Right end"),
+    (Placement::LeftStart, "Left start"),
+    (Placement::LeftEnd, "Left end"),
+];
+
+pub fn demo(window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| Surfaces::new(window, cx)).into()
+}
+
+/// Shown with GPUI's own tooltip, which the dialog must cover.
+struct DeleteHint;
+
+impl Render for DeleteHint {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        div()
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .text_color(t.text)
+            .text_xs()
+            .child("Asks before deleting")
+    }
+}
+
+struct Surfaces {
+    scroll: ScrollHandle,
+    saved_tint: Option<Setting<String>>,
+    outer: Entity<PopoverState>,
+    nested: Entity<PopoverState>,
+    clipped: Entity<PopoverState>,
+    dialog: Entity<AlertDialog>,
+    menu: Entity<ContextMenu>,
+    log: Entity<EventLog>,
+    placement: usize,
+    keep_open: bool,
+    grid: bool,
+    zoom: f32,
+    /// The next failing deletion fails, and the one after that succeeds.
+    fail: bool,
+}
+
+impl Surfaces {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let saved_tint = setting("menu-tint.json", &MenuTintKnobs::default().to_json());
+        let knobs = saved_tint
+            .as_ref()
+            .and_then(|saved| MenuTintKnobs::from_json(saved.get()));
+        if let Some(knobs) = knobs {
+            GlassStyle {
+                knobs,
+                ..GlassStyle::current(cx)
+            }
+            .apply(cx);
+        }
+        Self {
+            scroll: page_scroll(cx),
+            saved_tint,
+            outer: cx.new(|cx| PopoverState::new(window, cx)),
+            nested: cx.new(|cx| PopoverState::new(window, cx)),
+            clipped: cx.new(|cx| PopoverState::new(window, cx)),
+            dialog: cx.new(|cx| AlertDialog::new(window, cx)),
+            menu: cx.new(|cx| ContextMenu::new(window, cx)),
+            log: cx.new(|_| EventLog::default()),
+            placement: 0,
+            keep_open: false,
+            grid: true,
+            zoom: DEFAULT_ZOOM,
+            fail: true,
+        }
+    }
+
+    fn record(&self, name: &'static str, value: impl Serialize, cx: &mut Context<Self>) {
+        self.log.update(cx, |log, cx| log.record(name, value, cx));
+    }
+
+    fn confirm(&mut self, failing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // The page owns the dialog, so callbacks stored in the dialog must not own the page.
+        let this = cx.weak_entity();
+        self.fail = failing;
+        let closed = this.clone();
+        let options = AlertDialogOptions::new("Delete this layout?")
+            .description("The saved layout is removed from this device. You cannot undo this.")
+            .confirm_label("Delete")
+            .destructive()
+            .on_confirm(move |_, cx| {
+                let fail = this
+                    .update(cx, |this, cx| {
+                        this.record("dialog", "confirming", cx);
+                        std::mem::take(&mut this.fail)
+                    })
+                    .unwrap_or_default();
+                let timer = cx.background_executor().timer(SIMULATED_WORK);
+                Confirm::Pending(cx.spawn(async move |_| {
+                    timer.await;
+                    if fail {
+                        Err("The layout is in use. Try again.".into())
+                    } else {
+                        Ok(())
+                    }
+                }))
+            })
+            .on_close(move |_, cx| {
+                closed
+                    .update(cx, |this, cx| this.record("dialog", "closed", cx))
+                    .ok();
+            });
+        self.dialog
+            .update(cx, |dialog, cx| dialog.open(options, window, cx));
+    }
+
+    fn open_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let options = self.menu_options(cx);
+        self.menu
+            .update(cx, |menu, cx| menu.open(at, options, window, cx));
+    }
+
+    fn menu_options(&self, cx: &mut Context<Self>) -> ContextMenuOptions {
+        let this = cx.weak_entity();
+        let act = {
+            let this = this.clone();
+            move |name: &'static str| {
+                let this = this.clone();
+                move |_: &mut Window, cx: &mut App| {
+                    this.update(cx, |this, cx| this.record("menu", name, cx))
+                        .ok();
+                }
+            }
+        };
+        let item = |name: &'static str| MenuItem::new(name, act(name));
+        let symbols = ["AAPL", "AMZN", "GOOG", "META", "MSFT", "NVDA", "TSLA"];
+        let (grid, toggle) = (this.clone(), this.clone());
+        let (zoom, set_zoom) = (this.clone(), this.clone());
+        ContextMenuOptions::new([
+            item("Copy").shortcut("Ctrl+C").into(),
+            item("Paste")
+                .disabled(true)
+                .disabled_reason("The clipboard is empty")
+                .into(),
+            MenuEntry::Divider,
+            MenuItem::new("Show grid", move |_, cx| {
+                toggle
+                    .update(cx, |this, cx| {
+                        this.grid = !this.grid;
+                        this.record("grid", this.grid, cx);
+                    })
+                    .ok();
+            })
+            .checked(move |cx| grid.upgrade().is_some_and(|this| this.read(cx).grid))
+            .keep_open()
+            .into(),
+            MenuSlider::new(
+                "Zoom",
+                50. ..=200.,
+                move |cx| {
+                    zoom.upgrade()
+                        .map_or(DEFAULT_ZOOM, |this| this.read(cx).zoom)
+                },
+                move |value, _, cx| {
+                    set_zoom
+                        .update(cx, |this, cx| {
+                            this.zoom = value;
+                            this.record("zoom", value, cx);
+                        })
+                        .ok();
+                },
+            )
+            .step(5.)
+            .unit("%")
+            .into(),
+            MenuEntry::Buttons(vec![
+                MenuButton::new("Left", act("Align left")),
+                MenuButton::new("Center", act("Align center")),
+                MenuButton::new("Right", act("Align right")),
+            ]),
+            Submenu::new("Compare with", symbols.map(|symbol| item(symbol).into()))
+                .searchable()
+                .into(),
+            Submenu::new(
+                "Export",
+                [
+                    item("Image").into(),
+                    Submenu::new("Table", [item("CSV").into(), item("JSON").into()]).into(),
+                ],
+            )
+            .into(),
+            MenuEntry::Divider,
+            MenuItem::new("Delete…", move |window, cx| {
+                this.update(cx, |this, cx| this.confirm(false, window, cx))
+                    .ok();
+            })
+            .danger()
+            .into(),
+        ])
+    }
+
+    fn popover(&self, cx: &mut Context<Self>) -> Div {
+        let t = theme(cx);
+        let (placement, name) = PLACEMENTS[self.placement];
+        let toggle = |state: &Entity<PopoverState>| {
+            let state = state.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                state.update(cx, |state, cx| state.toggle(window, cx));
+            }
+        };
+        let nested = glass_menu("nested")
+            .title("Nested")
+            .child(row("Escape closes only this panel."));
+        let close = self.outer.clone();
+        let panel = glass_menu("outer")
+            .title("Watchlist")
+            .header_action(popover_anchor(
+                &self.nested,
+                button("open-nested", "More", t, false).on_click(toggle(&self.nested)),
+            ))
+            .on_close(move |window, cx| close.update(cx, |state, cx| state.close(window, cx)))
+            .children((1..=PANEL_ROWS).map(|index| row(format!("Row {index}"))))
+            .child(
+                anchored_popover(&self.nested, div().w(px(NESTED_WIDTH)).child(nested))
+                    .placement(Placement::RightStart)
+                    .aria_label("Nested"),
+            );
+        let (keep, log) = (self.keep_open, self.log.clone());
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(popover_anchor(
+                &self.outer,
+                button("open-popover", "Open popover", t, false).on_click(toggle(&self.outer)),
+            ))
+            .child(
+                anchored_popover(
+                    &self.outer,
+                    div()
+                        .debug_selector(|| "outer-panel".into())
+                        .w(px(PANEL_WIDTH))
+                        .h(px(PANEL_HEIGHT))
+                        .flex()
+                        .flex_col()
+                        .child(panel),
+                )
+                .placement(placement)
+                .aria_label("Watchlist")
+                .veto_dismiss(move |_, _, _| keep)
+                .on_dismiss(move |reason, _, cx| {
+                    log.update(cx, |log, cx| {
+                        log.record("popover", format!("{reason:?}"), cx)
+                    });
+                }),
+            )
+            .child(
+                button("placement", name, t, false).on_click(cx.listener(|this, _, _, cx| {
+                    this.placement = (this.placement + 1) % PLACEMENTS.len();
+                    cx.notify();
+                })),
+            )
+            .child(
+                button("keep-open", "Block dismissal", t, self.keep_open)
+                    .aria_toggled(self.keep_open.into())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.keep_open = !this.keep_open;
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn tooltips(&self, cx: &mut Context<Self>) -> Div {
+        let t = theme(cx);
+        let quote = [("Bid", "101.20"), ("Ask", "101.40"), ("Volume", "18,204")];
+        let chip = |label: &'static str| {
+            div()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .border_1()
+                .border_color(t.border)
+                .text_xs()
+                .child(label)
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(kv_tooltip("tip-cursor", quote, chip("Follows the pointer")).focusable())
+            .child(
+                kv_tooltip("tip-above", quote, chip("Above"))
+                    .placement(TooltipPlacement::AboveStart),
+            )
+            .child(
+                kv_tooltip("tip-interactive", quote, chip("Can be entered"))
+                    .placement(TooltipPlacement::BelowStart)
+                    .interactive()
+                    .extra(move |_, _| {
+                        div()
+                            .pt_1()
+                            .text_xs()
+                            .text_color(t.accent)
+                            .child("Move the pointer here")
+                            .into_any_element()
+                    }),
+            )
+    }
+
+    fn clipped(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let state = self.clipped.clone();
+        let trigger = button("open-clipped", "Open from a clipped list", t, false)
+            .on_click(move |_, window, cx| state.update(cx, |state, cx| state.toggle(window, cx)));
+        div()
+            .id("clipped-list")
+            .debug_selector(|| "clipped-list".into())
+            .h(px(LIST_HEIGHT))
+            .overflow_y_scroll()
+            .rounded_md()
+            .border_1()
+            .border_color(t.border)
+            .p_2()
+            .child(div().flex().child(popover_anchor(&self.clipped, trigger)))
+            .child(
+                anchored_popover(
+                    &self.clipped,
+                    glass_menu("clipped-panel")
+                        .title("Outside the list")
+                        .child(row("Hides while its button is scrolled away.")),
+                )
+                .aria_label("Outside the list"),
+            )
+            .children((1..=LIST_ROWS).map(|index| {
+                kv_tooltip(
+                    ("tip-row", index),
+                    [("Row", index.to_string()), ("State", "Ready".to_owned())],
+                    div().py_1().child(format!("Row {index}")),
+                )
+                .hide_on_scroll()
+            }))
+    }
+}
+
+fn row(text: impl Into<SharedString>) -> Div {
+    div().px_3().py_1().text_xs().child(text.into())
+}
+
+impl Render for Surfaces {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let this = cx.entity().downgrade();
+        let card = move |title: &'static str, help: &'static str| {
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_4()
+                .rounded_md()
+                .border_1()
+                .border_color(t.border)
+                .bg(t.surface)
+                .child(title)
+                .child(div().text_xs().text_color(t.muted).child(help))
+        };
+        let tint = menu_tint_section(move |knobs, _, cx| {
+            this.update(cx, |this, _| {
+                if let Some(saved) = &mut this.saved_tint {
+                    let _ = saved.set(knobs.to_json());
+                }
+            })
+            .ok();
+        });
+        let left =
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(
+                    card(
+                        "Popovers",
+                        "Escape or an outside press closes the front panel.",
+                    )
+                    .child(self.popover(cx))
+                    .child(self.clipped(cx)),
+                )
+                .child(
+                    card("Context menu", "Right-click the area, or use the button.").child(
+                        div()
+                            .id("menu-area")
+                            .debug_selector(|| "menu-area".into())
+                            .h(px(MENU_AREA_HEIGHT))
+                            .rounded_md()
+                            .border_1()
+                            .border_dashed()
+                            .border_color(t.border)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_3()
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                                    this.open_menu(event.position, window, cx);
+                                }),
+                            )
+                            .child(button("open-menu", "Open menu", t, false).on_click(
+                                cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                                    this.open_menu(event.position(), window, cx);
+                                }),
+                            ))
+                            .child(format!(
+                                "Zoom {}%, grid {}",
+                                self.zoom,
+                                if self.grid { "on" } else { "off" }
+                            )),
+                    ),
+                )
+                .child(
+                    card(
+                        "Confirmation",
+                        "Focus starts on Cancel. Work takes 1.5 seconds.",
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                button("delete", "Delete", t, false)
+                                    .tooltip(native_tooltip(|_, cx| cx.new(|_| DeleteHint).into()))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.confirm(false, window, cx);
+                                    })),
+                            )
+                            .child(button("delete-fails", "Fail once", t, false).on_click(
+                                cx.listener(|this, _, window, cx| this.confirm(true, window, cx)),
+                            )),
+                    ),
+                )
+                .child(
+                    card(
+                        "Tooltips",
+                        "Hover, or move focus to the first one with Tab.",
+                    )
+                    .child(self.tooltips(cx)),
+                );
+        let right = div()
+            .flex_none()
+            .w(px(TINT_WIDTH))
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .p_4()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.surface)
+                    .child(tint),
+            )
+            .child(
+                card(
+                    "Window blur",
+                    "GPUI blurs the desktop behind a whole window.",
+                )
+                .child(
+                    div().flex().child(
+                        button("open-blur", "Open blurred window", t, false)
+                            .on_click(|_, _, cx| open_blur_window(cx)),
+                    ),
+                ),
+            );
+        div()
+            .size_full()
+            .child(
+                div()
+                    .id("surfaces")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .p_6()
+                    .child(
+                        div()
+                            .id("title")
+                            .flex_none()
+                            .role(Role::Heading)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_2xl()
+                            .child("Surfaces"),
+                    )
+                    .child(div().flex_none().flex().gap_4().child(left).child(right))
+                    .child(self.log.clone()),
+            )
+            .child(self.menu.clone())
+            .child(self.dialog.clone())
+    }
+}
+
+/// A window whose surfaces let the blurred desktop through.
+struct BlurWindow {
+    backdrop: GlassBackdrop,
+}
+
+fn open_blur_window(cx: &mut App) {
+    let (width, height) = BLUR_WINDOW;
+    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Glass window".into()),
+                appears_transparent: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        |window, cx| {
+            let backdrop = set_window_blur(true, window);
+            cx.new(|_| BlurWindow { backdrop })
+        },
+    )
+    .detach_and_log_err(cx);
+}
+
+impl Render for BlurWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        let blurred = self.backdrop == GlassBackdrop::WindowBlur;
+        let status = match (blurred, can_request_window_blur()) {
+            (true, _) => "Blur is requested. If the desktop looks sharp, turn it off.",
+            (false, true) => "Blur is off, so surfaces are solid.",
+            (false, false) => "Blur is unavailable here, so surfaces are solid.",
+        };
+        glass_panel(self.backdrop, cx)
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .p_4()
+            .pt(px(TITLEBAR_HEIGHT))
+            .text_sm()
+            .child(status)
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        button("blur", "Blur", t, blurred)
+                            .aria_toggled(blurred.into())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let on = this.backdrop == GlassBackdrop::WindowBlur;
+                                this.backdrop = set_window_blur(!on, window);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        button("close-window", "Close", t, false)
+                            .on_click(|_, window, _| window.remove_window()),
+                    ),
+            )
+            .child(
+                glass_menu("window-menu")
+                    .title("Menu tint over the desktop")
+                    .backdrop(self.backdrop)
+                    .children(
+                        ["Opacity follows the tint settings.", "Text stays readable."].map(row),
+                    ),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+
+    fn click(cx: &mut VisualTestContext, selector: &'static str) {
+        let center = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(center, Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn overlays_escape_the_clipped_page_and_close_in_order(cx: &mut TestAppContext) {
+        cx.update(crate::bind_keys);
+        let (page, cx) = cx.add_window_view(Surfaces::new);
+        cx.run_until_parked();
+        let (outer, nested) = page.read_with(cx, |s, _| (s.outer.clone(), s.nested.clone()));
+        let open = |state: &Entity<PopoverState>, cx: &mut VisualTestContext| {
+            state.read_with(cx, |state, _| state.is_open())
+        };
+        click(cx, "open-popover");
+        click(cx, "open-nested");
+        assert!(open(&outer, cx) && open(&nested, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(open(&outer, cx) && !open(&nested, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!open(&outer, cx));
+    }
+
+    #[gpui::test]
+    fn a_page_removed_with_its_overlays_open_is_freed(cx: &mut TestAppContext) {
+        struct Host(Option<Entity<Surfaces>>);
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().children(self.0.clone())
+            }
+        }
+        cx.update(crate::bind_keys);
+        let (host, cx) =
+            cx.add_window_view(|window, cx| Host(Some(cx.new(|cx| Surfaces::new(window, cx)))));
+        cx.run_until_parked();
+        let page = host.read_with(cx, |host, _| host.0.clone().unwrap().downgrade());
+        click(cx, "open-popover");
+        cx.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                page.open_menu(Point::default(), window, cx);
+                page.confirm(false, window, cx);
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        host.update(cx, |host, cx| {
+            host.0 = None;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // GPUI keeps the last frame's listeners until the frame after it.
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert!(page.upgrade().is_none());
+    }
+
+    #[gpui::test]
+    fn failed_deletion_can_be_retried(cx: &mut TestAppContext) {
+        cx.update(crate::bind_keys);
+        let (page, cx) = cx.add_window_view(Surfaces::new);
+        let dialog = page.read_with(cx, |s, _| s.dialog.clone());
+        cx.run_until_parked();
+        cx.update(|window, cx| page.update(cx, |s, cx| s.confirm(true, window, cx)));
+        cx.run_until_parked();
+        for still_open in [true, false] {
+            click(cx, "alert-dialog-confirm");
+            assert!(dialog.read_with(cx, |d, _| d.is_pending()));
+            cx.executor().advance_clock(SIMULATED_WORK);
+            cx.run_until_parked();
+            assert_eq!(dialog.read_with(cx, |d, _| d.is_open()), still_open);
+        }
+    }
+}

@@ -1,7 +1,9 @@
 use super::{DragEnd, DragReason, PointerDrag, escape_pressed};
+use crate::layer::{ModalOpened, Page, mark_page, modal_open, overlay_probe, watch_window};
 use gpui::{
     App, Context, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Styled, TouchDragEvent, TouchPhase, Window, canvas,
+    MouseUpEvent, ParentElement, Pixels, Point, Styled, TouchDragEvent, TouchPhase, Window, canvas,
+    div,
 };
 
 /// Use one tracker per gesture. Mount drag_target last inside its relative press target.
@@ -34,6 +36,14 @@ pub fn observe_drag<T: DragTarget>(window: &mut Window, cx: &mut Context<T>) {
     cx.observe_window_activation(window, |s, w, cx| {
         if !w.is_window_active() {
             s.cancel(DragReason::Blur, w, cx);
+            cx.notify();
+        }
+    })
+    .detach();
+    // A dialog keeps the release of a touch from the page beneath it.
+    cx.observe_global_in::<ModalOpened>(window, |s, w, cx| {
+        if s.drag().active() && modal_open(w, cx) {
+            s.cancel(DragReason::LostCapture, w, cx);
             cx.notify();
         }
     })
@@ -165,13 +175,15 @@ pub fn drag_target<T: DragTarget>(cx: &Context<T>) -> impl IntoElement + use<T> 
 struct OrphanReleases(std::collections::HashSet<gpui::WindowId>);
 impl gpui::Global for OrphanReleases {}
 
-/// Mount once at the window root to intercept releases after a drag view unmounts.
+/// Mount once at the window root to intercept releases after a drag view unmounts. Dialogs also
+/// learn here that the window lost the keyboard before they were created.
 pub fn drag_click_guard() -> impl IntoElement {
     // GPUI clears pending presses in capture order. Intercept after that cleanup, before bubble dispatches clicks.
     const AFTER_CLICK_TARGETS: usize = usize::MAX;
     let guard = canvas(
         |_, _, _| (),
         |_, _, w, cx| {
+            watch_window(w, cx);
             if !cx.has_global::<OrphanReleases>() {
                 cx.set_global(OrphanReleases::default());
                 cx.on_window_closed(|cx, id| {
@@ -200,5 +212,11 @@ pub fn drag_click_guard() -> impl IntoElement {
     .top_0()
     .left_0()
     .size_full();
-    gpui::deferred(guard).with_priority(AFTER_CLICK_TARGETS)
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(overlay_probe(|_, w, cx| mark_page(Page::Root, w, cx)))
+        .child(gpui::deferred(guard).with_priority(AFTER_CLICK_TARGETS))
 }

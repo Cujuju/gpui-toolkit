@@ -13,8 +13,9 @@ const MIN_WIDTH: Pixels = px(140.);
 const MAX_WIDTH: Pixels = px(320.);
 const MAX_HEIGHT: Pixels = px(420.);
 const ACTIVE_TINT: f32 = 0.18;
-/// Paints over drag previews and flyouts, which use lower deferred priorities.
-const MENU_PRIORITY: usize = 100;
+/// Paints over drag previews and flyouts, which use lower deferred priorities. The layers in
+/// `crate::layer` paint over this.
+pub(crate) const MENU_PRIORITY: usize = 100;
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 

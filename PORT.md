@@ -27,12 +27,90 @@ Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolki
 
 ## [2. Surfaces and overlays](https://github.com/Cujuju/gpui-toolkit/issues/3)
 
-- [ ] `glass` — panel and menu palettes, adjustable tint, settings controls, blur and opaque fallback.
-- [ ] `glass-menu` — title, header actions, close control and scrollable content.
-- [ ] `anchored-popover` — eight placements, clamping, anchor exclusion, nested ownership and dismissal veto.
-- [ ] `alert-dialog` — Cancel focus, focus containment and return, backdrop immunity and pending confirmation.
-- [ ] `context-menu` — cursor placement, nested hover timing, keyboard navigation, sliders, checks and button rows.
-- [ ] `kv-tooltip` — key/value rows, hover intent, delayed dismissal, anchored placement and stable edge clamping.
+- [x] `glass`: panel and menu palettes, host overrides, readable ink on light and dark tints, five presets, tint sliders and saved values. [Surfaces](crates/cujuju-ui/src/glass.rs), [tint model and tests](crates/cujuju-core/src/glass.rs) and [GPUI tests](crates/cujuju-ui/tests/overlays/glass.rs)
+- [x] `glass`: platform check, request for window blur, and opaque surfaces where GPUI cannot ask for it. [Surfaces](crates/cujuju-ui/src/glass.rs), [tests](crates/cujuju-ui/tests/overlays/glass.rs) and [live toggle](playground/src/surfaces.rs)
+- [ ] `glass`: confirm by eye that the desktop is blurred behind a window on Windows and macOS, in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
+- [x] `glass-menu`: title, long title, header actions, close control, plain surface, pinned content, footer and scrolling body. [Menu shell](crates/cujuju-ui/src/glass.rs) and [tests](crates/cujuju-ui/tests/overlays/glass.rs)
+- [x] `anchored-popover`: eight placements, centering, side anchors, clamping, reserved edges and anchor exclusion. [Popover](crates/cujuju-ui/src/popover.rs), [placement tests](crates/cujuju-core/src/overlay/placement.rs) and [GPUI tests](crates/cujuju-ui/tests/overlays/popover.rs)
+- [x] `anchored-popover`: nested ownership, Escape in opening order, children closing with their parent, dismissal veto, focus return, one shown callback per opening, and hiding while the anchor is clipped or removed. [Popover](crates/cujuju-ui/src/popover.rs), [layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/popover.rs)
+- [x] `alert-dialog`: Cancel focus, focus containment and return, stacked dialogs, accessible name and description. [Dialog](crates/cujuju-ui/src/alert_dialog.rs) and [tests](crates/cujuju-ui/tests/overlays/dialog.rs)
+- [x] `alert-dialog`: page key bindings, key and pointer listeners and running drags, by mouse or touch, stop while it is open. A drag pressed before cannot start beneath it, even if its release was missed, and a dialog that moves into a window ends the drags there. Drags in another window go on until the window with the dialog is in use again. Page keys also stay off while a popover without focus lies over the dialog. Window shortcuts such as Alt+F4 still work. [Dialog](crates/cujuju-ui/src/alert_dialog.rs), [tests](crates/cujuju-ui/tests/overlays/dialog.rs), [key tests](crates/cujuju-ui/tests/overlays/keys.rs), [touch tests](crates/cujuju-ui/tests/overlays/touch.rs) and [window tests](crates/cujuju-ui/tests/overlays/windows.rs)
+- [x] `alert-dialog`: Enter and Space act once per physical press. Each key is followed on its own ([#57](https://github.com/Cujuju/gpui-toolkit/issues/57)), so one held since an earlier opening, another dialog, a covering surface, a failed attempt, the page or another window or app does nothing until it is released, also in a dialog created later. [Held keys](crates/cujuju-core/src/overlay/keys.rs), [window watch](crates/cujuju-ui/src/layer/keys.rs), [dialog](crates/cujuju-ui/src/alert_dialog.rs), [key tests](crates/cujuju-ui/tests/overlays/keys.rs) and [window tests](crates/cujuju-ui/tests/overlays/windows.rs)
+- [x] `alert-dialog` by touch ([#52](https://github.com/Cujuju/gpui-toolkit/issues/52)): a tap counts only if the touch began on that button in the same opening, while the button could act, and the dialog has stayed on screen in that window since. Dialog text still scrolls by touch. [Touch start](crates/cujuju-ui/src/layer.rs) and [touch tests](crates/cujuju-ui/tests/overlays/touch.rs)
+- [x] `alert-dialog`: pending, failed and retried confirmation, and results that arrive after closing. [Dialog](crates/cujuju-ui/src/alert_dialog.rs) and [tests](crates/cujuju-ui/tests/overlays/dialog.rs)
+- [x] `context-menu`: cursor placement, reserved edges, checks, disabled reasons, button rows, sliders, headers and custom rows. [Menu](crates/cujuju-ui/src/context_menu.rs) and [tests](crates/cujuju-ui/tests/overlays/menu.rs)
+- [x] `context-menu`: nested hover timing, diagonal travel, flipped submenus, search, keyboard navigation, and focus as submenus open and close. A submenu closes when its row is filtered out. An entry runs only for a press or tap that began on it, not on a neighbor, a disabled row or one it replaced. [Menu](crates/cujuju-ui/src/context_menu.rs), [touch tests](crates/cujuju-ui/tests/overlays/touch.rs), [hover model](crates/cujuju-core/src/overlay/submenu.rs) and [tests](crates/cujuju-ui/tests/overlays/menu.rs)
+- [x] `kv-tooltip`: key/value rows, hover intent, delayed dismissal, keyboard focus, frozen values, anchored placement, stable edge clamping, and Escape only while a panel is on screen. Extra content may be empty, and a tooltip with neither rows nor content stays closed. [Tooltip](crates/cujuju-ui/src/tooltip.rs), [intent model](crates/cujuju-core/src/overlay/hover.rs) and [tests](crates/cujuju-ui/tests/overlays/tooltip.rs)
+- [x] Overlays with a dock: dialogs cover floating panels and end running drags, a held Space leaves no pan behind, popovers and tooltips keep the floating panel they came from, and popovers work in detached panels. [Layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/dock.rs)
+- [x] Hints beside dialogs ([#25](https://github.com/Cujuju/gpui-toolkit/issues/25)): a dialog covers pending and visible hints of the page, including dock hints, disabled menu reasons, key and value tooltips and any GPUI tooltip built with `native_tooltip`. The pattern workshop counts as a dialog. Hints above the dialog and in other windows still show. [Wrapper](crates/cujuju-ui/src/tooltip.rs) and [tests](crates/cujuju-ui/tests/overlays/hint.rs). Editable rows and X11 are checked with phase 4.
+- [x] Surfaces that are open but not drawn ([#36](https://github.com/Cujuju/gpui-toolkit/issues/36)): inside a parent hidden with `display: none`, or while its anchor is clipped, a dialog, popover, menu or tooltip takes no keys and gives focus back. It returns in order when it is drawn again, and a dialog then starts on Cancel. Focus never returns into a hidden surface, whatever order nested ones are hidden in, and a field that takes focus as a popover is hidden keeps it. A dialog also keeps focus inside after it moves to another window. [Lifecycle](crates/cujuju-ui/src/layer/presence.rs), [tests](crates/cujuju-ui/tests/overlays/hidden.rs) and [return order](crates/cujuju-ui/tests/overlays/returning.rs)
+- [x] Overlapping stacks of nested popovers ([#48](https://github.com/Cujuju/gpui-toolkit/issues/48)): a dialog above them takes its own presses, also when they sit inside another `gpui::deferred`, in a cached view, or opened in the same update. Without a dialog, the panel painted on top takes the press and stays open. Deeper stacks are hidden beneath a dialog instead of covering it. The dialog also covers what the innermost popover defers itself, and popovers in a cached view that moves into deferred content. No press, release or scroll goes past a dialog to what is beneath it. [Rounds](crates/cujuju-ui/src/layer/rounds.rs), [tests](crates/cujuju-ui/tests/overlays/rounds.rs), [tests without room](crates/cujuju-ui/tests/overlays/room.rs) [tests with deferred content](crates/cujuju-ui/tests/overlays/clearance.rs) and [press tests](crates/cujuju-ui/tests/overlays/presses.rs)
+- [x] `alert-dialog`: Confirm runs only while the whole button and a line of the text are in view, and neither button takes a key while a newer surface is in front. A press counts only if it began on that button in the same opening, while the button could act. Focus returns to the page when a surface closes before it is drawn, or beneath a dialog that was opened from it. [Dialog](crates/cujuju-ui/src/alert_dialog.rs), [focus return](crates/cujuju-ui/src/layer/focus.rs), [tests](crates/cujuju-ui/tests/overlays/focus.rs) and [press tests](crates/cujuju-ui/tests/overlays/presses.rs)
+
+The [Surfaces page](playground/src/surfaces.rs) ran natively on Windows 11 in the dark and
+light themes with isolated settings. Window captures confirmed nested popovers, a popover
+opened from a clipped list, submenus, search, slider keys, pending, failed and retried
+confirmation, focus return, tooltips and the saved tint. Input was posted to the window as
+messages. The remote session had no visible desktop, so captures show translucent surfaces
+in the blurred window but not the blur itself. macOS and Linux were not run in this phase.
+
+GPUI blurs only what lies behind a window. Menus inside a window are therefore opaque, and
+blur strength and backdrop saturation have no controls, though saved values are kept.
+Surfaces beneath an open dialog are inert, so a press in the dialog does not dismiss them.
+Menus also move with the Up, Down, Home and End keys. Hosts store the tint JSON themselves.
+
+GPUI places floating surfaces in ten rounds, one for each level of nesting, and two are left for
+content that needs its own. Newer popovers are on top as long as the rounds allow, such as with
+six pairs, or two stacks of four. Past that, an older nested popover may lie above a newer one,
+but the one painted on top is always the one that takes the press. Nothing older is placed above
+a dialog. What has no round left beneath it, such as the ninth popover of one stack, stays open
+but hidden until the dialog closes, and so does what would need an eleventh round. Two limits
+remain, both in content that a host queues with `gpui::deferred`. GPUI still panics when such
+content itself passes ten rounds, for example inside the tenth popover of a stack, or when a
+cached view with ten nested popovers moves into deferred content, because GPUI reuses it without
+running any of our code. Content that reaches the ninth round without a popover there, such as
+when it is deferred twice inside the seventh one, can lie above the hit area of a dialog. The
+dialog then ignores a press there, which reaches nothing beneath it either. Its keys still work.
+
+Mount `drag_click_guard` at the window root, as before. Only from there are all ten rounds counted.
+With it, a popover inside nine or more `gpui::deferred` elements may stay hidden. With just an
+`AlertDialog` at the root, that begins at eight, and adding or removing many of them at once around
+open popovers can pass ten rounds or leave a popover hidden until it is opened again. GPUI reuses a cached view with the order it had, so while two or more surfaces are
+open, a frame that reuses one of them is drawn once more without reuse. If the view has moved into
+deferred content, a press between those two frames still follows the old order, but a dialog that
+is on screen lets nothing through.
+
+If a page element with a click or drag listener is pressed before a dialog opens and the release never
+reaches the window, its `on_hover` stays true beneath the dialog until the next click. If the
+pointer first moves after the dialog closed, that press can also start its drag. GPUI has no way to
+cancel it. This is tracked in [#61](https://github.com/Cujuju/gpui-toolkit/issues/61).
+
+A tooltip trigger takes keyboard focus only with `.focusable()`, because GPUI does not report
+whether its content already has a tab stop. For the same reason the rows are described on the
+trigger group, not the control inside it. Hosts add `describe_entries` to the control's own
+`aria_description`. Both gaps are tracked in [#58](https://github.com/Cujuju/gpui-toolkit/issues/58),
+and what screen readers say is checked in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
+
+Call `track_activation_keys` while the app starts, and wrap each window's root in
+`track_held_space`, so that dialogs also see Enter and Space released on the page. The
+`drag_click_guard` there also notes when the window is left, for dialogs created later. Detached
+dock panels do both themselves. Without these, or after the window was left, a dialog cannot know whether a key is still down. It then relies on the
+platform to mark repeats. X11 does not, and a page binding for the key would run first, so in those
+two cases the dialog ignores the key once, until it sees a release. If the key went down before the
+app started and nothing has cast doubt on it, those two cases have no sign of it, so its first repeat
+acts. Elsewhere the platform's mark stops it. A dialog reads that mark in a key listener, so capture
+listeners around it see Enter and Space first and can stop them. Space that answered a dialog pans
+nothing until it is released. If X11 loses that release, the next press does not pan either. A run of the Surfaces page of
+`0a9c5a3` on Debian X11 (`Xvfb`, openbox) held each key while a dialog closed and reopened. More than
+50 repeats on either button did nothing, the next press acted once, and no first press was lost. X11
+with a page binding, and Wayland, were not run. GPUI 0.3.0 sends no touch events on
+desktop, so touch is tested through its test platform only.
+
+GPUI does not report whether the system accepted a blur request, so hosts should let users
+turn it off. It also cannot hold back capture listeners, such as `capture_key_down` on a root
+view, while a dialog is open. Those must do nothing while `AlertDialog::is_shown`. Key listeners must
+also do nothing after `Window::default_prevented`, because GPUI calls the outermost one even for a
+key that has already closed the dialog. The submenu search field has no placeholder yet. It can use the one phase 4 adds to the shared text input.
 
 ## [3. Workspace](https://github.com/Cujuju/gpui-toolkit/issues/4)
 
