@@ -13,6 +13,7 @@ use gpui::{
 };
 use std::{
     ffi::OsString,
+    fs::File,
     io,
     path::Path,
     sync::{
@@ -47,7 +48,7 @@ impl DryRun {
     }
 }
 impl Launcher for DryRun {
-    fn start(&self, program: &Path, args: &[OsString]) -> io::Result<()> {
+    fn start(&self, program: &Path, args: &[OsString], _: Option<File>) -> io::Result<()> {
         self.record(program, args)
     }
     fn start_elevated(&self, program: &Path, args: &[OsString]) -> io::Result<()> {

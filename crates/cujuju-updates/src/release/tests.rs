@@ -400,6 +400,40 @@ fn publishers_that_overlap_never_change_a_finished_update() {
 }
 
 #[test]
+fn one_release_command_at_a_time_uses_the_output_folder() {
+    let platform = UpdatePlatform::Win32;
+    let (dir, publisher, gh) = fixture(platform, true);
+    let mut other = config(dir.path(), platform);
+    other.version = "2.0.0".into();
+    *gh.rival.borrow_mut() = Some(Box::new(move |gh| {
+        let error = message(nightly(&other, platform, gh, true));
+        assert!(error.contains("another release command"), "{error}");
+        let error = message(build_manifest(&other, platform));
+        assert!(error.contains("another release command"), "{error}");
+    }));
+    // The upload checks that the manifest matches what it names.
+    nightly(&publisher, platform, &gh, false).unwrap();
+    assert!(gh.rival.borrow().is_none());
+    // A process that another thread starts can briefly share the lock file.
+    let lock = lock_dist(dir.path()).unwrap();
+    let _shared = lock.0.try_clone().unwrap();
+    drop(lock);
+    build_manifest(&publisher, platform).unwrap();
+}
+
+#[test]
+fn a_file_that_changes_before_its_upload_withholds_the_manifest() {
+    let platform = UpdatePlatform::Win32;
+    let (dir, config, gh) = fixture(platform, true);
+    let installer = dir.path().join(source(platform, "x64"));
+    *gh.rival.borrow_mut() = Some(Box::new(move |_| {
+        fs::write(installer, "repackaged").unwrap()
+    }));
+    assert!(message(nightly(&config, platform, &gh, false)).contains("withheld"));
+    assert!(!gh.assets.borrow().contains_key(&platform.manifest_name()));
+}
+
+#[test]
 fn paths_that_gh_would_misread_are_never_uploaded() {
     let platform = UpdatePlatform::Win32;
     let (dir, mut config, gh) = fixture(platform, false);
@@ -517,6 +551,16 @@ fn unusable_sources_are_refused() {
     }
     fs::write(&executable, "").unwrap();
     assert!(build(&config, darwin).contains("no runnable CFBundleExecutable"));
+    fs::write(&executable, "app").unwrap();
+    set_mode(&executable, 0o755).unwrap();
+    // This one exists on the packaging machine only.
+    fs::copy(&executable, config.dist.join("outside")).unwrap();
+    for name in ["Missing", "", ".", "../../../../outside", "../MacOS/App"] {
+        let entry = format!("<key>CFBundleExecutable</key><string>{name}</string>");
+        fs::write(&info, plist_with(&(version_entry(VERSION) + &entry))).unwrap();
+        let error = build(&config, darwin);
+        assert!(error.contains("no runnable"), "{name}: {error}");
+    }
     fs::remove_dir_all(config.dist.join("x64")).unwrap();
     #[cfg(unix)]
     {

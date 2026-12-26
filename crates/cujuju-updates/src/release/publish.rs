@@ -1,4 +1,6 @@
-use super::{ReleaseConfig, UpdateManifest, build_manifest, check_asset_name, check_platforms};
+use super::{
+    ReleaseConfig, UpdateManifest, check_asset_name, check_platforms, lock_dist, sign_updates,
+};
 use crate::{
     Error, Result, UpdatePlatform,
     error::bail,
@@ -40,8 +42,8 @@ impl Asset {
     fn finished(&self) -> bool {
         self.state == ASSET_UPLOADED && self.size > 0
     }
-    fn holds(&self, path: &Path) -> Result<bool> {
-        Ok(self.finished() && self.digest == Some(github_digest(path)?))
+    fn holds(&self, digest: &str) -> bool {
+        self.finished() && self.digest.as_deref() == Some(digest)
     }
 }
 
@@ -152,19 +154,33 @@ fn upload_path(path: &Path) -> Result<&str> {
     Ok(text)
 }
 
+struct Upload {
+    path: PathBuf,
+    /// Taken once, so later changes to the file are noticed.
+    digest: String,
+}
+
+fn uploads(files: BTreeMap<String, PathBuf>) -> Result<BTreeMap<String, Upload>> {
+    let upload = |(name, path): (String, PathBuf)| {
+        let digest = github_digest(&path)?;
+        Ok((name, Upload { path, digest }))
+    };
+    files.into_iter().map(upload).collect()
+}
+
 /// The paths not yet in the release. An uploaded file is never replaced, so publishers that run at
 /// the same time can't change each other's files. GitHub refuses a second upload of a name.
 fn missing_paths<'a>(
-    assets: &'a BTreeMap<String, PathBuf>,
+    assets: &'a BTreeMap<String, Upload>,
     release: Option<&ReleaseView>,
     tag: &str,
 ) -> Result<Vec<&'a str>> {
     let (mut missing, mut conflicts) = (Vec::new(), Vec::new());
-    for (name, path) in assets {
-        let text = upload_path(path)?;
+    for (name, upload) in assets {
+        let text = upload_path(&upload.path)?;
         match release.and_then(|release| release.asset(name)) {
             None => missing.push(text),
-            Some(asset) if asset.holds(path)? => {}
+            Some(asset) if asset.holds(&upload.digest) => {}
             Some(_) => conflicts.push(name.as_str()),
         }
     }
@@ -219,15 +235,16 @@ pub fn nightly(
     dry_run: bool,
 ) -> Result<()> {
     assert_publishable(commands)?;
-    let manifest = build_manifest(config, platform)?;
+    let _lock = lock_dist(&config.dist)?;
+    let manifest = sign_updates(config, platform)?;
     let dist = &config.dist;
     let manifest_name = platform.manifest_name();
     let manifest_file = dist.join(&manifest_name);
     let json = serde_json::to_string_pretty(&manifest).map_err(|e| Error::new(e.to_string()))?;
     fs::write(&manifest_file, format!("{json}\n"))?;
 
-    let assets = payloads(config, &manifest)?;
-    let manifest_asset = BTreeMap::from([(manifest_name, manifest_file)]);
+    let assets = uploads(payloads(config, &manifest)?)?;
+    let manifest_asset = uploads(BTreeMap::from([(manifest_name, manifest_file)]))?;
 
     let version = &config.version;
     let tag = format!("v{version}");
@@ -263,16 +280,26 @@ pub fn nightly(
         }
         write(commands, &args, dry_run)?;
     }
-    // The manifest marks completion, so it goes last, once every payload is this build's own.
-    for paths in [paths, manifest_path] {
-        if !paths.is_empty() {
-            let mut args = vec!["release", "upload", &tag];
-            args.extend(paths);
-            args.extend(["--repo", repo]);
-            write(commands, &args, dry_run)?;
+    let upload = |paths: &[&str]| {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let args = [&["release", "upload", &tag], paths, &["--repo", repo]].concat();
+        write(commands, &args, dry_run)
+    };
+    upload(&paths)?;
+    if !dry_run {
+        let release = view(commands, repo, Some(&tag))?;
+        let held = |(name, upload): (&String, &Upload)| {
+            let asset = release.as_ref().and_then(|release| release.asset(name));
+            asset.is_some_and(|asset| asset.holds(&upload.digest))
+        };
+        if !assets.iter().all(held) {
+            bail!("the files in {tag} aren't the ones just signed, so its manifest is withheld");
         }
     }
-    Ok(())
+    // The manifest marks completion, so it goes last.
+    upload(&manifest_path)
 }
 
 /// Makes a complete nightly the stable release, keeping its files and signatures.

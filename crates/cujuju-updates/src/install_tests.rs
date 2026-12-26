@@ -2,7 +2,6 @@ use super::*;
 use crate::{
     fixtures::{plist, plist_with, version_entry},
     hash,
-    index::IndexEntry,
     release::build_index,
 };
 use std::{io, sync::Mutex};
@@ -22,7 +21,7 @@ fn each_platform_finds_what_it_replaces() {
     let dir = tempfile::tempdir().unwrap();
     let windows = host(UpdatePlatform::Win32, dir.path().join("App.exe"));
     let target = install_target(&windows, "App").unwrap();
-    assert_eq!(target, InstallTarget::Installer);
+    assert!(matches!(target, InstallTarget::Installer));
     let seed = dir.path().join(WINDOWS_SEED_NAME);
     assert_eq!(seeds(&target, &windows), [seed]);
 
@@ -31,16 +30,12 @@ fn each_platform_finds_what_it_replaces() {
         UpdatePlatform::Darwin,
         format!("{bundle}/Contents/MacOS/App"),
     );
+    write_bundle(Path::new(&bundle), &plist("1.0.0"));
     let target = install_target(&mac, "App").unwrap();
-    let path = PathBuf::from(&bundle);
-    let platform = UpdatePlatform::Darwin;
-    let executable = "Contents/MacOS/App".into();
-    let expected = InstallTarget::Swap {
-        platform,
-        path,
-        executable,
+    let InstallTarget::Swap(installed) = &target else {
+        panic!("bundles are swapped");
     };
-    assert_eq!(target, expected);
+    assert_eq!(installed.executable, Path::new("Contents/MacOS/App"));
     assert_eq!(seeds(&target, &mac), [PathBuf::from(bundle)]);
 
     let image = dir.path().join("App.AppImage");
@@ -51,7 +46,7 @@ fn each_platform_finds_what_it_replaces() {
     };
     let target = install_target(&linux, "App").unwrap();
     assert_eq!(seeds(&target, &linux), [image]);
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "probe files");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2, "probe files");
 }
 
 #[test]
@@ -136,6 +131,7 @@ struct FakeLauncher {
     /// Overwrites the staged file while the first start fails.
     tamper: Option<PathBuf>,
     launches: Mutex<Vec<(bool, PathBuf, Vec<OsString>)>>,
+    stdin: Mutex<Option<File>>,
 }
 
 impl FakeLauncher {
@@ -153,8 +149,9 @@ fn result(code: Option<i32>) -> io::Result<()> {
 }
 
 impl Launcher for FakeLauncher {
-    fn start(&self, program: &Path, args: &[OsString]) -> io::Result<()> {
+    fn start(&self, program: &Path, args: &[OsString], stdin: Option<File>) -> io::Result<()> {
         self.record(false, program, args);
+        *self.stdin.lock().unwrap() = stdin;
         if let Some(path) = &self.tamper {
             fs::write(path, "changed installer")?;
         }
@@ -286,52 +283,135 @@ fn changed_truncated_missing_and_replaced_installers_never_start() {
     }
 }
 
-/// A staged macOS bundle with the version in its plist.
-fn bundle(version: &str) -> (TempDir, RebuiltUpdate) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("App.app");
+fn write_bundle(path: &Path, info: &str) {
     let contents = path.join("Contents");
     fs::create_dir_all(contents.join("MacOS")).unwrap();
     fs::write(contents.join("MacOS").join("App"), "#!/bin/sh\n").unwrap();
     set_mode(&contents.join("MacOS").join("App"), EXECUTABLE_MODE).unwrap();
-    fs::write(contents.join("Info.plist"), plist(version)).unwrap();
+    fs::write(contents.join("Info.plist"), info).unwrap();
+}
+
+/// A staged macOS bundle with the version in its plist.
+fn bundle(version: &str) -> (TempDir, RebuiltUpdate) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("App.app");
+    write_bundle(&path, &plist(version));
     #[cfg(unix)]
-    std::os::unix::fs::symlink("MacOS/App", contents.join("current")).unwrap();
+    std::os::unix::fs::symlink("MacOS/App", path.join("Contents/current")).unwrap();
     let index = build_index(&path, UpdatePlatform::Darwin, "arm64", dir.path()).unwrap();
     let entries = index.entries;
     (dir, RebuiltUpdate { path, entries })
 }
 
 fn mac_target(path: impl Into<PathBuf>) -> InstallTarget {
-    InstallTarget::Swap {
-        platform: UpdatePlatform::Darwin,
-        path: path.into(),
-        executable: "Contents/MacOS/App".into(),
-    }
+    let executable = "Contents/MacOS/App".into();
+    let app = InstalledApp::open(UpdatePlatform::Darwin, path.into(), executable);
+    InstallTarget::Swap(app.unwrap().into())
 }
 
 #[test]
 fn bundles_must_match_the_installed_name_executable_and_version() {
     let (_dir, rebuilt) = bundle("1.2.3");
+    let dir = tempfile::tempdir().unwrap();
+    let app = |name: &str| dir.path().join(name);
+    for name in ["App.app", "Other.app"] {
+        write_bundle(&app(name), &plist("1.0.0"));
+    }
     let check = |target: &str, exe: &str, version: &str| {
-        stage(
-            &mac_target(target),
-            rebuilt.clone(),
-            version,
-            Path::new(exe),
-        )
-        .map_err(|error| error.to_string())
+        let target = mac_target(app(target));
+        let result = stage(&target, rebuilt.clone(), version, Path::new(exe));
+        result.map_err(|error| error.to_string())
     };
-    let exe = "/Applications/App.app/Contents/MacOS/App";
-    check("/Applications/App.app", exe, "1.2.3").unwrap();
+    check("App.app", "/x/App", "1.2.3").unwrap();
     for (target, exe, version, expected) in [
-        ("/Applications/Other.app", exe, "1.2.3", "isn't this app's"),
-        ("/Applications/App.app", "/x/Other", "1.2.3", "executable"),
-        ("/Applications/App.app", exe, "1.2.4", "isn't version 1.2.4"),
+        ("Other.app", "/x/App", "1.2.3", "isn't this app's"),
+        ("App.app", "/x/Other", "1.2.3", "executable"),
+        ("App.app", "/x/App", "1.2.4", "isn't version 1.2.4"),
     ] {
         let error = check(target, exe, version).unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
+}
+
+/// A plist with optional identifier text. The version and executable are always valid.
+fn identified(version: &str, identifier: Option<&str>) -> String {
+    let id = identifier.map(|id| format!("<key>CFBundleIdentifier</key><string>{id}</string>"));
+    plist(version).replace("</dict>", &(id.unwrap_or_default() + "</dict>"))
+}
+
+#[test]
+fn an_app_with_an_identifier_accepts_only_that_identifier() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = dir.path().join("App.app");
+    let info = |bundle: &Path| bundle.join("Contents/Info.plist");
+    let stage_with = |target: &InstallTarget, text: &str| {
+        let (_dir, rebuilt) = bundle("1.2.3");
+        fs::write(info(&rebuilt.path), text).unwrap();
+        stage(target, rebuilt, "1.2.3", Path::new("/x/App")).map(drop)
+    };
+    write_bundle(&installed, &identified("1.0.0", Some("me.app")));
+    let target = mac_target(&installed);
+    stage_with(&target, &identified("1.2.3", Some("me.app"))).unwrap();
+    for wrong in [Some("me.other"), Some(""), None] {
+        let error = stage_with(&target, &identified("1.2.3", wrong)).unwrap_err();
+        assert!(error.to_string().contains("another bundle identifier"));
+    }
+    stage_with(&target, "unreadable").unwrap_err();
+
+    // A bundle that never had one still updates.
+    for legacy in [None, Some("")] {
+        write_bundle(&installed, &identified("1.0.0", legacy));
+        let target = mac_target(&installed);
+        stage_with(&target, &identified("1.2.3", None)).unwrap();
+        stage_with(&target, &identified("1.2.3", Some("me.app"))).unwrap();
+    }
+    fs::write(info(&installed), "unreadable").unwrap();
+    let host = host(
+        UpdatePlatform::Darwin,
+        format!("{}/Contents/MacOS/App", installed.display()),
+    );
+    let error = install_target(&host, "App").unwrap_err().to_string();
+    assert!(error.contains("unreadable"), "{error}");
+}
+
+/// The running app is 1.0.0 and the staged update is 1.2.3 in every case.
+#[test]
+fn an_app_changed_since_launch_is_never_replaced() {
+    let id = Some("me.app");
+    let plists = [
+        identified("1.5.0", id),
+        identified("1.0.0", Some("me.other")),
+        identified("1.0.0", Some("")),
+        identified("1.0.0", None),
+        "unreadable".into(),
+    ];
+    for text in plists {
+        for in_place in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let installed = dir.path().join("App.app");
+            write_bundle(&installed, &identified("1.0.0", id));
+            let target = mac_target(&installed);
+            let (_dir, rebuilt) = bundle("1.2.3");
+            let update = StagedUpdate { rebuilt, target };
+            let launcher = FakeLauncher::default();
+            apply(&update, None, PID, &launcher).unwrap();
+            if !in_place {
+                fs::remove_dir_all(&installed).unwrap();
+            }
+            write_bundle(&installed, &text);
+            let error = apply(&update, None, PID, &launcher).unwrap_err();
+            assert!(error.to_string().contains("changed while"), "{error}");
+            assert_eq!(launcher.count(), 1);
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let installed = dir.path().join("App.AppImage");
+    fs::write(&installed, "1.0.0").unwrap();
+    let app = InstalledApp::open(UpdatePlatform::Linux, installed.clone(), PathBuf::new());
+    let app = app.unwrap();
+    app.check_unchanged().unwrap();
+    fs::write(&installed, "1.5.0 is newer").unwrap();
+    app.check_unchanged().unwrap_err();
 }
 
 #[test]
@@ -345,7 +425,10 @@ fn a_bundle_that_cannot_start_or_replace_the_app_is_refused() {
     let launcher = FakeLauncher::default();
     fs::remove_file(&exe).unwrap();
     let error = apply(&update, None, PID, &launcher).unwrap_err();
-    assert!(error.to_string().contains("no longer this app"), "{error}");
+    assert!(
+        error.to_string().contains("not this app's bundle"),
+        "{error}"
+    );
     fs::remove_dir_all(&installed.path).unwrap();
     fs::create_dir(installed_dir.path().join("App.app")).unwrap();
     apply(&update, None, PID, &launcher).unwrap_err();
@@ -426,11 +509,9 @@ fn an_app_image_that_lost_its_permission_never_replaces_the_app() {
     set_mode(&path, 0o644).unwrap();
     let index = build_index(&path, UpdatePlatform::Linux, "x64", dir.path()).unwrap();
     let entries = index.entries;
-    let target = InstallTarget::Swap {
-        platform: UpdatePlatform::Linux,
-        path: dir.path().join("App.AppImage"),
-        executable: PathBuf::new(),
-    };
+    let installed = dir.path().join("App.AppImage");
+    let app = InstalledApp::open(UpdatePlatform::Linux, installed, PathBuf::new());
+    let target = InstallTarget::Swap(app.unwrap().into());
     let rebuilt = RebuiltUpdate { path, entries };
     let update = stage(&target, rebuilt, "1.2.3", Path::new("/app")).unwrap();
     let launcher = FakeLauncher::default();
@@ -494,12 +575,22 @@ fn swaps_pass_paths_as_arguments_not_shell_text() {
     assert_eq!(program, Path::new("/bin/sh"));
     let staged = update.rebuilt.path.to_str().unwrap();
     let target = target.to_str().unwrap();
+    let InstallTarget::Swap(app) = &update.target else {
+        unreachable!();
+    };
+    let inode = app.inode().to_string();
     let executable = "Contents/MacOS/App";
     let expected = [
-        "/bin/sh", "42", target, staged, "darwin", executable, "relaunch",
+        "/bin/sh", "42", target, staged, "darwin", executable, &inode, "relaunch",
     ];
-    assert_eq!(args[2..9], os(&expected));
-    assert_eq!(args[9..], flags);
+    assert_eq!(args[2..10], os(&expected));
+    assert_eq!(args[10..], flags);
+    #[cfg(unix)]
+    {
+        let stdin = launcher.stdin.lock().unwrap();
+        let held = stdin.as_ref().unwrap().metadata().unwrap();
+        assert_eq!(std::os::unix::fs::MetadataExt::ino(&held), app.inode());
+    }
 }
 
 #[cfg(unix)]

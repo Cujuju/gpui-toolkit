@@ -1,6 +1,7 @@
 //! Signed stable and nightly updates for desktop apps, independent of any UI.
 //! Wire-compatible with @cujuju/electron-updates releases.
 
+mod bundle;
 mod chunker;
 mod error;
 mod feed;
@@ -9,12 +10,14 @@ mod fixtures;
 mod hash;
 mod index;
 mod install;
+mod installed;
 mod launch;
 mod manifest;
 mod options;
 pub mod release;
 mod schedule;
 mod signing;
+mod swap;
 mod sync;
 mod updater;
 mod verify;

@@ -1,10 +1,13 @@
 use super::*;
 use crate::{
     Host, Launcher, Request, Response, UpdatePlatform,
-    fixtures::{CONTEXT, FakeGitHub, FakeRelease, NIGHTLY, REPO, STABLE, pack_name, public_pem},
+    fixtures::{
+        CONTEXT, FakeGitHub, FakeRelease, NIGHTLY, REPO, STABLE, pack_name, plist, public_pem,
+    },
 };
 use std::{
     ffi::OsString,
+    fs::File,
     io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -30,7 +33,7 @@ struct World {
 
 struct Recorder(Arc<World>);
 impl Launcher for Recorder {
-    fn start(&self, program: &Path, args: &[OsString]) -> io::Result<()> {
+    fn start(&self, program: &Path, args: &[OsString], _: Option<File>) -> io::Result<()> {
         let launch = (program.into(), args.into());
         self.0.launches.lock().unwrap().push(launch);
         if self.0.launch_error.load(Ordering::Relaxed) {
@@ -491,6 +494,10 @@ fn rejected_and_abandoned_updates_leave_no_files() {
     mac[0].builds[0].0 = UpdatePlatform::Darwin;
     let f = Fixture::with(&mac, |options| {
         options.host.platform = Some(UpdatePlatform::Darwin);
+        let contents = options.dir.with_file_name("App.app").join("Contents");
+        fs::create_dir_all(contents.join("MacOS")).unwrap();
+        fs::write(contents.join("MacOS/App"), "app").unwrap();
+        fs::write(contents.join("Info.plist"), plist("0.1.0")).unwrap();
         options.host.exe = options.dir.with_file_name("App.app/Contents/MacOS/App");
     })
     .automatic();

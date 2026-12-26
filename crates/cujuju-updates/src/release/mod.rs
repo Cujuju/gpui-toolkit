@@ -10,16 +10,16 @@ pub use publish::{nightly, promote};
 
 use crate::{
     Result, UpdatePlatform,
+    bundle::{plist_names_version, runnable_executable},
     error::bail,
     hash::sha512_file,
     index::parse_index,
-    install::{names_executable, plist_names_version},
     signing::{SignedFields, generate_key_pair, parse_private_key, parse_public_key},
     version::Version,
 };
 pub(crate) use pack::build_index;
 use std::{
-    fs::{self, File},
+    fs::{self, File, TryLockError},
     io::Write,
     path::{Path, PathBuf},
 };
@@ -53,6 +53,7 @@ pub struct ReleaseConfig {
     pub tag_source_commit: bool,
 }
 
+const DIST_LOCK: &str = ".update-release.lock";
 /// Punctuation that GitHub keeps in asset names. It renames others, which breaks signed names.
 const ASSET_NAME_PUNCTUATION: [char; 4] = ['.', '-', '_', '+'];
 
@@ -126,8 +127,38 @@ fn check_platforms(config: &ReleaseConfig) -> Result<()> {
     Ok(())
 }
 
+/// Holds `dist` for one command. The system also releases it when the process ends.
+struct DistLock(File);
+
+impl Drop for DistLock {
+    fn drop(&mut self) {
+        // Closing isn't enough: a process another thread is starting may briefly share the file.
+        let _ = self.0.unlock();
+    }
+}
+
+/// Generated files have fixed names, so one command at a time may use `dist`.
+fn lock_dist(dist: &Path) -> Result<DistLock> {
+    let mut options = File::options();
+    options.create(true).truncate(false).write(true);
+    let file = options.open(dist.join(DIST_LOCK))?;
+    match file.try_lock() {
+        Ok(()) => Ok(DistLock(file)),
+        Err(TryLockError::WouldBlock) => {
+            bail!("another release command is using {}", dist.display())
+        }
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
 /// Signs one platform's updates and writes their indexes and packs to `dist`.
 pub fn build_manifest(config: &ReleaseConfig, platform: UpdatePlatform) -> Result<UpdateManifest> {
+    let _lock = lock_dist(&config.dist)?;
+    sign_updates(config, platform)
+}
+
+/// `build_manifest` for a caller that holds the lock.
+fn sign_updates(config: &ReleaseConfig, platform: UpdatePlatform) -> Result<UpdateManifest> {
     check_platforms(config)?;
     let Some((_, archs)) = config.archs.iter().find(|(p, _)| *p == platform) else {
         bail!(
@@ -208,7 +239,8 @@ fn check_source(source: &Path, platform: UpdatePlatform, arch: &str, version: &s
     {
         bail!("{shown} is not version {version}");
     }
-    if platform == UpdatePlatform::Darwin && !names_executable(&source.join("Contents")) {
+    if platform == UpdatePlatform::Darwin && runnable_executable(&source.join("Contents")).is_none()
+    {
         bail!("{shown} has no runnable CFBundleExecutable");
     }
     Ok(())

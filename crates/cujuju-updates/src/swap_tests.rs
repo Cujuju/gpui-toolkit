@@ -2,8 +2,9 @@
 use super::*;
 use crate::launch::SystemLauncher;
 use std::{
-    process::{Child, Command, ExitStatus},
-    thread::sleep,
+    os::unix::fs::MetadataExt,
+    process::{Child, Command, ExitStatus, Stdio},
+    thread::{self, sleep},
     time::{Duration, Instant},
 };
 
@@ -62,12 +63,15 @@ fn script(pid: u32, target: &Path, staged: &Path, kind: [&str; 2]) -> Command {
     fs::write(&open, record).unwrap();
     set_mode(&open, EXECUTABLE_MODE).unwrap();
     let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
+    let inode = fs::symlink_metadata(target).map_or(0, |metadata| metadata.ino());
+    let held = File::open(target).ok();
     let mut command = Command::new(SHELL);
     command
         .args(["-c", SWAP_SCRIPT, SHELL, &pid.to_string()])
         .args([target, staged])
         .args(kind)
-        .args([RELAUNCH, "flag"])
+        .args([&inode.to_string(), RELAUNCH, "flag"])
+        .stdin(held.map_or_else(Stdio::null, Stdio::from))
         .env("PATH", path);
     command
 }
@@ -211,33 +215,89 @@ fn anything_but_the_app_stays_in_place_and_is_never_launched() {
     }
 }
 
-#[test]
-fn whatever_replaces_the_app_while_it_quits_survives() {
-    for kind in [LINUX, DARWIN] {
-        let build = if kind == LINUX { program } else { mac_bundle };
-        // The last one looks just like the app, as a manual reinstall would.
-        let same_shape: Place = if kind == LINUX {
-            |at, dir| program(at, dir, "reinstalled")
-        } else {
-            |at, dir| mac_bundle(at, dir, "reinstalled")
-        };
-        for place in impostors(kind).into_iter().chain([same_shape]) {
-            let dir = tempfile::tempdir().unwrap();
-            let (target, staged) = (dir.path().join("App"), dir.path().join("New"));
-            build(&target, dir.path(), "1");
-            build(&staged, dir.path(), "2");
-            let app = running_app();
-            let mut helper = script(app.id(), &target, &staged, kind).spawn().unwrap();
-            sleep(RUNNING_GRACE);
-            fs::rename(&target, dir.path().join("Moved")).unwrap();
-            place(&target, dir.path());
-            let before = snapshot(dir.path());
-            quit(app);
-            assert!(!helper.wait().unwrap().success());
-            assert_never_launched(dir.path());
-            assert_eq!(snapshot(dir.path()), before);
-        }
+/// Looks just like the app, as a manual reinstall would.
+fn reinstall(kind: [&str; 2]) -> Place {
+    if kind == LINUX {
+        |at, dir| program(at, dir, "reinstalled")
+    } else {
+        |at, dir| mac_bundle(at, dir, "reinstalled")
     }
+}
+
+fn remove(path: &Path) {
+    if path.is_dir() {
+        fs::remove_dir_all(path).unwrap();
+    } else {
+        fs::remove_file(path).unwrap();
+    }
+}
+
+/// Runs the helper around `change` and expects it to leave the result alone.
+fn refuses_after(
+    kind: [&str; 2],
+    staged_exists: bool,
+    while_waiting: bool,
+    change: impl Fn(&Path, &Path),
+) {
+    let build = if kind == LINUX { program } else { mac_bundle };
+    let dir = tempfile::tempdir().unwrap();
+    let (target, staged) = (dir.path().join("App"), dir.path().join("New"));
+    build(&target, dir.path(), "1");
+    if staged_exists {
+        build(&staged, dir.path(), "2");
+    }
+    let app = running_app();
+    // Only the helper may hold the app open, so the command must be gone before the change.
+    let mut helper = {
+        let mut command = script(app.id(), &target, &staged, kind);
+        if while_waiting {
+            let helper = command.spawn().unwrap();
+            drop(command);
+            sleep(RUNNING_GRACE);
+            change(&target, dir.path());
+            helper
+        } else {
+            change(&target, dir.path());
+            command.spawn().unwrap()
+        }
+    };
+    let before = snapshot(dir.path());
+    quit(app);
+    assert!(!helper.wait().unwrap().success());
+    assert_never_launched(dir.path());
+    assert_eq!(snapshot(dir.path()), before);
+}
+
+#[test]
+fn whatever_replaces_the_app_survives() {
+    thread::scope(|scope| {
+        for kind in [LINUX, DARWIN] {
+            for place in impostors(kind).into_iter().chain([reinstall(kind)]) {
+                for (staged, waiting) in [(true, true), (true, false), (false, true)] {
+                    // Deleting the app could free its inode for the replacement.
+                    scope.spawn(move || {
+                        refuses_after(kind, staged, waiting, |target, dir| {
+                            remove(target);
+                            place(target, dir);
+                        });
+                    });
+                }
+            }
+            // The same folder or file with new contents.
+            scope.spawn(move || refuses_after(kind, true, true, reinstall(kind)));
+        }
+    });
+}
+
+#[test]
+fn read_only_folders_in_the_old_app_are_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    mac_bundle(&path("App.app"), dir.path(), "1");
+    mac_bundle(&path("New.app"), dir.path(), "2");
+    set_mode(&path("App.app/Contents/MacOS"), 0o555).unwrap();
+    assert!(run_script(&path("App.app"), &path("New.app"), DARWIN).success());
+    assert_eq!(names(dir.path()), ["App.app", "tools"]);
 }
 
 #[cfg(target_os = "linux")]

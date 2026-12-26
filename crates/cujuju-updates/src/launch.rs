@@ -1,13 +1,15 @@
 //! Starts installers and swap helpers so they outlive this process.
 use std::{
     ffi::OsString,
+    fs::File,
     io,
     path::Path,
     process::{Command, Stdio},
 };
 
 pub trait Launcher: Send + Sync {
-    fn start(&self, program: &Path, args: &[OsString]) -> io::Result<()>;
+    /// `stdin` holds the running app open, so the new process must inherit it.
+    fn start(&self, program: &Path, args: &[OsString], stdin: Option<File>) -> io::Result<()>;
     /// Asks the user for administrator rights first.
     fn start_elevated(&self, program: &Path, args: &[OsString]) -> io::Result<()>;
 }
@@ -15,11 +17,11 @@ pub trait Launcher: Send + Sync {
 pub struct SystemLauncher;
 
 impl Launcher for SystemLauncher {
-    fn start(&self, program: &Path, args: &[OsString]) -> io::Result<()> {
+    fn start(&self, program: &Path, args: &[OsString], stdin: Option<File>) -> io::Result<()> {
         let mut command = Command::new(program);
         command
             .args(args)
-            .stdin(Stdio::null())
+            .stdin(stdin.map_or_else(Stdio::null, Stdio::from))
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         detach(&mut command);
