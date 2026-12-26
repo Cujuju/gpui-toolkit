@@ -190,4 +190,50 @@ mod tests {
             view.read_with(cx, |view, _| assert_eq!(view.filters, after));
         }
     }
+
+    #[gpui::test]
+    fn chip_click_does_not_activate_its_row(cx: &mut gpui::TestAppContext) {
+        #[derive(Default)]
+        struct Row {
+            clicks: usize,
+            state: TriState,
+        }
+
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .id("row")
+                    .debug_selector(|| "row".into())
+                    .flex()
+                    .size_full()
+                    .items_start()
+                    .on_click(cx.listener(|row, _, _, _| row.clicks += 1))
+                    .child(
+                        tri_state_chip(
+                            "chip",
+                            "Price",
+                            self.state,
+                            cx.listener(|row, next, _, cx| {
+                                row.state = *next;
+                                cx.notify();
+                            }),
+                        )
+                        .debug_selector(|| "chip".into()),
+                    )
+            }
+        }
+        let (view, cx) = cx.add_window_view(|_, _| Row::default());
+        cx.run_until_parked();
+        let chip = cx.debug_bounds("chip").unwrap();
+        cx.simulate_click(chip.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        view.read_with(cx, |row, _| {
+            assert_eq!(row.state, TriState::Included);
+            assert_eq!(row.clicks, 0);
+        });
+        let row = cx.debug_bounds("row").unwrap();
+        cx.simulate_click(row.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        view.read_with(cx, |row, _| assert_eq!(row.clicks, 1));
+    }
 }

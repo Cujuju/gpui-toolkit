@@ -17,10 +17,10 @@ pub fn tri_state_chip(
     on_cycle: impl Fn(&TriState, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let label = label.into();
-    let (color, mark, description) = match state {
-        TriState::Unselected => (rgb(NEUTRAL), "", "unselected"),
-        TriState::Included => (rgb(INCLUDED), "✓", "included"),
-        TriState::Excluded => (rgb(EXCLUDED), "✗", "excluded"),
+    let (color, mark, accessible_label) = match state {
+        TriState::Unselected => (rgb(NEUTRAL), "", label.clone()),
+        TriState::Included => (rgb(INCLUDED), "✓", format!("{label}, included").into()),
+        TriState::Excluded => (rgb(EXCLUDED), "✗", format!("{label}, excluded").into()),
     };
     let selected = state != TriState::Unselected;
 
@@ -29,7 +29,7 @@ pub fn tri_state_chip(
         .focusable()
         .tab_stop(true)
         .role(Role::Button)
-        .aria_label(format!("{label}, {description}"))
+        .aria_label(accessible_label)
         .aria_toggled(selected.into())
         .flex()
         .items_center()
@@ -47,5 +47,8 @@ pub fn tri_state_chip(
         .cursor_pointer()
         .child(div().w_4().child(mark))
         .child(label)
-        .on_click(move |_, window, cx| on_cycle(&state.cycle(), window, cx))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_cycle(&state.cycle(), window, cx);
+        })
 }
