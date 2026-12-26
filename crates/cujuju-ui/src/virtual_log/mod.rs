@@ -60,7 +60,8 @@ impl VirtualLog {
     }
 
     fn schedule(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.held() || !self.log.is_scrolling() {
+        // A hidden window runs no frames, and would cancel the one a visible window waits for.
+        if self.held() || !self.log.is_scrolling() || !w.is_visible() {
             return;
         }
         let weak = cx.weak_entity();

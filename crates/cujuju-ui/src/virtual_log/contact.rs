@@ -1,9 +1,9 @@
 //! Which windows show a log, and whether the mouse or a finger holds it there.
 use super::VirtualLog;
 use gpui::{
-    AnyWindowHandle, App, Context, Entity, EntityId, Global, Hitbox, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ScrollEvent, ScrollSource, Subscription, TouchPhase, WeakEntity,
-    Window, WindowId, prelude::*,
+    AnyWindowHandle, App, Context, Entity, EntityId, FileDropEvent, Global, Hitbox, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollEvent, ScrollSource, Subscription,
+    TouchPhase, WeakEntity, Window, WindowId, prelude::*,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -184,6 +184,12 @@ pub(super) fn listen(log: WeakEntity<VirtualLog>, hitbox: Hitbox, w: &mut Window
     });
     w.on_mouse_event(|e: &MouseMoveEvent, phase, w, cx| {
         if phase.capture() && e.pressed_button.is_none() {
+            change_all(|c| c.mouse = false, w, cx);
+        }
+    });
+    // The platform takes over a drag that leaves the window, and reports no release.
+    w.on_mouse_event(|e: &FileDropEvent, phase, w, cx| {
+        if phase.capture() && matches!(e, FileDropEvent::Ended) {
             change_all(|c| c.mouse = false, w, cx);
         }
     });

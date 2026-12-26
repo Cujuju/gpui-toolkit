@@ -1,9 +1,9 @@
 //! Raw touches run through GPUI's recognizer, which decides what the log is told.
 use cujuju_ui::virtual_log::{Align, VirtualLog};
 use gpui::{
-    AnyElement, App, Context, Entity, Modifiers, MouseButton, Render, ScrollEvent, TestAppContext,
-    TouchDragEvent, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window, WindowVisibility,
-    canvas, div, point, prelude::*, px, size,
+    AnyElement, App, Context, Empty, Entity, FileDropEvent, Modifiers, MouseButton, Render,
+    ScrollEvent, TestAppContext, TouchDragEvent, TouchEvent, TouchId, TouchPhase,
+    VisualTestContext, Window, WindowVisibility, canvas, div, point, prelude::*, px, size,
 };
 use std::{
     cell::RefCell,
@@ -609,5 +609,36 @@ fn a_shared_log_settles_when_its_scrolling_window_hides(cx: &mut TestAppContext)
         other.update(|w, cx| w.simulate_next_frame(cx));
         other.run_until_parked();
     }
+    assert!(!t.scrolling());
+}
+
+#[gpui::test]
+fn a_hidden_window_does_not_take_over_the_frames(cx: &mut TestAppContext) {
+    let mut t = Touch::new(Child::Plain, cx);
+    let view = t.view.clone();
+    let next = t.cx.add_window(|_, _| Empty);
+    let other = &mut VisualTestContext::from_window(next.into(), t.cx);
+    other.simulate_visibility_change(WindowVisibility::Hidden);
+    t.pan();
+    t.send(TouchPhase::Cancelled, 0.);
+    // GPUI also draws a new window once before it is shown.
+    other.update(|w, cx| {
+        w.replace_root(cx, |_, _| Host(view));
+        w.draw(cx).clear(cx);
+    });
+    assert!(t.scrolling());
+    t.rest();
+    assert!(!t.scrolling());
+}
+
+#[gpui::test]
+fn a_drag_that_ends_outside_the_app_releases_the_mouse(cx: &mut TestAppContext) {
+    let mut t = Touch::new(Child::Plain, cx);
+    let at = point(px(VIEW / 2.), px(VIEW / 2.));
+    t.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    t.rest();
+    assert!(t.scrolling());
+    t.cx.simulate_event(FileDropEvent::Ended);
+    t.rest();
     assert!(!t.scrolling());
 }
