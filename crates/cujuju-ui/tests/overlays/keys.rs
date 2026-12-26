@@ -217,10 +217,10 @@ fn releasing_one_key_does_not_renew_the_other(cx: &mut TestAppContext) {
 }
 
 /// A page with its own key listeners, and a dialog that Enter has just closed.
-fn closed_by_enter<'a>(
+fn closed_by_enter(
     is_tracked: bool,
-    cx: &'a mut TestAppContext,
-) -> (Stage, Log, &'a mut VisualTestContext) {
+    cx: &mut TestAppContext,
+) -> (Stage, Log, &mut VisualTestContext) {
     let keys = Log::default();
     let (captured, bubbled) = (keys.clone(), keys.clone());
     let ((stage, page), _, cx) = host(
