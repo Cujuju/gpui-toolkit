@@ -262,21 +262,10 @@ impl NoticeCenter {
                 }
                 match self.card(item, t, w, cx) {
                     Some(card) => card,
+                    // Keep the panel, so its empty area ends any hover.
                     None => {
-                        if native {
-                            w.defer(cx, move |_, cx| {
-                                weak.update(cx, |s, cx| {
-                                    if s.owns(handle, true)
-                                        && let Some(windows) = &mut s.native
-                                        && windows.measure_empty(panel)
-                                    {
-                                        s.refresh(cx);
-                                    }
-                                })
-                                .ok();
-                            });
-                        }
-                        return None;
+                        ids.clear();
+                        div().into_any_element()
                     }
                 }
             }

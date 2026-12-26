@@ -549,6 +549,39 @@ fn removing_the_hovered_center_resumes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_hovered_card_that_stops_rendering_resumes(cx: &mut TestAppContext) {
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let available = Rc::new(Cell::new(true));
+    let backed = available.clone();
+    center.update(cx, |s, cx| {
+        let body: Renderer =
+            Box::new(move |_, _, _| backed.get().then(|| div().h(px(40.)).into_any_element()));
+        let parts = Parts {
+            body: Some(body),
+            ..Default::default()
+        };
+        s.appearance.renderers.insert("backed".into(), parts);
+        cx.set_reduce_motion(true);
+        let _other = s.show(input(), cx);
+        let mut notice = input();
+        notice.content = Some(Content {
+            kind: "backed".into(),
+            data: Default::default(),
+        });
+        _ = s.show(notice, cx);
+    });
+    cx.run_until_parked();
+    let card = cx.debug_bounds("card-2").unwrap().center();
+    cx.simulate_mouse_move(card, None, Modifiers::none());
+    center.read_with(cx, |s, _| assert!(s.queue.paused()));
+    available.set(false);
+    center.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+    center.read_with(cx, |s, _| assert!(!s.queue.paused()));
+}
+
+#[gpui::test]
 fn a_hovered_lip_pauses_the_notice_it_opens(cx: &mut TestAppContext) {
     let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     center.update(cx, |s, cx| {
