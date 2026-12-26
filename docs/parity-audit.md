@@ -81,7 +81,7 @@ are on main. Packages with no entry had only smaller API differences or GPUI lim
 | hold-action | 4 | |
 | select-flyout | 4 | |
 | editable-list-row | 4 | Rename and Delete have no visible tooltip. The row menu opens only from a right click. |
-| editable-list-flyout | 4 | The host cannot keep it open for its own layers. It opens only below the start or end. |
+| editable-list-flyout | 4 | The host must decline dismissal itself while its own layer is open. It opens only below the start or end. |
 | chip-flyout | 4 | Sorting ignores the locale. The search field keeps its first accessible name. |
 | pill-number-picker | 4 | The open anchor has no "Confirm" hint. The editor keeps its first accessible name. No gap option. |
 | pill-date-picker | 4 | A valid date cannot show unknown days. A custom row keeps the default accessible name. No gap option. |
@@ -232,6 +232,11 @@ Combining these fixes with [#53](https://github.com/Cujuju/gpui-toolkit/pull/53)
 An empty card no longer leaves a panel behind, so nothing reported that the pointer had left it.
 The notice center now ends that hover itself. It pauses again when the card returns under a still
 pointer.
+
+Review of the combined code found one more defect, which came from #53:
+
+- **A card stayed closed when its data returned while its popup was closing.** GPUI merged the two
+  updates into one, and the center ignored it.
 
 These limits remain in the log:
 
