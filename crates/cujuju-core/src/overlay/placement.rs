@@ -74,6 +74,9 @@ pub struct PopoverPlacement {
     pub margin: f32,
     /// Centers in the floating bounds. Ignored by placements beside the anchor.
     pub centered: bool,
+    /// Moves a panel above or below the anchor to the other side when only that side has room
+    /// for it and the gap. Without room on either side it takes the larger one.
+    pub flips: bool,
 }
 
 impl Default for PopoverPlacement {
@@ -83,6 +86,7 @@ impl Default for PopoverPlacement {
             offset: 4.,
             margin: 8.,
             centered: false,
+            flips: false,
         }
     }
 }
@@ -105,9 +109,24 @@ impl PopoverPlacement {
             RightStart | RightEnd => side.right() + self.offset,
             LeftStart | LeftEnd => side.left - width - self.offset,
         };
+        let above = matches!(self.placement, AboveStart | AboveEnd);
+        let above = if self.flips {
+            let taken = height + self.offset + self.margin;
+            let room_above = anchor.top - bounds.top - taken;
+            let room_below = bounds.bottom() - anchor.bottom() - taken;
+            match (room_above >= 0., room_below >= 0.) {
+                (true, true) => above,
+                (false, false) => room_above >= room_below,
+                (fits_above, _) => fits_above,
+            }
+        } else {
+            above
+        };
         let top = match self.placement {
-            BelowStart | BelowEnd => anchor.bottom() + self.offset,
-            AboveStart | AboveEnd => anchor.top - height - self.offset,
+            BelowStart | BelowEnd | AboveStart | AboveEnd if above => {
+                anchor.top - height - self.offset
+            }
+            BelowStart | BelowEnd | AboveStart | AboveEnd => anchor.bottom() + self.offset,
             RightStart | LeftStart => anchor.top,
             RightEnd | LeftEnd => anchor.bottom() - height,
         };
@@ -330,6 +349,34 @@ mod tests {
             placement,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn popover_flips_to_the_side_with_room() {
+        let top = |placement, anchor_top, height| {
+            let popover = PopoverPlacement {
+                flips: true,
+                offset: 25.,
+                margin: 4.,
+                ..popover(placement)
+            };
+            let anchor = Rect::new(300., anchor_top, 100., 30.);
+            popover.place(anchor, None, (180., height), WINDOW).1
+        };
+        let (above, below) = (Placement::AboveStart, Placement::BelowEnd);
+        // Both sides have room.
+        assert_eq!(top(above, 200., 120.), 55.);
+        assert_eq!(top(below, 200., 120.), 255.);
+        // The last position that fits, then one pixel less.
+        assert_eq!(top(above, 149., 120.), 4.);
+        assert_eq!(top(above, 148., 120.), 203.);
+        assert_eq!(top(below, 421., 120.), 476.);
+        assert_eq!(top(below, 422., 120.), 277.);
+        // Neither side has room, so the larger one wins over the preferred one.
+        assert_eq!(top(above, 200., 500.), 96.);
+        assert_eq!(top(below, 400., 500.), 4.);
+        // Beside the anchor there is nothing to flip.
+        assert_eq!(top(Placement::RightStart, 0., 120.), 4.);
     }
 
     #[test]

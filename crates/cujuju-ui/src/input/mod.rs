@@ -1,12 +1,17 @@
 //! Focusable text input with native clipboard, selection and composition.
+#[cfg(test)]
+mod embed_tests;
 mod ime;
 mod lines;
 mod paint;
+#[cfg(test)]
+mod tests;
 use crate::theme::theme;
 use cujuju_core::editing::Editor;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, FocusHandle, Focusable, KeyBinding,
-    MouseButton, MouseDownEvent, Pixels, Point, Role, ShapedLine, Window, actions, div, prelude::*,
+    MouseButton, MouseDownEvent, Pixels, Point, Role, ShapedLine, SharedString, Window, actions,
+    div, prelude::*, relative,
 };
 
 actions!(
@@ -74,10 +79,13 @@ pub struct TextInput {
     editor: Editor,
     rows: usize,
     lines: Vec<lines::Line>,
-    label: Option<gpui::SharedString>,
     bounds: Option<Bounds<Pixels>>,
     scroll: Pixels,
     selecting: bool,
+    plain: bool,
+    disabled: bool,
+    placeholder: SharedString,
+    label: Option<SharedString>,
 }
 
 impl TextInput {
@@ -87,12 +95,41 @@ impl TextInput {
             editor: Editor::new(&initial.into()),
             rows: 1,
             lines: vec![],
-            label: None,
             bounds: None,
             scroll: Pixels::default(),
             selecting: false,
+            plain: false,
+            disabled: false,
+            placeholder: SharedString::default(),
+            label: None,
         }
     }
+
+    /// Leaves the frame to the host. The text fills the host's height and takes its alignment.
+    #[must_use]
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
+        self
+    }
+
+    /// Shown while the input is empty.
+    #[must_use]
+    pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
+        self.placeholder = text.into();
+        self
+    }
+
+    /// Blocks edits by the user and leaves the tab order. The text stays, and so does focus, so
+    /// enabling the input again resumes where the user was.
+    pub fn set_disabled(&mut self, disabled: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.disabled != disabled {
+            self.disabled = disabled;
+            self.selecting = false;
+            self.editor.unmark();
+            self.changed(window, cx);
+        }
+    }
+
     pub fn text(&self) -> &str {
         self.editor.text()
     }
@@ -116,6 +153,12 @@ impl TextInput {
         self.editor.select(0..self.text().len());
         self.selection_changed(window, cx);
     }
+    fn edit(&mut self, window: &Window, cx: &mut Context<Self>, edit: impl FnOnce(&mut Editor)) {
+        if !self.disabled {
+            edit(&mut self.editor);
+            self.changed(window, cx);
+        }
+    }
     fn changed(&self, window: &Window, cx: &mut Context<Self>) {
         window.notify_text_input_changed(&self.focus);
         cx.notify();
@@ -132,7 +175,7 @@ impl TextInput {
     }
     fn hit(&self, position: Point<Pixels>) -> Option<usize> {
         let bounds = self.bounds?;
-        let row = ((position.y - bounds.top()) / gpui::px(paint::FIELD_HEIGHT)).floor() as usize;
+        let row = ((position.y - bounds.top()) / self.row_height(bounds)).floor() as usize;
         let line = self.lines.get(row).or_else(|| self.lines.last())?;
         if !line.current(self.text()) {
             return None;
@@ -145,6 +188,10 @@ impl TextInput {
         )
     }
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            window.prevent_default();
+            return;
+        }
         window.focus(&self.focus, cx);
         if !self.editor.is_read_only() {
             window.request_virtual_keyboard();
@@ -173,7 +220,7 @@ impl Render for TextInput {
         let palette = theme(cx);
         div()
             .id(("input", cx.entity_id()))
-            .track_focus(&self.focus)
+            .track_focus(&self.focus.clone().tab_stop(!self.disabled))
             .key_context(INPUT_CONTEXT)
             .role(Role::TextInput)
             .when_some(self.label.clone(), |field, label| field.aria_label(label))
@@ -181,17 +228,29 @@ impl Render for TextInput {
                 field.on_key_down(cx.listener(Self::line_key))
             })
             .aria_value(self.text().to_owned())
-            .cursor(CursorStyle::IBeam)
+            .when(!self.placeholder.is_empty(), |s| {
+                s.aria_placeholder(self.placeholder.clone())
+            })
+            .cursor(if self.disabled {
+                CursorStyle::OperationNotAllowed
+            } else {
+                CursorStyle::IBeam
+            })
             .w_full()
             .min_w_0()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(palette.bg)
-            .border_1()
-            .border_color(palette.border)
-            .focus(move |s| s.border_color(palette.accent))
-            .text_color(palette.text)
+            .map(|s| {
+                if self.plain {
+                    return s.h_full();
+                }
+                s.px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(palette.bg)
+                    .border_1()
+                    .border_color(palette.border)
+                    .focus(move |s| s.border_color(palette.accent))
+                    .text_color(palette.text)
+            })
             .on_action(cx.listener(|s, _: &Left, w, c| s.step(false, false, w, c)))
             .on_action(cx.listener(|s, _: &Right, w, c| s.step(true, false, w, c)))
             .on_action(cx.listener(|s, _: &ExtendLeft, w, c| s.step(false, true, w, c)))
@@ -203,36 +262,35 @@ impl Render for TextInput {
             .on_action(cx.listener(|s, _: &SelectAll, w, c| s.select_all(w, c)))
             .on_action(cx.listener(|s, _: &Copy, _, c| s.copy(c)))
             .on_action(cx.listener(|s, _: &Cut, w, c| {
-                if !s.editor.selection().is_empty() {
+                if !s.disabled && !s.editor.selection().is_empty() {
                     s.copy(c);
-                    s.editor.delete(false);
-                    s.changed(w, c);
+                    s.edit(w, c, |editor| editor.delete(false));
                 }
             }))
             .on_action(cx.listener(|s, _: &Paste, w, c| {
                 if let Some(text) = c.read_from_clipboard().and_then(|item| item.text()) {
-                    s.editor.replace(None, &text, false, None);
-                    s.changed(w, c);
+                    s.edit(w, c, |editor| editor.replace(None, &text, false, None));
                 }
             }))
             .on_action(cx.listener(|s, _: &Backspace, w, c| {
-                s.editor.delete(false);
-                s.changed(w, c);
+                s.edit(w, c, |editor| editor.delete(false));
             }))
             .on_action(cx.listener(|s, _: &Delete, w, c| {
-                s.editor.delete(true);
-                s.changed(w, c);
+                s.edit(w, c, |editor| editor.delete(true));
             }))
             .on_action(cx.listener(|s, _: &Undo, w, c| {
-                s.editor.undo();
-                s.changed(w, c);
+                s.edit(w, c, |editor| editor.undo());
             }))
             .on_action(cx.listener(|s, _: &Redo, w, c| {
-                s.editor.redo();
-                s.changed(w, c);
+                s.edit(w, c, |editor| editor.redo());
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
-            .child(div().overflow_hidden().child(self.field(cx)))
+            .child(
+                div()
+                    .overflow_hidden()
+                    .when(self.plain, |s| s.h(relative(1.)))
+                    .child(self.field(cx)),
+            )
     }
 }
 
@@ -255,6 +313,3 @@ impl TextInput {
         self.selection_changed(window, cx);
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -607,7 +607,10 @@ impl ContextMenu {
             let mut child = Level::new(submenu.entries, submenu.label, cx);
             if submenu.searchable {
                 let name = search_name(&child.label);
-                let input = cx.new(|cx| TextInput::new("", cx).aria_label(name));
+                let input = cx.new(|cx| {
+                    let input = TextInput::new("", cx).placeholder("Search…");
+                    input.aria_label(name)
+                });
                 focus = Some(input.focus_handle(cx));
                 child._search_changed = Some(cx.observe(&input, |_, _, cx| cx.notify()));
                 child.search = Some(input);

@@ -2,7 +2,8 @@
 
 Native Rust controls and workspace tools built directly on [GPUI](https://gpui.rs/).
 The playground hosts shared input and window interactions, clipping and
-gesture fixtures, a controlled tri-state filter, and tiling and docking workspaces.
+gesture fixtures, a controlled tri-state filter, tiling and docking workspaces, and
+the control set.
 
 ## Run the playground
 
@@ -26,6 +27,8 @@ cargo run --locked -p playground
   **Path columns** opens a column for each choice, with breadcrumbs above.
 - **Surfaces** shows popovers, a context menu, confirmations, tooltips and the menu tint.
   Open the blurred window to compare desktop blur with the solid fallback.
+- **Controls** shows chips and chip panels, pickers, segments, toggles, hold
+  actions, sections and editable lists. Save the name "fail" to see a refused edit.
 
 The last page, appearance, note, dock layout and menu tint are saved as separate JSON files under
 `cujuju-playground` in the user configuration directory (APPDATA, XDG_CONFIG_HOME

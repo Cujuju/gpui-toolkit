@@ -1,6 +1,6 @@
 //! Returns focus to where it was before a surface opened.
 
-use super::{Layer, Layers, Record};
+use super::{KeyClaim, Layer, LayerKind, Layers, Record, surfaces};
 use gpui::{App, FocusHandle, WeakFocusHandle, Window};
 use std::rc::{Rc, Weak};
 
@@ -10,6 +10,9 @@ pub(super) struct ReturnFocus {
     focus: Option<WeakFocusHandle>,
     /// The surface that held it. GPUI cannot tell once that surface is off screen.
     within: Weak<Record>,
+    /// Set when it came from an older surface that closed, whose opening order this is. Surfaces
+    /// that share it hand the keyboard to each other before it returns.
+    inherited: Option<usize>,
 }
 
 impl ReturnFocus {
@@ -26,7 +29,16 @@ impl ReturnFocus {
         Self {
             focus: Some(focus.downgrade()),
             within: within.map_or_else(Weak::new, |(_, holder)| Rc::downgrade(&holder)),
+            inherited: None,
         }
+    }
+
+    /// Leads to `to` instead. It stays in its group unless `to` brings another.
+    pub fn redirect(&mut self, to: &Self) {
+        *self = Self {
+            inherited: to.inherited.or(self.inherited),
+            ..to.clone()
+        };
     }
 
     /// Whether focus could no longer return there once `record` is hidden.
@@ -59,6 +71,21 @@ impl ReturnFocus {
     }
 }
 
+/// `part` is going away, and `next` stands in for it in the same surface or on the page. Surfaces
+/// that would return focus into `part` return it there.
+pub(crate) fn replace_part(part: &FocusHandle, next: &FocusHandle, window: &Window, cx: &App) {
+    let Some(layers) = cx.try_global::<Layers>() else {
+        return;
+    };
+    for (_, record) in layers.all_in(window.window_handle().window_id()) {
+        let mut target = record.return_focus.borrow_mut();
+        let focus = target.handle();
+        if focus.is_some_and(|focus| part.contains(&focus, window)) {
+            target.focus = Some(next.downgrade());
+        }
+    }
+}
+
 impl Record {
     /// Whether focus is inside. Its own handles count also before a frame has drawn them.
     pub(super) fn holds(&self, focus: &FocusHandle, window: &Window) -> bool {
@@ -77,7 +104,7 @@ impl Record {
                     .handle()
                     .is_some_and(|focus| self.holds(&focus, window));
             if is_inside {
-                *target = to.clone();
+                target.redirect(to);
             }
         }
     }
@@ -118,13 +145,51 @@ impl Layer {
         self
     }
 
-    /// Returns focus to where it was before opening, unless the user has moved it elsewhere.
+    /// Returns focus to where it was before opening, unless the user has moved it elsewhere. While
+    /// another surface is owed the keyboard, that one returns it instead.
     pub fn restore_focus(&self, window: &mut Window, cx: &mut App) {
-        let previous = self.record.return_focus.take();
-        self.record.redirect_to(&previous, window, cx);
+        let record = &self.record;
+        let returns = record.return_focus.take();
+        let closed_order = record.closed_order.get();
+        record.redirect_to(&returns, window, cx);
+        let (previous, inherited) = (returns.handle(), returns.inherited);
+        if let Some(previous) = &previous {
+            let shared = ReturnFocus {
+                inherited: inherited.or(Some(closed_order)),
+                ..returns
+            };
+            // Hidden ones too, since they may return.
+            for (order, newer) in cx.global::<Layers>().all_in(self.window_id()) {
+                if order <= closed_order || newer.is_hint() {
+                    continue;
+                }
+                let mut target = newer.return_focus.borrow_mut();
+                let shares = target.inherited.is_some() || newer.key_claim.get() == KeyClaim::List;
+                if target
+                    .handle()
+                    .is_none_or(|focus| shares && focus == *previous)
+                {
+                    target.clone_from(&shared);
+                }
+            }
+        }
         let focused = window.focused(cx);
-        if focused.is_none_or(|focus| self.record.holds(&focus, window)) {
-            previous.apply(window, cx);
+        let unfocused = focused.is_none();
+        if focused.is_some_and(|focus| !record.holds(&focus, window)) {
+            return;
+        }
+        let is_owed = |other: &Rc<Record>| {
+            let is_newer = other.order.get() > Some(closed_order);
+            let takes_keys =
+                other.key_claim.get() == KeyClaim::List || other.kind == LayerKind::Modal;
+            let is_shared = other.return_focus.borrow().inherited == inherited;
+            let had_keys = inherited.is_some() && is_shared && takes_keys;
+            had_keys || unfocused && (is_newer || other.key_claim.get() == KeyClaim::Waiting)
+        };
+        match previous.filter(|_| !surfaces(window, cx).iter().any(is_owed)) {
+            Some(previous) => window.focus(&previous, cx),
+            None if unfocused => {}
+            None => window.blur(cx),
         }
     }
 

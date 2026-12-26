@@ -8,6 +8,7 @@
 //! ```
 
 use crate::{
+    controls::presence::is_closing,
     hooks::floating_bounds,
     layer::{
         Layer, LayerKind, Overlay, extent, floating, overlay_probe, position, rect, watch_escape,
@@ -268,7 +269,8 @@ impl RenderOnce for PopoverAnchor {
             let mark = window
                 .use_keyed_state(key, cx, |_, cx| AnchorMark::new(&state, cx))
                 .entity_id();
-            let visible = visible_part(bounds, window);
+            // In a section that is closing, the panel leaves at once, so it takes no more keys.
+            let visible = visible_part(bounds, window).filter(|_| !is_closing(cx));
             let anchor = Anchor {
                 mark,
                 bounds,
@@ -354,6 +356,12 @@ impl AnchoredPopover {
 
     pub fn viewport_margin(mut self, margin: Pixels) -> Self {
         self.placement.margin = margin.into();
+        self
+    }
+
+    /// Opens on the other side when only that one has room, above or below the anchor.
+    pub fn flips(mut self) -> Self {
+        self.placement.flips = true;
         self
     }
 

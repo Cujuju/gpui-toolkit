@@ -54,8 +54,9 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.editor.replace(range, text, false, None);
-        self.changed(window, cx);
+        self.edit(window, cx, |editor| {
+            editor.replace(range, text, false, None);
+        });
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -65,8 +66,9 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.editor.replace(range, text, true, selection);
-        self.changed(window, cx);
+        self.edit(window, cx, |editor| {
+            editor.replace(range, text, true, selection);
+        });
     }
     fn bounds_for_range(
         &mut self,

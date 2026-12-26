@@ -112,10 +112,8 @@ impl Record {
                 // It has its own target back already.
                 && !newer.return_focus.borrow().is_above(self)
             {
-                newer
-                    .return_focus
-                    .borrow_mut()
-                    .clone_from(&self.return_focus.borrow());
+                let own = self.return_focus.borrow();
+                newer.return_focus.borrow_mut().redirect(&own);
                 newer.pass_on_return();
             }
         }
@@ -130,9 +128,9 @@ impl Record {
                 redirected.push(Redirected {
                     record: Rc::downgrade(record),
                     session: record.session.get(),
-                    target: std::mem::take(&mut *target),
+                    target: target.clone(),
                 });
-                target.clone_from(&self.return_focus.borrow());
+                target.redirect(&self.return_focus.borrow());
             }
         }
         redirected
@@ -233,9 +231,9 @@ fn records(window: &Window, cx: &App) -> Vec<Rc<Record>> {
 
 /// Repeats what opening did for surfaces that are back, oldest first.
 fn finish_return(window: &mut Window, cx: &mut App) {
-    let (back, others): (Vec<_>, Vec<_>) = records(window, cx)
-        .into_iter()
-        .partition(|record| record.stage.get() == Stage::Returning);
+    let open = records(window, cx);
+    let mut back = open.clone();
+    back.retain(|record| record.stage.get() == Stage::Returning);
     if back.is_empty() {
         return;
     }
@@ -246,15 +244,19 @@ fn finish_return(window: &mut Window, cx: &mut App) {
         end_gestures(window, cx);
     }
     let start = window.focused(cx);
-    // Dialogs among `back` take focus after what they cover, as they did when they opened.
+    // Dialogs among `back` take focus after what they cover, as they did when they opened. A list
+    // that its owner opened takes the keys while nothing has focus.
     let covered = |record: &Record| {
-        others.iter().any(|other| {
-            other.kind == LayerKind::Modal
-                && !other.is_hidden()
-                && other.order.get() > record.order.get()
+        let newer = open.iter().filter(|other| other.order > record.order);
+        newer.filter(|other| !other.is_hidden()).any(|other| {
+            if other.kind == LayerKind::Modal {
+                !back.iter().any(|back| Rc::ptr_eq(back, other))
+            } else {
+                start.is_none() && !other.is_hint()
+            }
         })
     };
-    for record in back {
+    for record in &back {
         let Some(released) = record.released.take() else {
             continue;
         };
@@ -266,7 +268,7 @@ fn finish_return(window: &mut Window, cx: &mut App) {
             let Some(newer) = newer else { continue };
             // A surface that returned before this one may have taken its focus back already.
             let mut target = newer.return_focus.borrow_mut();
-            if !target.is_above(&record) && !redirected.target.is_lost(window) {
+            if !target.is_above(record) && !redirected.target.is_lost(window) {
                 *target = redirected.target;
                 drop(target);
                 newer.pass_on_return();
@@ -279,11 +281,11 @@ fn finish_return(window: &mut Window, cx: &mut App) {
             record.first_focus.borrow().clone().or(held)
         } else {
             // The user may have moved on while a popover or menu was hidden.
-            held.filter(|_| left == start && !covered(&record))
+            held.filter(|_| left == start && !covered(record))
         };
         let Some(target) = target else { continue };
         if window.focused(cx).is_some_and(|current| current != target) {
-            let current = ReturnFocus::current(&record, window, cx);
+            let current = ReturnFocus::current(record, window, cx);
             *record.return_focus.borrow_mut() = current;
         }
         window.focus(&target, cx);
@@ -308,6 +310,14 @@ pub(super) fn end_gestures(window: &mut Window, cx: &mut App) {
 }
 
 impl Layer {
+    /// Where focus went when this surface was hidden, if it was inside.
+    pub fn released_to(&self) -> Option<Option<FocusHandle>> {
+        let released = self.record.released.borrow();
+        let released = released.as_ref()?;
+        released.held.as_ref()?;
+        Some(released.left.as_ref().and_then(|focus| focus.upgrade()))
+    }
+
     /// Focuses part of this surface, or waits until a hidden one is shown again.
     pub fn focus(&self, target: &FocusHandle, window: &mut Window, cx: &mut App) {
         if !self.record.is_hidden() {
@@ -351,6 +361,7 @@ impl Layer {
             Stage::Opened => self.record.set_stage(Stage::Drawn),
             Stage::Hidden => {
                 self.record.set_stage(Stage::Returning);
+                self.note_shown(cx);
                 self.record.pointer_moved.set(false);
                 window.defer(cx, finish_return);
             }
