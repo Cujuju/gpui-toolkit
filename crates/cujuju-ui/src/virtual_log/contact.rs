@@ -122,6 +122,8 @@ impl VirtualLog {
         let missed = self.mount.painted.strong_count() == 0;
         if moved {
             self.mount = Mount::new(w, cx);
+            // The last window may close before it runs the frame that scrolling waits for.
+            cx.defer_in(w, |s, w, cx| s.tick(w, cx));
         }
         self.mount.painted = listener;
         if self.contacts.held() && (moved || missed) {

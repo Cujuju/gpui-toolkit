@@ -519,8 +519,21 @@ impl Render for Host {
 
 #[gpui::test]
 fn a_held_log_starts_fresh_in_another_window(cx: &mut TestAppContext) {
+    moves_to_another_window(true, cx);
+}
+
+#[gpui::test]
+fn a_log_still_scrolling_settles_in_another_window(cx: &mut TestAppContext) {
+    moves_to_another_window(false, cx);
+}
+
+fn moves_to_another_window(held: bool, cx: &mut TestAppContext) {
     let mut t = Touch::new(Child::Plain, cx);
     t.pan();
+    if !held {
+        t.send(TouchPhase::Cancelled, 0.);
+    }
+    assert!(t.scrolling());
     let view = t.view.clone();
     // The new window paints the log before the old one drops its listeners.
     let next = t.cx.add_window(move |_, _| Host(view));
@@ -536,7 +549,7 @@ fn a_held_log_starts_fresh_in_another_window(cx: &mut TestAppContext) {
         }
         !log.read_with(cx, |v, _| v.log.is_scrolling())
     };
-    assert!(settled(cx), "still held by the closed window");
+    assert!(settled(cx), "still waiting for the closed window");
     let at = point(px(VIEW / 2.), px(VIEW / 2.));
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     assert!(!settled(cx));
