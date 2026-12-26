@@ -174,9 +174,8 @@ They use disposable bundles, a throwaway release key and local files for GitHub 
 
 On macOS 26.6.2 arm64, the updater reused installed chunks, swapped ad hoc signed Mach-O
 bundles from 1.0.0 to 1.0.1 and relaunched through LaunchServices with the expected path,
-identifier, version and arguments. Plain `open` tried to foreground an exited process
-before LaunchServices finished unregistering it. `open -n` requested a fresh instance,
-including when another copy was still running. Strict codesign verification passed. A missing stage
+identifier, version and arguments. The helper ran `open -n` after the original process exited.
+Strict codesign verification passed. A missing stage
 left 1.0.0 in place. A fixture-local `mv` forced the final rename to fail after the original
 was set aside. The swap script restored 1.0.0. Both cases relaunched the original signed app.
 
@@ -184,7 +183,8 @@ Checks rejected a modified stage, manual replacement while running, mismatched b
 version or identifier, wrong signing context and altered manifest version. Unbundled,
 unwritable and simulated `/AppTranslocation/` paths were refused. Gatekeeper rejected
 the ad hoc bundles (`spctl --assess --type exec` exited 3). Developer ID signing,
-notarized acceptance and actual OS translocation remain open in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
+notarized acceptance, actual OS translocation, Windows UAC and NSIS checks, and the
+Linux AppImage update remain open in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
 
 ## [8. Verification](https://github.com/Cujuju/gpui-toolkit/issues/9)
 
