@@ -1,56 +1,19 @@
 //! Mount one entity per log. Subscribe to PageRequest and RowMenu on that entity.
+mod contact;
 mod draw;
 use crate::hooks::{AfterFrame, Hotkey};
 pub use cujuju_core::virtual_log::*;
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, Global, HitboxBehavior, KeyDownEvent,
-    MouseButton, Role, ScrollEvent, ScrollSource, TouchPhase, Window, canvas, div, prelude::*,
+    AnyElement, App, Context, EventEmitter, FocusHandle, HitboxBehavior, KeyDownEvent, MouseButton,
+    Role, ScrollEvent, Window, canvas, div, prelude::*,
 };
-use std::rc::{Rc, Weak};
+use std::rc::Weak;
 
 pub struct RowMenu(pub String);
 impl EventEmitter<RowMenu> for VirtualLog {}
 impl EventEmitter<PageRequest> for VirtualLog {}
 
-type Listener = dyn Fn(&Contact, &mut Window, &mut App);
 type Renderer = dyn Fn(&str, &mut Window, &mut App) -> AnyElement;
-
-enum Contact {
-    /// The left button went down on the log.
-    Mouse,
-    Lift,
-    /// The mouse moved with no button held.
-    Idle,
-    Pan(bool),
-}
-
-#[derive(Clone, Copy, Default)]
-struct Contacts {
-    mouse: bool,
-    touch: bool,
-}
-
-impl Contacts {
-    fn held(self) -> bool {
-        self.mouse || self.touch
-    }
-}
-
-/// Set while GPUI delivers a tap as a left press and release, which say nothing about the mouse.
-/// Every log shares it, because a row can hide the press from the logs after its own.
-struct Tapping(bool);
-impl Global for Tapping {}
-
-impl Tapping {
-    fn start(cx: &mut App) {
-        cx.set_global(Self(true));
-        cx.defer(|cx| cx.set_global(Self(false)));
-    }
-
-    fn active(cx: &App) -> bool {
-        cx.try_global::<Self>().is_some_and(|tapping| tapping.0)
-    }
-}
 
 pub struct VirtualLog {
     pub log: Log,
@@ -60,9 +23,9 @@ pub struct VirtualLog {
     focus: FocusHandle,
     current: Option<String>,
     frame: AfterFrame,
-    contacts: Contacts,
-    /// Held by the mouse listeners of the last frame that painted the log.
-    listening: Option<Weak<Listener>>,
+    contacts: contact::Contacts,
+    /// Alive while the listeners of the last frame that painted the log are.
+    listening: Option<Weak<()>>,
 }
 
 impl VirtualLog {
@@ -90,7 +53,7 @@ impl VirtualLog {
             focus: cx.focus_handle().tab_stop(true),
             current: None,
             frame: AfterFrame::default(),
-            contacts: Contacts::default(),
+            contacts: Default::default(),
             listening: None,
         }
     }
@@ -120,39 +83,6 @@ impl VirtualLog {
             })
             .ok();
         });
-    }
-
-    fn contact(&mut self, change: &Contact, w: &mut Window, cx: &mut Context<Self>) {
-        let mut next = self.contacts;
-        match change {
-            Contact::Mouse | Contact::Lift if Tapping::active(cx) => {}
-            Contact::Mouse => next.mouse = true,
-            Contact::Lift => next.mouse = false,
-            Contact::Idle => next.mouse = false,
-            Contact::Pan(down) => next.touch = *down,
-        }
-        self.set_contacts(next, w, cx);
-    }
-
-    fn release(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.set_contacts(Contacts::default(), w, cx);
-    }
-
-    fn set_contacts(&mut self, next: Contacts, w: &mut Window, cx: &mut Context<Self>) {
-        let (was, held) = (self.contacts.held(), next.held());
-        self.contacts = next;
-        if was != held {
-            self.log.pointer(held, cx.background_executor().now());
-            self.tick(w, cx);
-        }
-    }
-
-    /// GPUI drops the old listeners after a frame without the log, so a release can go unseen.
-    fn listen(&mut self, listener: &Rc<Listener>, w: &mut Window, cx: &mut Context<Self>) {
-        let last = self.listening.replace(Rc::downgrade(listener));
-        if self.contacts.held() && last.is_none_or(|last| last.strong_count() == 0) {
-            cx.defer_in(w, |s, w, cx| s.release(w, cx));
-        }
     }
 
     fn scroll(&mut self, delta: f64, w: &mut Window, cx: &mut Context<Self>) {
@@ -216,7 +146,6 @@ impl Render for VirtualLog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.weak_entity();
         let view = weak.clone();
-        let contact = cx.listener(Self::contact);
         div()
             .id("log")
             .role(Role::ListBox)
@@ -232,10 +161,7 @@ impl Render for VirtualLog {
                 s.scroll(f32::from(dy).into(), w, cx);
                 cx.stop_propagation();
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|s, _, w, cx| s.contact(&Contact::Mouse, w, cx)),
-            )
+            .on_mouse_down(MouseButton::Left, cx.listener(|s, _, w, cx| s.press(w, cx)))
             .on_key_down(cx.listener(Self::keys))
             .child(
                 canvas(
@@ -247,42 +173,7 @@ impl Render for VirtualLog {
                         (hitbox, rows)
                     },
                     move |_, (hitbox, rows), w, cx| {
-                        let contact: Rc<Listener> = Rc::new(contact);
-                        view.update(cx, |s, cx| s.listen(&contact, w, cx)).ok();
-                        // Listen before the rows, so none of them can stop a release first.
-                        w.on_mouse_event(|_: &gpui::MouseDownEvent, phase, w, cx| {
-                            if phase.capture() && w.last_input_was_touch() {
-                                Tapping::start(cx)
-                            }
-                        });
-                        let lift = contact.clone();
-                        w.on_mouse_event(move |e: &gpui::MouseUpEvent, phase, w, cx| {
-                            if phase.capture() && e.button == MouseButton::Left {
-                                lift(&Contact::Lift, w, cx)
-                            }
-                        });
-                        let idle = contact.clone();
-                        w.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, w, cx| {
-                            if phase.capture() && e.pressed_button.is_none() {
-                                idle(&Contact::Idle, w, cx)
-                            }
-                        });
-                        // GPUI reports no end for a touch cancelled before it pans, so contact starts
-                        // with the pan. Capture sees its end even if a child consumes the scroll.
-                        w.on_mouse_event(move |e: &ScrollEvent, phase, w, cx| {
-                            if !phase.capture() || e.source != ScrollSource::Touch {
-                                return;
-                            }
-                            match e.touch_phase {
-                                TouchPhase::Started if hitbox.should_handle_scroll(w) => {
-                                    contact(&Contact::Pan(true), w, cx)
-                                }
-                                TouchPhase::Ended | TouchPhase::Cancelled => {
-                                    contact(&Contact::Pan(false), w, cx)
-                                }
-                                _ => {}
-                            }
-                        });
+                        contact::listen(view, hitbox, w, cx);
                         for mut row in rows {
                             row.paint(w, cx);
                         }

@@ -462,14 +462,11 @@ fn a_captured_tap_does_not_hide_the_mouse_release(cx: &mut TestAppContext) {
     t.cx.simulate_mouse_down(held, MouseButton::Left, Modifiers::none());
     t.send(TouchPhase::Started, 0.);
     t.send(TouchPhase::Ended, 0.);
-    // The second log listens after the first log's rows, so let this release through.
-    pair.update(t.cx, |p, cx| {
-        p.first = Slot::Unmounted;
-        cx.notify();
-    });
-    t.cx.run_until_parked();
+    t.rest();
     assert!(second.read_with(t.cx, |v, _| v.log.is_scrolling()));
-    t.cx.simulate_mouse_up(held, MouseButton::Left, Modifiers::none());
+    // The first log's rows stop this release before the second log's own listeners.
+    let first = point(px(t.x), px(VIEW / 2.));
+    t.cx.simulate_mouse_up(first, MouseButton::Left, Modifiers::none());
     t.rest();
     assert!(!second.read_with(t.cx, |v, _| v.log.is_scrolling()));
 }
@@ -494,4 +491,16 @@ fn a_captured_tap_does_not_release_the_mouse(cx: &mut TestAppContext) {
     t.cx.simulate_mouse_up(held, MouseButton::Left, Modifiers::none());
     t.rest();
     assert!(!second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+}
+
+#[gpui::test]
+fn a_captured_pan_end_reaches_the_other_log(cx: &mut TestAppContext) {
+    let (mut t, pair) = Touch::pair(Child::CapturesReleases, cx);
+    t.x = VIEW * 3. / 4.;
+    t.view = pair.read_with(t.cx, |p, _| p.logs[1].clone());
+    t.pan();
+    assert!(t.scrolling());
+    t.send(TouchPhase::Cancelled, 0.);
+    t.rest();
+    assert!(!t.scrolling());
 }
