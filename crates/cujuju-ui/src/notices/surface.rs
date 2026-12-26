@@ -296,10 +296,21 @@ impl NoticeCenter {
                 }
                 match self.card(item, t, w, cx) {
                     Some(card) => card,
-                    // Keep the panel, so its empty area ends any hover.
                     None => {
-                        ids.clear();
-                        div().into_any_element()
+                        // Without a panel nothing reports that the pointer left it.
+                        w.defer(cx, move |_, cx| {
+                            weak.update(cx, |s, cx| {
+                                let left = s.hovered.remove(&(panel, handle, native));
+                                let resized = native
+                                    && s.owns(handle, true)
+                                    && s.native.as_mut().is_some_and(|w| w.measure_empty(panel));
+                                if left || resized {
+                                    s.refresh(cx);
+                                }
+                            })
+                            .ok();
+                        });
+                        return None;
                     }
                 }
             }
@@ -323,10 +334,7 @@ impl NoticeCenter {
             }
             _ => return None,
         };
-        let weak = cx.weak_entity();
-        let handle = w.window_handle();
-        let native = self.native.is_some();
-        div()
+        let root = div()
             .id(format!("panel-{panel:?}"))
             .flex_none()
             .w_full()
@@ -377,8 +385,8 @@ impl NoticeCenter {
                 )
                 .absolute()
                 .inset_0(),
-            )
-            .into_any_element()
+            );
+        Some(root.into_any_element())
     }
 
     pub(super) fn stack(

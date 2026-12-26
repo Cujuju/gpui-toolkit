@@ -147,7 +147,7 @@ impl Render for Popup {
                 }
                 let content = if panel == Panel::Stack {
                     let top = s.native.as_ref().unwrap().top;
-                    s.stack(top, w, cx).size_full().into_any_element()
+                    Some(s.stack(top, w, cx).size_full().into_any_element())
                 } else {
                     s.panel(panel, w, cx)
                 };
@@ -156,7 +156,7 @@ impl Render for Popup {
                     .flex()
                     .flex_col()
                     .child(s.presence(true, cx))
-                    .child(content)
+                    .children(content)
                     .into_any_element()
             })
             .unwrap_or_else(|_| div().into_any_element())
