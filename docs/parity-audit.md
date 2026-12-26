@@ -72,8 +72,10 @@ That stays open in [#55](https://github.com/Cujuju/gpui-toolkit/issues/55). The 
 until they are checked again on main.
 
 Phase 2 has moved to 6ead0ec. Its source and tests address the touch, empty `extra` and submenu
-entries. The tooltip's tab stop and description remain in [#58](https://github.com/Cujuju/gpui-toolkit/issues/58). A held key can still
-confirm a failed dialog again or act on a reopened one ([#57](https://github.com/Cujuju/gpui-toolkit/issues/57)).
+entries. The tooltip's tab stop and description remain in [#58](https://github.com/Cujuju/gpui-toolkit/issues/58). At that
+revision a held key could confirm a failed dialog again or act on a reopened one
+([#57](https://github.com/Cujuju/gpui-toolkit/issues/57)). A fix is on that branch in 4774667 and is
+not checked here yet.
 
 | Package | Phase | Possible gaps |
 | --- | --- | --- |
@@ -250,7 +252,7 @@ Review of the combined code found two more defects, which came from #53:
   and a closing stack.
 - **Popups could close and reopen without end.** This happened when a custom card switched between
   content and nothing on every render, because the center's own hover and size updates checked
-  closed cards again. Now only host and queue changes do.
+  closed cards again. Now only host and queue changes do, and `warm` after windows were lost.
 
 One limit remains: content that depends on the window's height is not supported, because a popup
 takes its height from the content. `Renderer` documents this.

@@ -147,6 +147,7 @@ impl NoticeCenter {
             morph: Default::default(),
         }
     }
+    /// Observers are not told when the pointer pauses the queue over a native popup.
     pub fn queue(&self) -> &Queue {
         &self.queue
     }
@@ -209,8 +210,14 @@ impl NoticeCenter {
 
     /// Refreshes after a change the center caused by painting or measuring its own panels.
     fn update_own(&mut self, cx: &mut Context<Self>) {
+        let notices = self.queue.items().len();
         self.update_state(cx);
-        self.repaint(cx);
+        if self.queue.items().len() == notices {
+            self.repaint(cx);
+        } else {
+            // A notice expired, which may uncover a closed card.
+            cx.notify();
+        }
     }
 
     fn repaint(&self, cx: &mut Context<Self>) {

@@ -1337,3 +1337,85 @@ fn native_card_restored_while_its_stack_closes_comes_back(cx: &mut TestAppContex
     assert!(stacked.get());
     assert_eq!(cx.read(|cx| cx.windows().len()), 2);
 }
+
+/// Shows a sticky card and closes it by taking its content away. The cell gives it back.
+fn show_closed(center: &Entity<NoticeCenter>, cx: &mut TestAppContext) -> Rc<Cell<bool>> {
+    let ready = Rc::new(Cell::new(true));
+    let shown = ready.clone();
+    center.update(cx, |s, cx| {
+        let render = move |_: &mut Window, _: &mut App| {
+            (shown.get()).then(|| div().h(px(22.)).into_any_element())
+        };
+        _ = show_custom(s, "closed", render, cx);
+    });
+    cx.run_until_parked();
+    ready.set(false);
+    center.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    ready
+}
+
+fn has_card(center: &Entity<NoticeCenter>, id: u64, cx: &TestAppContext) -> bool {
+    center.read_with(cx, |s, _| {
+        let windows = s.native.as_ref().unwrap();
+        windows.slot_bounds(surface::Panel::Card(id)).is_some()
+    })
+}
+
+#[gpui::test]
+fn native_card_uncovered_by_an_expiry_comes_back(cx: &mut TestAppContext) {
+    let center = cx.new(NoticeCenter::new);
+    center.update(cx, |s, cx| {
+        s.native = Some(Default::default());
+        let config = Config {
+            tray_visible: 1,
+            ..Default::default()
+        };
+        s.configure(config, cx);
+    });
+    let ready = show_closed(&center, cx);
+    center.update(cx, |s, cx| _ = s.show(input(), cx));
+    cx.run_until_parked();
+    ready.set(true);
+    center.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(!has_card(&center, 1, cx));
+    center.update(cx, |s, cx| s.withdraw(Withdraw::Id(2), cx));
+    // The exit ends at once, and handling the pointer finds that before the next paint does.
+    center.update(cx, |s, cx| {
+        cx.set_reduce_motion(true);
+        s.update_own(cx);
+    });
+    cx.run_until_parked();
+    assert!(has_card(&center, 1, cx));
+}
+
+#[gpui::test]
+fn native_card_ready_while_windows_are_lost_comes_back(cx: &mut TestAppContext) {
+    let center = cx.new(NoticeCenter::new);
+    center.update(cx, |s, cx| {
+        s.native = Some(Default::default());
+        let config = Config {
+            reduced_motion: true,
+            ..Default::default()
+        };
+        s.configure(config, cx);
+    });
+    let ready = show_closed(&center, cx);
+    center.update(cx, |s, cx| _ = s.show(input(), cx));
+    cx.run_until_parked();
+    let popup = cx.read(|cx| cx.windows()[0]);
+    popup.update(cx, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+    ready.set(true);
+    center.update(cx, |s, cx| {
+        assert!(s.native.as_ref().unwrap().lost);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!has_card(&center, 1, cx));
+    center.update(cx, |s, cx| s.withdraw(Withdraw::Id(2), cx));
+    center.update(cx, |s, cx| s.warm(cx));
+    cx.run_until_parked();
+    assert!(has_card(&center, 1, cx));
+}

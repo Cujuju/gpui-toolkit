@@ -186,6 +186,8 @@ impl NoticeCenter {
             w.warm = true;
             w.lost = false;
             self.sync_windows(cx);
+            // Notifications while the windows were lost checked nothing.
+            self.probe_empty(cx);
         }
     }
     pub(super) fn owns(&self, handle: AnyWindowHandle, native: bool) -> bool {
