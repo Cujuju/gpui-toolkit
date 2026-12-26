@@ -1,6 +1,7 @@
 //! A modal confirmation for actions that destroy data or cannot be undone.
 
 use crate::{
+    hooks::claim_space,
     layer::{
         Layer, LayerKind, Overlay, Page, current_press, floating, is_activation, is_bound,
         mark_page, marks_repeats, overlay_probe, watch_escape, watch_keys, watch_release,
@@ -141,8 +142,10 @@ fn is_system_shortcut(keystroke: &Keystroke) -> bool {
 ///
 /// While it is in front, key bindings, `on_key_down`, `on_key_up` and pointer listeners of the
 /// page do not run. GPUI has no way to hold back capture listeners, such as `capture_key_down`
-/// on the root view or `Window::on_mouse_event`. Those must check `is_shown` themselves. They see
-/// Enter and Space before the buttons do, so stopping those keys there keeps a button from acting.
+/// on the root view or `Window::on_mouse_event`. Those must do nothing while `is_shown`, and key
+/// listeners also after `Window::default_prevented`: GPUI still calls the outermost one for a key
+/// that has already closed the dialog. They see other presses of Enter and Space before the buttons
+/// do, so stopping those keys there keeps a button from acting.
 pub struct AlertDialog {
     layer: Layer,
     options: AlertDialogOptions,
@@ -482,6 +485,10 @@ impl AlertDialog {
                 cx.stop_propagation();
             }
             return;
+        }
+        if keystroke.key == "space" {
+            // The dialog may close before the page hears of the key.
+            claim_space(window, cx);
         }
         let dialog = this.read(cx);
         match keystroke.key.as_str() {

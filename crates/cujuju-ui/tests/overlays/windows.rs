@@ -287,6 +287,85 @@ fn a_dialog_ends_only_drags_of_its_own_window(cx: &mut TestAppContext) {
     }
 }
 
+/// The dialog could not end the drag as it opened, since another window was in use.
+#[gpui::test]
+fn a_drag_does_not_outlive_a_dialog_through_a_window_switch(cx: &mut TestAppContext) {
+    for is_asked in [true, false] {
+        let mut cx = cx.new_app();
+        let (_, _, other) = host(&mut cx, |_, _| (), |_, _, _| div().size_full());
+        let mut first = other.clone();
+        let ((dialog, log), _, own) = host(
+            &mut first,
+            |window, cx| (cx.new(|cx| AlertDialog::new(window, cx)), Log::default()),
+            |(dialog, log), _, _| {
+                let log = log.clone();
+                let target = place(200., 200., 100., 100.);
+                let target = target.on_drop(move |_: &(), _, _| note(&log, "dropped"));
+                let page = div().size_full().child(source()).child(target);
+                page.child(dialog.clone())
+            },
+        );
+        press_source(own);
+        own.simulate_mouse_move(at(70., 70.), LEFT, Modifiers::default());
+        come_back(other);
+        if is_asked {
+            ask(&dialog, &Log::default(), own);
+        }
+        assert!(is_dragging(own), "the window in use keeps its drag");
+        come_back(own);
+        assert_eq!(is_dragging(own), !is_asked);
+        if is_asked {
+            own.press("escape");
+            assert!(!own.shows(CONFIRM));
+        }
+        own.simulate_mouse_move(at(250., 250.), LEFT, Modifiers::default());
+        own.simulate_mouse_up(at(250., 250.), MouseButton::Left, Modifiers::default());
+        own.run_until_parked();
+        assert_eq!(taken(&log).len(), usize::from(!is_asked));
+    }
+}
+
+/// What the docs of `AlertDialog` tell hosts to check. With a binding the dialog has closed first.
+#[gpui::test]
+fn a_page_listener_can_tell_that_a_dialog_took_the_key(cx: &mut TestAppContext) {
+    for key in ["enter", "space"] {
+        for is_bound in [false, true] {
+            let mut cx = cx.new_app();
+            track(is_bound.then_some(key), &mut cx);
+            let ((dialog, page, log), _, cx) = host(
+                &mut cx,
+                |window, cx| {
+                    let dialog = cx.new(|cx| AlertDialog::new(window, cx));
+                    (dialog, cx.focus_handle(), Log::default())
+                },
+                |(dialog, page, log), _, _| {
+                    let (shown, log) = (dialog.clone(), log.clone());
+                    let root = div()
+                        .size_full()
+                        .capture_key_down(move |event, window, cx| {
+                            let is_taken = window.default_prevented() || shown.read(cx).is_shown();
+                            if event.keystroke.key != "tab" && !is_taken {
+                                note(&log, "page");
+                            }
+                        });
+                    let page = div().size(px(20.)).track_focus(page);
+                    track_held_space(root.child(page).child(dialog.clone()))
+                },
+            );
+            cx.move_focus(&page);
+            ask(&dialog, &log, cx);
+            cx.press("tab");
+            key_down(key, false, cx);
+            assert_eq!(taken(&log), ["confirmed"], "{key} {is_bound}");
+            key_up(key, cx);
+            if !is_bound {
+                key_down(key, false, cx);
+                assert_eq!(taken(&log), ["page"], "{key}");
+            }
+        }
+    }
+}
+
 /// Moves a surface while a touch that began on the page of its new window goes on.
 fn touch_across(
     view: AnyView,

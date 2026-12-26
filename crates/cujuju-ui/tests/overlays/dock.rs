@@ -4,12 +4,12 @@ use crate::*;
 use cujuju_ui::{
     alert_dialog::{AlertDialog, AlertDialogOptions, Confirm},
     dock::{Dock, DockLook, DockPanel},
-    hooks::track_held_space,
+    hooks::{track_activation_keys, track_held_space},
     popover::{PopoverState, anchored_popover, popover_anchor},
     tooltip::kv_tooltip,
 };
 use cujuju_workspace::dock::{DockOptions, OpenPolicy, Orientation, PanelSpec, RailOverflow};
-use gpui::{EmptyView, MouseButton};
+use gpui::{EmptyView, KeyBinding, MouseButton};
 
 const PANELS: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
 const BUTTON: &str = "activator-b";
@@ -157,6 +157,58 @@ fn the_space_that_answers_a_dialog_does_not_pan_while_down(cx: &mut TestAppConte
     assert!(!dialog_is_open(&page, cx));
     cx.hover(BUTTON);
     assert_eq!(pan(&page, cx), 0.);
+}
+
+gpui::actions!(dock_tests, [PageSpace]);
+
+/// The dialog has closed before the page hears of the key, or of its repeats.
+#[gpui::test]
+fn space_belongs_to_the_dialog_it_answered_until_its_release(cx: &mut TestAppContext) {
+    for (is_bound, repeat) in [
+        (true, None),
+        // X11 does not mark repeats.
+        (false, Some(false)),
+        (false, Some(true)),
+    ] {
+        let case = format!("bound: {is_bound}, repeat marked: {repeat:?}");
+        let mut cx = cx.new_app();
+        cx.update(|cx| {
+            track_activation_keys(cx);
+            cx.bind_keys(is_bound.then(|| KeyBinding::new("space", PageSpace, None)));
+        });
+        let (page, cx) = page(&mut cx);
+        open_dialog(&page, cx);
+        crate::keys::key_down("space", false, cx);
+        assert!(!dialog_is_open(&page, cx), "{case}");
+        if let Some(is_held) = repeat {
+            crate::keys::key_down("space", is_held, cx);
+        }
+        cx.hover(BUTTON);
+        assert_eq!(pan(&page, cx), 0., "{case}");
+    }
+}
+
+#[gpui::test]
+fn space_pans_again_after_it_answered_a_dialog(cx: &mut TestAppContext) {
+    for leaves_window in [false, true] {
+        let mut cx = cx.new_app();
+        let (page, cx) = page(&mut cx);
+        open_dialog(&page, cx);
+        crate::keys::key_down("space", false, cx);
+        assert!(!dialog_is_open(&page, cx));
+        if leaves_window {
+            // The release goes to another app.
+            cx.deactivate_window();
+            cx.run_until_parked();
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+        } else {
+            space_up(cx);
+        }
+        crate::keys::key_down("space", false, cx);
+        cx.hover(BUTTON);
+        assert_eq!(pan(&page, cx), -40., "left the window: {leaves_window}");
+    }
 }
 
 #[gpui::test]

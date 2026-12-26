@@ -5,6 +5,7 @@
 
 use super::{
     Layer, LayerKind, Layers, ModalOpened, Record, focus::ReturnFocus, lose_sight_of_keys,
+    watch_window,
 };
 use gpui::{App, AsyncWindowContext, FocusHandle, GlobalElementId, WeakFocusHandle, Window};
 use std::rc::{Rc, Weak};
@@ -292,6 +293,8 @@ fn finish_return(window: &mut Window, cx: &mut App) {
 
 /// Ends drags and other gestures, which must not go on beneath a dialog.
 pub(super) fn end_gestures(window: &mut Window, cx: &mut App) {
+    // Ends the drag later if this window is not in use now.
+    watch_window(window, cx);
     cx.set_global(ModalOpened);
     window.release_pointer();
     // GPUI has one drag for the whole app. It belongs to the window in use.

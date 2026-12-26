@@ -1,6 +1,6 @@
 //! Follows Enter and Space, so that one press never acts twice.
 
-use super::{Layers, Record};
+use super::{Layers, Record, modal_open, presence::end_gestures};
 use cujuju_core::overlay::{HeldKeys, KeyPress};
 use gpui::{App, AppContext, Context, Entity, KeystrokeEvent, Subscription, Window, WindowId};
 use std::collections::HashMap;
@@ -34,6 +34,10 @@ impl WindowWatch {
                 doubt_keys(cx);
             }
             this.was_left = !is_active;
+            // A dialog that opened while another window was in use has left its drag alone.
+            if is_active && modal_open(window, cx) {
+                end_gestures(window, cx);
+            }
         });
         let closed = cx.on_window_closed(move |cx, closed| {
             if closed == id {

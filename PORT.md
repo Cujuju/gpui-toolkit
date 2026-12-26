@@ -34,7 +34,7 @@ Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolki
 - [x] `anchored-popover`: eight placements, centering, side anchors, clamping, reserved edges and anchor exclusion. [Popover](crates/cujuju-ui/src/popover.rs), [placement tests](crates/cujuju-core/src/overlay/placement.rs) and [GPUI tests](crates/cujuju-ui/tests/overlays/popover.rs)
 - [x] `anchored-popover`: nested ownership, Escape in opening order, children closing with their parent, dismissal veto, focus return, one shown callback per opening, and hiding while the anchor is clipped or removed. [Popover](crates/cujuju-ui/src/popover.rs), [layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/popover.rs)
 - [x] `alert-dialog`: Cancel focus, focus containment and return, stacked dialogs, accessible name and description. [Dialog](crates/cujuju-ui/src/alert_dialog.rs) and [tests](crates/cujuju-ui/tests/overlays/dialog.rs)
-- [x] `alert-dialog`: page key bindings, key and pointer listeners and running drags, by mouse or touch, stop while it is open. A drag pressed before cannot start beneath it, even if its release was missed, and a dialog that moves into a window ends the drags there. Drags in another window go on. Page keys also stay off while a popover without focus lies over the dialog. Window shortcuts such as Alt+F4 still work. [Dialog](crates/cujuju-ui/src/alert_dialog.rs), [tests](crates/cujuju-ui/tests/overlays/dialog.rs), [key tests](crates/cujuju-ui/tests/overlays/keys.rs), [touch tests](crates/cujuju-ui/tests/overlays/touch.rs) and [window tests](crates/cujuju-ui/tests/overlays/windows.rs)
+- [x] `alert-dialog`: page key bindings, key and pointer listeners and running drags, by mouse or touch, stop while it is open. A drag pressed before cannot start beneath it, even if its release was missed, and a dialog that moves into a window ends the drags there. Drags in another window go on until the window with the dialog is in use again. Page keys also stay off while a popover without focus lies over the dialog. Window shortcuts such as Alt+F4 still work. [Dialog](crates/cujuju-ui/src/alert_dialog.rs), [tests](crates/cujuju-ui/tests/overlays/dialog.rs), [key tests](crates/cujuju-ui/tests/overlays/keys.rs), [touch tests](crates/cujuju-ui/tests/overlays/touch.rs) and [window tests](crates/cujuju-ui/tests/overlays/windows.rs)
 - [x] `alert-dialog`: Enter and Space act once per physical press. Each key is followed on its own ([#57](https://github.com/Cujuju/gpui-toolkit/issues/57)), so one held since an earlier opening, another dialog, a covering surface, a failed attempt, the page or another window or app does nothing until it is released, also in a dialog created later. [Held keys](crates/cujuju-core/src/overlay/keys.rs), [window watch](crates/cujuju-ui/src/layer/keys.rs), [dialog](crates/cujuju-ui/src/alert_dialog.rs), [key tests](crates/cujuju-ui/tests/overlays/keys.rs) and [window tests](crates/cujuju-ui/tests/overlays/windows.rs)
 - [x] `alert-dialog` by touch ([#52](https://github.com/Cujuju/gpui-toolkit/issues/52)): a tap counts only if the touch began on that button in the same opening, while the button could act, and the dialog has stayed on screen in that window since. Dialog text still scrolls by touch. [Touch start](crates/cujuju-ui/src/layer.rs) and [touch tests](crates/cujuju-ui/tests/overlays/touch.rs)
 - [x] `alert-dialog`: pending, failed and retried confirmation, and results that arrive after closing. [Dialog](crates/cujuju-ui/src/alert_dialog.rs) and [tests](crates/cujuju-ui/tests/overlays/dialog.rs)
@@ -81,8 +81,9 @@ deferred content, a press between those two frames still follows the old order, 
 is on screen lets nothing through.
 
 If a page element with a click or drag listener is pressed before a dialog opens and the release never
-reaches the window, its `on_hover` stays true beneath the dialog until the next click. GPUI has no
-way to cancel that press. This is tracked in [#61](https://github.com/Cujuju/gpui-toolkit/issues/61).
+reaches the window, its `on_hover` stays true beneath the dialog until the next click. If the
+pointer first moves after the dialog closed, that press can also start its drag. GPUI has no way to
+cancel it. This is tracked in [#61](https://github.com/Cujuju/gpui-toolkit/issues/61).
 
 A tooltip trigger takes keyboard focus only with `.focusable()`, because GPUI does not report
 whether its content already has a tab stop. For the same reason the rows are described on the
@@ -98,7 +99,8 @@ platform to mark repeats. X11 does not, and a page binding for the key would run
 two cases the dialog ignores the key once, until it sees a release. If the key went down before the
 app started and nothing has cast doubt on it, those two cases have no sign of it, so its first repeat
 acts. Elsewhere the platform's mark stops it. A dialog reads that mark in a key listener, so capture
-listeners around it see Enter and Space first and can stop them. A run of the Surfaces page of
+listeners around it see Enter and Space first and can stop them. Space that answered a dialog pans
+nothing until it is released. If X11 loses that release, the next press does not pan either. A run of the Surfaces page of
 `0a9c5a3` on Debian X11 (`Xvfb`, openbox) held each key while a dialog closed and reopened. More than
 50 repeats on either button did nothing, the next press acted once, and no first press was lost. X11
 with a page binding, and Wayland, were not run. GPUI 0.3.0 sends no touch events on
@@ -106,8 +108,9 @@ desktop, so touch is tested through its test platform only.
 
 GPUI does not report whether the system accepted a blur request, so hosts should let users
 turn it off. It also cannot hold back capture listeners, such as `capture_key_down` on a root
-view, while a dialog is open. Those must check `AlertDialog::is_shown`. The submenu search
-field has no placeholder yet. It can use the one phase 4 adds to the shared text input.
+view, while a dialog is open. Those must do nothing while `AlertDialog::is_shown`. Key listeners must
+also do nothing after `Window::default_prevented`, because GPUI calls the outermost one even for a
+key that has already closed the dialog. The submenu search field has no placeholder yet. It can use the one phase 4 adds to the shared text input.
 
 ## [3. Workspace](https://github.com/Cujuju/gpui-toolkit/issues/4)
 
