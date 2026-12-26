@@ -80,6 +80,10 @@ open, a frame that reuses one of them is drawn once more without reuse. If the v
 deferred content, a press between those two frames still follows the old order, but a dialog that
 is on screen lets nothing through.
 
+If a page element with a click or drag listener is pressed before a dialog opens and the release never
+reaches the window, its `on_hover` stays true beneath the dialog until the next click. GPUI has no
+way to cancel that press. This is tracked in [#61](https://github.com/Cujuju/gpui-toolkit/issues/61).
+
 A tooltip trigger takes keyboard focus only with `.focusable()`, because GPUI does not report
 whether its content already has a tab stop. For the same reason the rows are described on the
 trigger group, not the control inside it. Hosts add `describe_entries` to the control's own

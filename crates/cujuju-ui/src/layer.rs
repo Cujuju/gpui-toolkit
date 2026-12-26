@@ -899,8 +899,8 @@ fn stop_at_modal(window: &mut Window) {
             }
         });
     }
-    // GPUI starts a drag that was pressed earlier on any move, even once the button is up. It ends
-    // hovering in each frame, so that needs no move.
+    // GPUI starts a drag that was pressed earlier on any move, even once the button is up. Hovering
+    // ends in each frame instead, or while a press is pending, at the next click.
     stop::<MouseMoveEvent>(window);
     stop::<MouseDownEvent>(window);
     stop::<MouseUpEvent>(window);
