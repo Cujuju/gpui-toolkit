@@ -66,6 +66,11 @@ This compares source code only. No test was run and no gap below was reproduced.
 9bae8b8 and phase 4 at 2005fee, which builds on 8c0dae8. Check changed files again once both
 are on main. Packages with no entry had only smaller API differences or GPUI limits.
 
+Phase 4 has since moved to dea3be7. Its source and tests now address every phase 4 entry below
+except the order of chip labels in some languages. Swedish, for example, sorts å, ä and ö after z.
+That stays open in [#55](https://github.com/Cujuju/gpui-toolkit/issues/55). The entries stay
+until they are checked again on main.
+
 | Package | Phase | Possible gaps |
 | --- | --- | --- |
 | kv-tooltip | 2 | Plain text is not a tab stop unless the host asks. The description is on the wrapper, not the focused control. An `extra` that renders nothing still opens a panel. Offsets and widths are fixed. |
@@ -82,7 +87,7 @@ are on main. Packages with no entry had only smaller API differences or GPUI lim
 | select-flyout | 4 | |
 | editable-list-row | 4 | Rename and Delete have no visible tooltip. The row menu opens only from a right click. |
 | editable-list-flyout | 4 | The host must decline dismissal itself while its own layer is open. It opens only below the start or end. |
-| chip-flyout | 4 | Sorting ignores the locale. The search field keeps its first accessible name. |
+| chip-flyout | 4 | Sorting ignores the locale ([#55](https://github.com/Cujuju/gpui-toolkit/issues/55)). The search field keeps its first accessible name. |
 | pill-number-picker | 4 | The open anchor has no "Confirm" hint. The editor keeps its first accessible name. No gap option. |
 | pill-date-picker | 4 | A valid date cannot show unknown days. A custom row keeps the default accessible name. No gap option. |
 
