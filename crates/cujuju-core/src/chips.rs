@@ -1,9 +1,9 @@
 //! Ordering, grouping and searching of chip options.
 
 use crate::{TriState, TriStateSelection};
-use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
+use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences, options::CollatorOptions};
+use icu_locale_core::Locale;
 use std::{
-    cmp::Ordering,
     collections::{HashMap, HashSet},
     sync::LazyLock,
 };
@@ -69,22 +69,45 @@ pub struct ChipGroup {
     pub options: Vec<ChipOption>,
 }
 
-/// Compares labels as people read them, so accents and case only break ties. It uses the order
-/// shared by most languages, since nothing here knows the reader's.
-fn collate(a: &str, b: &str) -> Ordering {
-    static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
+/// Sorts labels as people read them, using `language` when it is a recognized BCP 47 tag and
+/// falling back to the root Unicode order otherwise.
+fn sort_labels(ordered: &mut [&ChipOption], language: Option<&str>) {
+    static ROOT: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
         Collator::try_new(Default::default(), CollatorOptions::default())
             .expect("the shared order is built in")
     });
-    COLLATOR.compare(a, b)
+    let custom = language
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty())
+        .and_then(|tag| Locale::try_from_str(tag).ok())
+        .and_then(|locale| {
+            Collator::try_new(
+                CollatorPreferences::from(&locale),
+                CollatorOptions::default(),
+            )
+            .ok()
+        });
+    let collator = custom.as_ref().unwrap_or(&*ROOT);
+    ordered.sort_by(|a, b| collator.compare(&a.label, &b.label));
 }
 
 /// Groups options in the order their groups first appear. Within each group, `first` values lead.
 #[must_use]
 pub fn group_chips(options: &[ChipOption], sort: bool, first: &HashSet<String>) -> Vec<ChipGroup> {
+    group_chips_for_language(options, sort, first, None)
+}
+
+/// Like [`group_chips`], ordering labels for the given BCP 47 `language` tag when `sort` is true.
+#[must_use]
+pub fn group_chips_for_language(
+    options: &[ChipOption],
+    sort: bool,
+    first: &HashSet<String>,
+    language: Option<&str>,
+) -> Vec<ChipGroup> {
     let mut ordered: Vec<_> = options.iter().collect();
     if sort {
-        ordered.sort_by(|a, b| collate(&a.label, &b.label));
+        sort_labels(&mut ordered, language);
     }
     let mut groups: Vec<ChipGroup> = Vec::new();
     let mut positions = HashMap::new();
@@ -246,6 +269,75 @@ mod tests {
                 "Zoo"
             ]
         );
+    }
+
+    #[test]
+    fn sorting_follows_language_and_falls_back_to_root() {
+        let options = ["ö", "å", "a", "z", "o"].map(|label| ChipOption::new(label, label));
+        let none = HashSet::new();
+        let root = ["a", "å", "o", "ö", "z"];
+        let swedish = ["a", "o", "z", "å", "ö"];
+        assert_eq!(labels(&group_chips(&options, true, &none))[0].1, root);
+        for tag in [
+            None,
+            Some(""),
+            Some("  "),
+            Some("???"),
+            Some("sv_SE"),
+            Some("en"),
+        ] {
+            assert_eq!(
+                labels(&group_chips_for_language(&options, true, &none, tag))[0].1,
+                root,
+                "tag {tag:?}"
+            );
+        }
+        for tag in ["sv", "sv-SE", " sv "] {
+            assert_eq!(
+                labels(&group_chips_for_language(&options, true, &none, Some(tag)))[0].1,
+                swedish,
+                "tag {tag:?}"
+            );
+        }
+        assert_eq!(
+            labels(&group_chips_for_language(
+                &options,
+                false,
+                &none,
+                Some("sv")
+            ))[0]
+                .1,
+            ["ö", "å", "a", "z", "o"]
+        );
+    }
+
+    #[test]
+    fn language_sorting_preserves_groups_pinned_values_and_stable_ties() {
+        let options = vec![
+            ChipOption::new("oe1", "ö").group("letters"),
+            ChipOption::new("z", "z").group("letters"),
+            ChipOption::new("oe2", "ö").group("letters"),
+            ChipOption::new("o", "o").group("other"),
+        ];
+        let first = HashSet::from(["oe2".to_owned()]);
+        let groups = group_chips_for_language(&options, true, &first, Some("sv"));
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].name, "other");
+        assert_eq!(groups[1].name, "letters");
+        let values: Vec<_> = groups[1]
+            .options
+            .iter()
+            .map(|option| option.value.as_str())
+            .collect();
+        assert_eq!(values, ["oe2", "z", "oe1"]);
+
+        let tied = group_chips_for_language(&options, true, &HashSet::new(), Some("sv"));
+        let tied_values: Vec<_> = tied[1]
+            .options
+            .iter()
+            .map(|option| option.value.as_str())
+            .collect();
+        assert_eq!(tied_values, ["z", "oe1", "oe2"]);
     }
 
     #[test]

@@ -17,6 +17,7 @@ gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11", "
 gpui_platform_apple = { version = "0.3.0", features = ["font-kit"] }
 gpui_renderer_d3d11 = "0.3.0"
 icu_collator = "2.4"
+icu_locale_core = "2.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 libc = "0.2"
 plist = { version = "1.11", default-features = false }

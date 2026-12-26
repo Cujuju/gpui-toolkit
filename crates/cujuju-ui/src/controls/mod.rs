@@ -29,5 +29,5 @@ pub use number_picker::*;
 pub use pill_toggle::*;
 pub use seg_buttons::*;
 pub use select_flyout::*;
-pub use support::{Motion, TextDirection, cubic_bezier};
+pub use support::{Language, Motion, TextDirection, cubic_bezier};
 pub use tri_state_chip::*;

@@ -4,8 +4,8 @@ use super::{
     panel_focus::PanelFocus,
     presence::Presence,
     support::{
-        Action, DISABLED_OPACITY, FocusWatch, On, OnRef, TextDirection, focus_group, focus_ring,
-        reveal, row,
+        Action, DISABLED_OPACITY, FocusWatch, Language, On, OnRef, TextDirection, focus_group,
+        focus_ring, reveal, row,
     },
     tri_state_chip::{ChipIndicator, TriStateChip, tri_state_chip},
 };
@@ -17,7 +17,7 @@ use crate::{
 };
 use cujuju_core::{
     TriState, TriStateSelection,
-    chips::{ActiveOrder, ChipMode, ChipOption, group_chips},
+    chips::{ActiveOrder, ChipMode, ChipOption, group_chips_for_language},
     list::{ListMove, move_in_list},
 };
 use gpui::{
@@ -1001,9 +1001,10 @@ impl ChipFlyout {
         });
         let cx = &*cx;
         let mut parts = Vec::new();
-        for (index, group) in group_chips(&self.options, self.sort, &leading)
-            .iter()
-            .enumerate()
+        for (index, group) in
+            group_chips_for_language(&self.options, self.sort, &leading, Language::current(cx))
+                .iter()
+                .enumerate()
         {
             if !group.name.is_empty() {
                 parts.push(
