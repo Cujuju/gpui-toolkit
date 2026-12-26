@@ -140,8 +140,6 @@ impl Dock {
         } else {
             let (pressed, clicked) = (id.to_owned(), id.to_owned());
             title
-                .aria_label(self.title(id))
-                .aria_expanded(true)
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |this, event, window, cx| {

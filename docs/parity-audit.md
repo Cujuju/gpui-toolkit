@@ -5,7 +5,7 @@ This audit compares the native toolkit with
 [PORT.md](../PORT.md) records what each phase delivered. This page records what the
 register's one-line summaries leave out, and what is still unproven.
 
-**Status: in progress.** Phases 1, 3, 5, 6 and 7 are on main at 4bb9489. Phases 2 and 4
+**Status: in progress.** Phases 1, 3, 5, 6 and 7 are on main at ba5e3a1. Phases 2 and 4
 are not. No parity claim is made until both have landed and the integrated revision
 has been checked on each platform.
 [#9](https://github.com/Cujuju/gpui-toolkit/issues/9) stays open until then.
@@ -67,9 +67,9 @@ Check each of these when its phase lands. Record a reason for any that is exclud
   [#18](https://github.com/Cujuju/gpui-toolkit/issues/18), which needs phase 4's reading direction.
 - **accordion-dock, rail tab to panel:** upstream links each rail tab to the panel it controls.
   Both native names start with the panel's title, and the tab adds any count, badge or pin. The
-  tab also reports whether it is selected and expanded, but nothing links the two. No test on
-  this branch covers those states. [#43](https://github.com/Cujuju/gpui-toolkit/pull/43) adds one.
-  GPUI 0.3.0 keeps element node ids private. A parent can
+  tab reports whether it is selected, but nothing links the two.
+  [Dock tests](../crates/cujuju-ui/tests/dock_view.rs) check open and closed tabs against their
+  panels. GPUI 0.3.0 keeps element node ids private. A parent can
   read its children's ids once they are laid out, which is after the rail before them. Laying
   the columns out first would also put them before the rail in reading order. Using the
   previous frame's id is unsafe, because AccessKit panics when a linked node is missing.
@@ -85,9 +85,10 @@ Check each of these when its phase lands. Record a reason for any that is exclud
   [#12](https://github.com/Cujuju/gpui-toolkit/issues/12).
 - **electron-updates, index building:** upstream exports `buildIndex` for custom release scripts.
   The native release tool builds indexes itself and keeps that function private.
-- **electron-updates, packaged installs:** real updates between packaged versions are unproven here.
-  Tracked in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24),
-  [#38](https://github.com/Cujuju/gpui-toolkit/issues/38) and
+- **electron-updates, packaged installs:** ad hoc signed macOS bundles updated, rolled back and
+  relaunched. [PORT.md](../PORT.md) lists what that run covered. Developer ID and notarized
+  acceptance, real App Translocation, and Windows and Linux packaged updates are unproven. Tracked in
+  [#24](https://github.com/Cujuju/gpui-toolkit/issues/24) and
   [#39](https://github.com/Cujuju/gpui-toolkit/issues/39). A stale Windows installer that could
   replace a newer manual install is tracked in
   [#37](https://github.com/Cujuju/gpui-toolkit/issues/37).
@@ -203,7 +204,9 @@ These limits remain in the log:
   stays held until the pointer returns or the window loses focus.
 - **Control on macOS:** GPUI reports a left release as a right one while Control is down, and hides
   that Control was down. If Control was pressed after the button, the log stays held until the
-  mouse moves. This and the two-button limits come from reading the source. All are tracked in
+  mouse moves. [A macOS run](https://github.com/Cujuju/gpui-toolkit/issues/49#issuecomment-8093449444)
+  with synthetic AppKit events reproduced this, without a physical mouse. The two-button limits
+  come from reading the source. All are tracked in
   [#49](https://github.com/Cujuju/gpui-toolkit/issues/49).
 - **Older Wayland compositors** do not report hidden windows. A scrolling log shown in two windows
   can then stall when one is hidden, until it is used again.
@@ -218,7 +221,8 @@ The dock audit found these:
   The path is now a named navigation landmark, its ellipsis reports that it is collapsed, and
   its last entry is plain text marked as the current page.
 - **Two dock buttons had no accessible name:** a column's title button, and the link that
-  returns a panel from its own window. GPUI does not name a button from its text.
+  returns a panel from its own window. GPUI does not name a button from its text. Fixed in
+  [#43](https://github.com/Cujuju/gpui-toolkit/pull/43).
 
 [Accessibility tests](../crates/cujuju-ui/tests/dock_accessibility.rs) read GPUI's tree, which
 omits the current-page mark. A UI Automation client on Windows 11 read `current=page` from the
