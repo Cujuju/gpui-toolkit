@@ -2,7 +2,9 @@
 
 pub mod hooks;
 pub mod input;
+pub mod notices;
 pub mod theme;
+pub mod virtual_log;
 pub use cujuju_core::{TriState, TriStateSelection};
 use gpui::{App, Div, ElementId, Role, SharedString, Stateful, Window, div, prelude::*, rgb};
 
