@@ -41,9 +41,11 @@ impl Launcher for SystemLauncher {
 
 #[cfg(windows)]
 fn detach(command: &mut Command) {
-    use ::windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
+    use ::windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
     use std::os::windows::process::CommandExt;
-    command.creation_flags((DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP).0);
+    // CREATE_NO_WINDOW gives console helpers (like powershell.exe) a hidden console without
+    // flashing a window, while detaching them from the quitting app's process group.
+    command.creation_flags((CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP).0);
 }
 #[cfg(unix)]
 fn detach(command: &mut Command) {
@@ -52,8 +54,46 @@ fn detach(command: &mut Command) {
     command.process_group(OWN_GROUP);
 }
 
+/// Joins UTF-16 arguments by the rules CommandLineToArgvW and the C runtime use to split them.
+pub(crate) fn join_windows_args(args: &[Vec<u16>]) -> Vec<u16> {
+    const QUOTE: u16 = b'"' as u16;
+    const BACKSLASH: u16 = b'\\' as u16;
+    const SPACE: u16 = b' ' as u16;
+    const TAB: u16 = b'\t' as u16;
+
+    let mut line = Vec::new();
+    for units in args {
+        if !line.is_empty() {
+            line.push(SPACE);
+        }
+        let special = |unit: &u16| matches!(*unit, SPACE | TAB | QUOTE);
+        if !units.is_empty() && !units.iter().any(special) {
+            line.extend(units);
+            continue;
+        }
+        line.push(QUOTE);
+        let mut backslashes = 0;
+        for &unit in units {
+            if unit == QUOTE {
+                // Double the run before a quote, then escape the quote.
+                line.extend(std::iter::repeat_n(BACKSLASH, backslashes + 1));
+            }
+            backslashes = if unit == BACKSLASH {
+                backslashes + 1
+            } else {
+                0
+            };
+            line.push(unit);
+        }
+        line.extend(std::iter::repeat_n(BACKSLASH, backslashes));
+        line.push(QUOTE);
+    }
+    line
+}
+
 #[cfg(windows)]
 mod elevation {
+    use super::join_windows_args;
     use std::{ffi::OsString, io, os::windows::ffi::OsStrExt, path::Path};
     use windows::{
         Win32::{
@@ -70,42 +110,10 @@ mod elevation {
         core::PCWSTR,
     };
 
-    const QUOTE: u16 = b'"' as u16;
-    const BACKSLASH: u16 = b'\\' as u16;
-    const SPACE: u16 = b' ' as u16;
-    const TAB: u16 = b'\t' as u16;
-
     /// Joins arguments by the rules CommandLineToArgvW and the C runtime use to split them.
     pub(super) fn command_line(args: &[OsString]) -> Vec<u16> {
-        let mut line = Vec::new();
-        for arg in args {
-            if !line.is_empty() {
-                line.push(SPACE);
-            }
-            let units: Vec<u16> = arg.encode_wide().collect();
-            let special = |unit: &u16| matches!(*unit, SPACE | TAB | QUOTE);
-            if !units.is_empty() && !units.iter().any(special) {
-                line.extend(units);
-                continue;
-            }
-            line.push(QUOTE);
-            let mut backslashes = 0;
-            for unit in units {
-                if unit == QUOTE {
-                    // Double the run before a quote, then escape the quote.
-                    line.extend(std::iter::repeat_n(BACKSLASH, backslashes + 1));
-                }
-                backslashes = if unit == BACKSLASH {
-                    backslashes + 1
-                } else {
-                    0
-                };
-                line.push(unit);
-            }
-            line.extend(std::iter::repeat_n(BACKSLASH, backslashes));
-            line.push(QUOTE);
-        }
-        line
+        let wide: Vec<Vec<u16>> = args.iter().map(|a| a.encode_wide().collect()).collect();
+        join_windows_args(&wide)
     }
 
     fn io_error(error: windows::core::Error) -> io::Error {

@@ -4,7 +4,7 @@ use crate::{
     bundle::{identifier, plist_names_version, runnable_executable},
     error::bail,
     index::IndexEntry,
-    installed::InstalledApp,
+    installed::{FileDigest, InstalledApp, WindowsInstall},
     launch::Launcher,
     manifest::UpdatePlatform,
     options::Host,
@@ -15,6 +15,7 @@ use crate::{
     swap::{RELAUNCH, SWAP_SCRIPT},
     sync::{RebuiltUpdate, set_mode},
     verify::verify_staged,
+    windows_guard::{guard_args, powershell_path},
 };
 use std::{
     ffi::OsString,
@@ -32,8 +33,6 @@ const BUNDLE_EXECUTABLES: &str = ".app/Contents/MacOS/";
 const NSIS_SILENT: [&str; 2] = ["--updated", "/S"];
 /// Starts the app after a silent install.
 const NSIS_RELAUNCH: &str = "--force-run";
-/// ERROR_ELEVATION_REQUIRED: a per-machine installer was started without administrator rights.
-const ELEVATION_REQUIRED: i32 = 740;
 /// Owner rwx, others rx: an AppImage must be executable.
 const EXECUTABLE_MODE: u32 = 0o755;
 const SHELL: &str = "/bin/sh";
@@ -41,8 +40,8 @@ const SHELL: &str = "/bin/sh";
 /// How this install is replaced.
 #[derive(Clone, Debug)]
 pub(crate) enum InstallTarget {
-    /// A silent NSIS installer.
-    Installer,
+    /// A silent NSIS installer, guarded against replacing a newer install.
+    Installer(Box<WindowsInstall>),
     Swap(Box<InstalledApp>),
 }
 
@@ -66,7 +65,11 @@ pub(crate) fn install_target(host: &Host, app: &str) -> Result<InstallTarget> {
     let mut executable = PathBuf::new();
     let (path, item) = match host.platform {
         None => bail!("Updates are not supported on {}.", std::env::consts::OS),
-        Some(UpdatePlatform::Win32) => return Ok(InstallTarget::Installer),
+        Some(UpdatePlatform::Win32) => {
+            return Ok(InstallTarget::Installer(
+                WindowsInstall::open(host.exe.clone())?.into(),
+            ));
+        }
         Some(UpdatePlatform::Darwin) => {
             let exe = host.exe.to_string_lossy();
             let Some(bundle) = app_bundle(&exe) else {
@@ -100,12 +103,9 @@ pub(crate) fn install_target(host: &Host, app: &str) -> Result<InstallTarget> {
 }
 
 /// Local files that likely share chunks with the update.
-pub(crate) fn seeds(target: &InstallTarget, host: &Host) -> Vec<PathBuf> {
+pub(crate) fn seeds(target: &InstallTarget, _host: &Host) -> Vec<PathBuf> {
     match target {
-        InstallTarget::Installer => {
-            let dir = host.exe.parent().unwrap_or(Path::new(""));
-            vec![dir.join(WINDOWS_SEED_NAME)]
-        }
+        InstallTarget::Installer(installed) => vec![installed.seed.clone()],
         InstallTarget::Swap(installed) => vec![installed.path.clone()],
     }
 }
@@ -169,6 +169,23 @@ fn check_bundle(bundle: &Path, installed: &InstalledApp, version: &str, exe: &Pa
     Ok(())
 }
 
+fn staged_installer_digest(staged: &Path, entries: &[IndexEntry]) -> Result<FileDigest> {
+    let name = staged.file_name().unwrap_or_default().to_string_lossy();
+    for entry in entries {
+        if let IndexEntry::File {
+            path, size, sha512, ..
+        } = entry
+            && path == name.as_ref()
+        {
+            return Ok(FileDigest {
+                size: *size,
+                sha512: sha512.clone(),
+            });
+        }
+    }
+    bail!("staged update no longer matches the signed index: {name}")
+}
+
 /// Starts applying `update` while the app identified by `pid` is quitting.
 pub(crate) fn apply(
     update: &StagedUpdate,
@@ -180,23 +197,18 @@ pub(crate) fn apply(
     let staged = &update.rebuilt.path;
     // Installers run through the OS loader. Swapped apps must keep their permissions.
     let check_modes = matches!(update.target, InstallTarget::Swap(_));
-    // Every launch rechecks, including the elevated retry after a prompt-sized delay.
-    let verify = || verify_staged(staged, &update.rebuilt.entries, check_modes);
-    verify()?;
+    verify_staged(staged, &update.rebuilt.entries, check_modes)?;
     match &update.target {
-        InstallTarget::Installer => {
-            let mut args: Vec<OsString> = NSIS_SILENT.map(Into::into).into();
+        InstallTarget::Installer(installed) => {
+            installed.check_unchanged()?;
+            let digest = staged_installer_digest(staged, &update.rebuilt.entries)?;
+            let mut installer_args: Vec<OsString> = NSIS_SILENT.map(Into::into).into();
             if let Some(flags) = relaunch {
-                args.push(NSIS_RELAUNCH.into());
-                args.extend_from_slice(flags);
+                installer_args.push(NSIS_RELAUNCH.into());
+                installer_args.extend_from_slice(flags);
             }
-            match launcher.start(staged, &args, None) {
-                Err(error) if error.raw_os_error() == Some(ELEVATION_REQUIRED) => {
-                    verify()?;
-                    launcher.start_elevated(staged, &args)
-                }
-                result => result,
-            }
+            let args = guard_args(pid, installed, staged, &digest, &installer_args)?;
+            launcher.start(&powershell_path(), &args, None)
         }
         InstallTarget::Swap(installed) => {
             let contents = installed.verified_contents()?;

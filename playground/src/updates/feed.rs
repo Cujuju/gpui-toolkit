@@ -87,6 +87,7 @@ impl Fixture {
         let folder = TempFolder::new()?;
         let root = &folder.0;
         fs::create_dir(root.join("app"))?;
+        fs::write(root.join("app").join(format!("{APP}.exe")), INSTALLED)?;
         // Installers leave a copy of themselves here for the next update to reuse.
         let seed = root.join("app").join(WINDOWS_SEED_NAME);
         fs::write(seed, installer(INSTALLED))?;

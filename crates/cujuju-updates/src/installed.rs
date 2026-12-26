@@ -4,10 +4,13 @@ use crate::{
     bundle::{INFO_PLIST, identifier},
     cksum::cksum,
     error::bail,
+    hash::sha512_reader,
+    install::WINDOWS_SEED_NAME,
     manifest::UpdatePlatform,
 };
 use std::{
     fs::{self, File, Metadata},
+    io,
     path::{Path, PathBuf},
     sync::Arc,
     time::SystemTime,
@@ -160,5 +163,105 @@ impl InstalledApp {
         #[cfg(not(unix))]
         let held = self.held.as_ref();
         Ok(held.map(|file| file.try_clone()).transpose()?)
+    }
+}
+
+/// Exact size and base64 SHA-512 of a regular file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FileDigest {
+    pub size: u64,
+    pub sha512: String,
+}
+
+/// Observed state of `update-seed.bin` beside the installed Windows executable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SeedState {
+    Missing,
+    File(FileDigest),
+    Other,
+}
+
+fn file_digest(path: &Path) -> Result<FileDigest> {
+    let opened = File::open(path)?;
+    let metadata = opened.metadata()?;
+    if !metadata.is_file() {
+        bail!("{} is not a regular file", path.display());
+    }
+    let (size, sha512) = sha512_reader(opened)?;
+    Ok(FileDigest { size, sha512 })
+}
+
+fn matches_digest(path: &Path, expected: &FileDigest) -> Result<bool> {
+    let metadata = match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        result => result?,
+    };
+    if !metadata.is_file() || metadata.len() != expected.size {
+        return Ok(false);
+    }
+    Ok(file_digest(path)? == *expected)
+}
+
+fn look_seed(path: &Path) -> Result<SeedState> {
+    let metadata = match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(SeedState::Missing),
+        result => result?,
+    };
+    if !metadata.is_file() {
+        return Ok(SeedState::Other);
+    }
+    Ok(SeedState::File(file_digest(path)?))
+}
+
+/// A Windows install recorded at updater creation. A manual install changes `exe` or `seed`.
+#[derive(Clone, Debug)]
+pub(crate) struct WindowsInstall {
+    pub exe: PathBuf,
+    pub seed: PathBuf,
+    exe_digest: FileDigest,
+    seed_state: SeedState,
+}
+
+impl WindowsInstall {
+    pub fn open(exe: PathBuf) -> Result<Self> {
+        let metadata = fs::symlink_metadata(&exe);
+        if !metadata.as_ref().is_ok_and(Metadata::is_file) {
+            bail!("{} is not an installed executable", exe.display());
+        }
+        let exe_digest = file_digest(&exe)?;
+        let seed = exe
+            .parent()
+            .unwrap_or(Path::new(""))
+            .join(WINDOWS_SEED_NAME);
+        let seed_state = look_seed(&seed)?;
+        Ok(Self {
+            exe,
+            seed,
+            exe_digest,
+            seed_state,
+        })
+    }
+
+    pub fn exe_digest(&self) -> &FileDigest {
+        &self.exe_digest
+    }
+
+    pub fn seed_state(&self) -> &SeedState {
+        &self.seed_state
+    }
+
+    /// Refuses to launch a queued installer if the installed app or seed already changed.
+    pub fn check_unchanged(&self) -> Result<()> {
+        let exe_ok = matches_digest(&self.exe, &self.exe_digest)?;
+        let seed_ok = match &self.seed_state {
+            SeedState::Missing => matches!(look_seed(&self.seed)?, SeedState::Missing),
+            SeedState::Other => matches!(look_seed(&self.seed)?, SeedState::Other),
+            SeedState::File(expected) => matches_digest(&self.seed, expected)?,
+        };
+        if !exe_ok || !seed_ok {
+            let path = self.exe.display();
+            bail!("{path} changed while the app was running; open it again to update");
+        }
+        Ok(())
     }
 }
