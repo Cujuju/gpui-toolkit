@@ -4,8 +4,8 @@ use cujuju_workspace::tiling::{
 };
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    Pixels, Point, Render, ScrollHandle, SharedString, Subscription, TestAppContext,
-    VisualTestContext, Window, div, point, prelude::*, px, size,
+    Pixels, Point, Render, ScrollHandle, SharedString, Subscription, TestAppContext, TouchEvent,
+    TouchId, TouchPhase, VisualTestContext, Window, div, point, prelude::*, px, size,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -856,4 +856,69 @@ fn reduced_motion_settles_the_page_in_one_frame(cx: &mut TestAppContext) {
 fn a_shrunk_page_glides_into_place(cx: &mut TestAppContext) {
     let (first, last) = scroll_after_one_frame(false, cx);
     assert!(first < last, "{first:?} {last:?}");
+}
+
+fn send_touch(id: u64, phase: TouchPhase, position: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_event(TouchEvent {
+        id: TouchId(id),
+        phase,
+        position,
+        force: None,
+        predicted_position: None,
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn touch_dispatch_on_tiles_and_dividers_leaves_mouse_drags_intact(cx: &mut TestAppContext) {
+    let (host, cx) = open(pair(), small(), cx);
+
+    // Tile grip: start, move, second contact, release and cancel do not dock without a desktop touch drag path.
+    let grip = bounds("grip-a", cx).center();
+    let target = bounds("tile-b", cx);
+    let below = point(target.center().x, target.bottom() - px(20.));
+    send_touch(1, TouchPhase::Started, grip, cx);
+    send_touch(2, TouchPhase::Started, below, cx);
+    send_touch(1, TouchPhase::Moved, below, cx);
+    send_touch(2, TouchPhase::Ended, below, cx);
+    send_touch(1, TouchPhase::Ended, below, cx);
+    send_touch(3, TouchPhase::Started, grip, cx);
+    send_touch(3, TouchPhase::Moved, below, cx);
+    send_touch(3, TouchPhase::Cancelled, below, cx);
+    assert_eq!(layout(&host, cx), pair());
+    assert_eq!(events(&host, cx), []);
+
+    // Divider: touch start, move, second contact, release and cancel do not resize.
+    let divider = bounds("divider-[]-0", cx).center();
+    let shifted = divider + point(px(120.), px(0.));
+    let initial_share = first_share(layout(&host, cx));
+    send_touch(4, TouchPhase::Started, divider, cx);
+    send_touch(5, TouchPhase::Started, shifted, cx);
+    send_touch(4, TouchPhase::Moved, shifted, cx);
+    send_touch(5, TouchPhase::Ended, shifted, cx);
+    send_touch(4, TouchPhase::Ended, shifted, cx);
+    send_touch(6, TouchPhase::Started, divider, cx);
+    send_touch(6, TouchPhase::Moved, shifted, cx);
+    send_touch(6, TouchPhase::Cancelled, shifted, cx);
+    assert_eq!(first_share(layout(&host, cx)), initial_share);
+    assert_eq!(events(&host, cx), []);
+
+    // Mouse divider drag (cancel then commit) and tile dock drag still work.
+    press(divider, cx);
+    drag_to(shifted, cx);
+    cx.simulate_keystrokes("escape");
+    release(shifted, cx);
+    assert_eq!(first_share(layout(&host, cx)), initial_share);
+
+    press(divider, cx);
+    drag_to(shifted, cx);
+    release(shifted, cx);
+    assert!(first_share(layout(&host, cx)) > initial_share);
+
+    let target = bounds("tile-b", cx);
+    let below = point(target.center().x, target.bottom() - px(20.));
+    drag_tile("grip-a", below, cx);
+    release(below, cx);
+    let expected = TileNode::column([1.0, 1.0], [TileNode::tile("b"), TileNode::tile("a")]);
+    assert_eq!(layout(&host, cx), Some(expected));
 }
