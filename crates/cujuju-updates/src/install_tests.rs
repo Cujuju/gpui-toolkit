@@ -1,5 +1,10 @@
 use super::*;
-use crate::{fixtures::plist, hash, index::IndexEntry, release::build_index};
+use crate::{
+    fixtures::{plist, plist_with, version_entry},
+    hash,
+    index::IndexEntry,
+    release::build_index,
+};
 use std::{io, sync::Mutex};
 use tempfile::TempDir;
 
@@ -273,18 +278,58 @@ fn bundles_must_match_the_installed_name_executable_and_version() {
     }
 }
 
+/// Expected answers match macOS plutil and NSBundle, including the last duplicate winning.
 #[test]
-fn only_the_bundle_version_key_names_the_version() {
+fn only_the_top_level_bundle_version_names_the_version() {
     let dir = tempfile::tempdir().unwrap();
-    let names = |text: &str| {
-        fs::write(dir.path().join("Info.plist"), text).unwrap();
+    let names = |bytes: &[u8]| {
+        fs::write(dir.path().join("Info.plist"), bytes).unwrap();
         plist_names_version(dir.path(), "1.2")
     };
-    assert!(names(&plist("1.2")));
-    assert!(!names("<string>1.2</string>"));
+    let (new, old) = (version_entry("1.2"), version_entry("1.1"));
+    let commented = new.replace("</key>", "</key><!-- marketing version -->");
+    let nested = |entry: &str| format!("<key>ProductMetadata</key><dict>{entry}</dict>");
     let minimum = "<key>LSMinimumSystemVersion</key><string>1.2</string>";
-    assert!(!names(&(plist("1.1") + minimum)));
-    assert!(!names(&(plist("1.2") + &plist("1.1"))));
+    for (body, expected) in [
+        (new.clone(), true),
+        (commented, true),
+        (new.clone() + &nested(&old), true),
+        (old.clone() + &new, true),
+        (new.clone() + &old, false),
+        (old.clone() + minimum, false),
+        (nested(&new), false),
+        (format!("<!-- {new} -->"), false),
+        (new.replace("string", "date"), false),
+        (
+            new.replace("<string>1.2</string>", "<real>1.2</real>"),
+            false,
+        ),
+    ] {
+        assert_eq!(names(plist_with(&body).as_bytes()), expected, "{body}");
+    }
+    let document = plist("1.2");
+    let truncated = document.replace("</dict>", "");
+    for text in [
+        "",
+        "<string>1.2</string>",
+        &new,
+        &truncated,
+        &(document + "x"),
+    ] {
+        assert!(!names(text.as_bytes()), "{text}");
+    }
+    let binary = |version: &str| {
+        let mut info = plist::Dictionary::new();
+        info.insert("CFBundleShortVersionString".into(), version.into());
+        let mut bytes = Vec::new();
+        let info = plist::Value::Dictionary(info);
+        info.to_writer_binary(&mut bytes).unwrap();
+        bytes
+    };
+    let matching = binary("1.2");
+    assert!(names(&matching));
+    assert!(!names(&matching[..matching.len() - 1]));
+    assert!(!names(&binary("1.1")));
 }
 
 #[cfg(unix)]

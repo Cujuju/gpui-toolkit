@@ -91,3 +91,23 @@ fn channels_choose_the_release_and_downloads_can_be_automatic(cx: &mut TestAppCo
     assert_eq!(status(&page, cx), ready(feed::STABLE, false));
     quit(&page, cx);
 }
+
+#[gpui::test]
+fn a_channel_change_too_late_for_the_running_check_checks_again(cx: &mut TestAppContext) {
+    let (page, cx) = cx.add_window_view(Updates::new);
+    let available = |version: &str, nightly| UpdateStatus::Available {
+        version: version.into(),
+        nightly,
+    };
+    click("check", cx);
+    assert_eq!(status(&page, cx), available(feed::STABLE, false));
+    page.update(cx, |page, cx| {
+        // Stands for a check past its last look at the channel.
+        page.run(|_| {}, cx);
+        page.set_channel(UpdateChannel::Nightly, cx);
+    });
+    settle(cx);
+    settle(cx);
+    assert_eq!(status(&page, cx), available(feed::NIGHTLY, true));
+    quit(&page, cx);
+}

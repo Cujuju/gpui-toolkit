@@ -13,6 +13,10 @@ use std::{
 
 /// What gh prints when a release does not exist. Any other failure is a real one.
 const RELEASE_NOT_FOUND: &str = "release not found";
+/// GitHub's state for a finished upload. A failed one can leave an empty asset behind.
+const UPLOADED: &str = "uploaded";
+/// gh reads labels and patterns from these characters in upload paths, not file names.
+const GH_PATH_SYNTAX: [char; 4] = ['#', '*', '?', '['];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,11 +28,19 @@ struct ReleaseView {
 #[derive(Deserialize)]
 struct Asset {
     name: String,
+    state: String,
+    size: u64,
 }
 
 impl ReleaseView {
     fn has(&self, name: &str) -> bool {
         self.assets.iter().any(|asset| asset.name == name)
+    }
+    /// The manifest goes last, so a finished one means a finished platform.
+    fn completed(&self, platform: UpdatePlatform) -> bool {
+        let name = platform.manifest_name();
+        let mut assets = self.assets.iter().filter(|asset| asset.name == name);
+        assets.any(|asset| asset.state == UPLOADED && asset.size > 0)
     }
 }
 
@@ -103,6 +115,55 @@ fn asset_name(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
+/// The path as a gh upload argument.
+fn upload_path(path: &Path) -> Result<&str> {
+    let Some(text) = path.to_str() else {
+        bail!("{} is not UTF-8", path.display());
+    };
+    // A backslash escapes patterns except on Windows, where it separates folders.
+    if text.contains(GH_PATH_SYNTAX) || (!cfg!(windows) && text.contains('\\')) {
+        bail!("{text}: gh would misread this path; rename the file or folder");
+    }
+    Ok(text)
+}
+
+/// Refuses names that would replace another platform's files.
+fn check_owners(
+    config: &ReleaseConfig,
+    platform: UpdatePlatform,
+    assets: &BTreeMap<String, PathBuf>,
+    release: Option<&ReleaseView>,
+) -> Result<()> {
+    let version = &config.version;
+    for other in UPDATE_PLATFORMS.into_iter().filter(|p| *p != platform) {
+        let archs = config.archs.iter().find(|(p, _)| *p == other);
+        let signed: Vec<_> = archs
+            .iter()
+            .flat_map(|(_, archs)| archs)
+            .map(|arch| asset_name(&(config.update_source)(other, arch, version)))
+            .collect();
+        if let Some(name) = signed.iter().find(|name| assets.contains_key(*name)) {
+            bail!("{name} is also {}'s update; rename one", other.as_str());
+        }
+        let Some(release) = release.filter(|release| release.completed(other)) else {
+            continue;
+        };
+        let extras: Vec<_> = (config.extra_files)(other, version)
+            .iter()
+            .map(|extra| asset_name(extra))
+            .collect();
+        // Without its config, any uploaded file could belong to that platform.
+        let theirs = |name: &String| archs.is_none() || extras.contains(name);
+        if let Some(name) = assets.keys().find(|n| release.has(n) && theirs(n)) {
+            bail!(
+                "{name} is already uploaded and may belong to {}'s finished update; rename it",
+                other.as_str()
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Everything the manifest needs, plus the app's extra files.
 fn payloads(
     config: &ReleaseConfig,
@@ -153,23 +214,20 @@ pub fn nightly(
     fs::write(&manifest_file, format!("{json}\n"))?;
 
     let assets = payloads(config, &manifest)?;
-    let mut paths = Vec::new();
-    for asset in assets.values() {
-        let Some(path) = asset.to_str() else {
-            bail!("{} is not UTF-8", asset.display());
-        };
-        paths.push(path);
-    }
+    let paths = assets.values().map(|path| upload_path(path));
+    let paths = paths.collect::<Result<Vec<_>>>()?;
+    let manifest_path = upload_path(&manifest_file)?;
 
     let version = &config.version;
     let tag = format!("v{version}");
     let repo = config.repo.as_str();
     let existing = view(commands, repo, Some(&tag))?;
+    check_owners(config, platform, &assets, existing.as_ref())?;
     if let Some(release) = &existing {
         if !release.is_prerelease {
             bail!("{tag} is already stable; nightlies never change a stable release");
         }
-        if release.has(&manifest_name) {
+        if release.completed(platform) {
             bail!(
                 "{tag} already has {}'s update; commit and push to make a new version",
                 platform.as_str()
@@ -196,10 +254,11 @@ pub fn nightly(
         write(commands, &args, dry_run)?;
     }
     // The manifest marks completion, so it goes last, after every payload.
-    let Some(manifest_file) = manifest_file.to_str() else {
-        bail!("{} is not UTF-8", manifest_file.display());
-    };
-    let args = ["release", "upload", &tag, manifest_file, "--repo", repo];
+    let mut args = vec!["release", "upload", &tag, manifest_path, "--repo", repo];
+    if existing.is_some_and(|release| release.has(&manifest_name)) {
+        // Only an unfinished manifest gets this far.
+        args.push("--clobber");
+    }
     write(commands, &args, dry_run)
 }
 
@@ -222,11 +281,14 @@ pub fn promote(
     if !release.is_prerelease {
         bail!("{tag} is already stable");
     }
+    if config.archs.is_empty() {
+        bail!("the release config lists no platforms");
+    }
     let missing: Vec<_> = config
         .archs
         .iter()
         .map(|(platform, _)| platform)
-        .filter(|platform| !release.has(&platform.manifest_name()))
+        .filter(|platform| !release.completed(**platform))
         .map(|platform| platform.as_str())
         .collect();
     if !missing.is_empty() {

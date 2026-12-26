@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    fixtures::{CONTEXT, plist, pseudo_random_bytes},
+    fixtures::{CONTEXT, plist, plist_with, pseudo_random_bytes, version_entry},
     hash,
     index::{decompress_chunk, parse_index},
     manifest::UPDATE_PLATFORMS as PLATFORMS,
@@ -139,6 +139,8 @@ impl FakeGitHubCli {
         for file in files {
             let name = name(file);
             if self.fail.borrow_mut().take_if(|f| *f == name).is_some() {
+                // GitHub can keep an empty asset after a failed upload.
+                self.assets.borrow_mut().insert(name, Vec::new());
                 return Err("upload failed".into());
             }
             if !clobber && self.assets.borrow().contains_key(&name) {
@@ -166,7 +168,17 @@ impl FakeGitHubCli {
             None => self.stable.get().ok_or_else(missing)?,
         };
         let assets = self.assets.borrow();
-        let assets: Vec<_> = assets.keys().map(|name| json!({"name": name})).collect();
+        let assets: Vec<_> = assets
+            .iter()
+            .map(|(name, bytes)| {
+                let state = if bytes.is_empty() {
+                    "starter"
+                } else {
+                    "uploaded"
+                };
+                json!({"name": name, "state": state, "size": bytes.len()})
+            })
+            .collect();
         let prerelease = self.prerelease.get();
         let view = json!({"isPrerelease": prerelease, "tagName": tag, "assets": assets});
         Ok(view.to_string())
@@ -302,6 +314,52 @@ fn assets_that_would_replace_each_other_are_never_uploaded() {
 }
 
 #[test]
+fn a_finished_platform_keeps_its_files() {
+    let (windows, linux) = (UpdatePlatform::Win32, UpdatePlatform::Linux);
+    let (_dir, mut config, gh) = fixture(windows, false);
+    config.archs.push((linux, vec!["x64".into()]));
+    write_sources(&config, linux, b"image");
+    let attempt = |config: &ReleaseConfig| message(nightly(config, linux, &gh, false));
+
+    // Another platform's signed update is refused even before that platform publishes.
+    config.extra_files = Box::new(|_, _| vec!["App-x64.exe".into()]);
+    assert!(attempt(&config).contains("App-x64.exe is also win32's update"));
+    assert!(gh.writes.borrow().is_empty());
+
+    config.extra_files = Box::new(|_, _| vec![EXTRA.into()]);
+    nightly(&config, windows, &gh, false).unwrap();
+    let published = gh.assets.borrow().clone();
+    fs::write(config.dist.join(EXTRA), "linux's own").unwrap();
+    assert!(attempt(&config).contains("may belong to win32"));
+    // The same holds when this config doesn't know the finished platform.
+    config.archs.remove(0);
+    assert!(attempt(&config).contains("may belong to win32"));
+    assert_eq!(*gh.assets.borrow(), published);
+
+    gh.assets.borrow_mut().remove(EXTRA);
+    nightly(&config, linux, &gh, false).unwrap();
+}
+
+#[test]
+fn paths_that_gh_would_misread_are_never_uploaded() {
+    let platform = UpdatePlatform::Win32;
+    let (dir, mut config, gh) = fixture(platform, false);
+    for name in ["update-linux.json#notes", "update-[l]inux.json", "-extra"] {
+        fs::write(config.dist.join(name), "extra").unwrap();
+        config.extra_files = Box::new(move |_, _| vec![name.into()]);
+        let error = message(nightly(&config, platform, &gh, false));
+        assert!(error.contains("GitHub renames assets"), "{error}");
+    }
+    config.extra_files = Box::new(|_, _| Vec::new());
+    config.dist = dir.path().join("build#1");
+    fs::create_dir(&config.dist).unwrap();
+    fs::write(config.dist.join("App-x64.exe"), "app").unwrap();
+    let error = message(nightly(&config, platform, &gh, false));
+    assert!(error.contains("gh would misread"), "{error}");
+    assert!(gh.writes.borrow().is_empty());
+}
+
+#[test]
 fn a_nightly_names_one_pushed_commit() {
     let platform = UpdatePlatform::Win32;
     let (_dir, config, gh) = fixture(platform, false);
@@ -379,8 +437,11 @@ fn unusable_sources_are_refused() {
     let darwin = UpdatePlatform::Darwin;
     assert!(build(&config, UpdatePlatform::Linux).contains("builds nothing for linux"));
     let info = config.dist.join("x64/App.app/Contents/Info.plist");
-    fs::write(info, plist("1.2.2") + "<string>1.2.3</string>").unwrap();
-    assert!(build(&config, darwin).contains("is not version 1.2.3"));
+    let nested = format!("<key>Product</key><dict>{}</dict>", version_entry(VERSION));
+    for text in [plist("1.2.2"), plist_with(&nested)] {
+        fs::write(&info, text).unwrap();
+        assert!(build(&config, darwin).contains("is not version 1.2.3"));
+    }
     fs::remove_dir_all(config.dist.join("x64")).unwrap();
     assert!(build(&config, darwin).contains("is missing; package darwin x64"));
     config.update_source = Box::new(|_, _, _| EXTRA.into());
@@ -389,6 +450,9 @@ fn unusable_sources_are_refused() {
     fs::write(config.dist.join("My App.exe"), "x").unwrap();
     config.update_source = Box::new(|_, _, _| "My App.exe".into());
     assert!(build(&config, UpdatePlatform::Win32).contains("GitHub renames assets"));
+    config.archs[0].1.clear();
+    assert!(build(&config, UpdatePlatform::Win32).contains("lists no architectures"));
+    config.archs[0].1.push("x64".into());
     config.version = "1.2.3-beta".into();
     assert!(build(&config, UpdatePlatform::Win32).contains("dotted number"));
 }

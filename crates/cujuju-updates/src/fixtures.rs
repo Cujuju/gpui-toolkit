@@ -67,9 +67,23 @@ impl FakeRelease {
     }
 }
 
-/// The part of a bundle's Info.plist that names its version.
-pub fn plist(version: &str) -> String {
+/// An XML plist with `body` in its top-level dictionary.
+pub fn plist_with(body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>{body}</dict></plist>
+"#
+    )
+}
+
+pub fn version_entry(version: &str) -> String {
     format!("<key>CFBundleShortVersionString</key>\n<string>{version}</string>")
+}
+
+/// A bundle's Info.plist.
+pub fn plist(version: &str) -> String {
+    plist_with(&version_entry(version))
 }
 
 pub fn pack_name(version: &str) -> String {

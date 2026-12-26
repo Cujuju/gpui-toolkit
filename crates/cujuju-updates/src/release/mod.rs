@@ -52,10 +52,13 @@ pub struct ReleaseConfig {
     pub tag_source_commit: bool,
 }
 
-/// GitHub renames assets with spaces, which would break the signed names.
+/// Punctuation that GitHub keeps in asset names. It renames others, which breaks signed names.
+const ASSET_NAME_PUNCTUATION: [char; 4] = ['.', '-', '_', '+'];
+
 fn check_asset_name(name: &str) -> Result<()> {
-    if name.contains(char::is_whitespace) {
-        bail!("{name}: GitHub renames assets with spaces; drop them from the artifact name");
+    let kept = |c: char| c.is_ascii_alphanumeric() || ASSET_NAME_PUNCTUATION.contains(&c);
+    if !name.chars().all(kept) || name.starts_with(['.', '-']) || name.ends_with('.') {
+        bail!("{name}: GitHub renames assets like this; use letters, digits, '.', '-', '_' or '+'");
     }
     Ok(())
 }
@@ -101,6 +104,12 @@ pub fn build_manifest(config: &ReleaseConfig, platform: UpdatePlatform) -> Resul
             platform.as_str()
         );
     };
+    if archs.is_empty() {
+        bail!(
+            "the release config lists no architectures for {}",
+            platform.as_str()
+        );
+    }
     let version = &config.version;
     if Version::parse(version).is_none() {
         bail!("{version} is not a dotted number version");

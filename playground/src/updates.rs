@@ -116,6 +116,8 @@ pub struct Updates {
     log: Entity<EventLog>,
     /// The running check or download. Replacing it only stops page refreshes.
     work: Option<Task<()>>,
+    /// The channel changed during that work, which may have read the old one.
+    recheck: bool,
 }
 
 fn name(status: &UpdateStatus) -> &'static str {
@@ -163,6 +165,7 @@ impl Updates {
             stage: Stage::Preparing,
             log: cx.new(|_| EventLog::default()),
             work: None,
+            recheck: false,
         };
         // Quitting doesn't drop views, and the session owns a temporary folder.
         cx.on_app_quit(|page, _| {
@@ -177,6 +180,7 @@ impl Updates {
 
     fn restart(&mut self, cx: &mut Context<Self>) {
         self.stage = Stage::Preparing;
+        self.recheck = false;
         let session = cx.background_spawn(async { Session::new() });
         self.work = Some(cx.spawn(async move |page, cx| {
             let session = session.await;
@@ -215,6 +219,9 @@ impl Updates {
             page.update(cx, |page, cx| {
                 page.read_events(cx);
                 page.work = None;
+                if std::mem::take(&mut page.recheck) {
+                    page.run(Updater::check, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -260,6 +267,7 @@ impl Updates {
     fn set_channel(&mut self, channel: UpdateChannel, cx: &mut Context<Self>) {
         if let Some(session) = self.session() {
             session.fixture.set_channel(channel);
+            self.recheck = self.work.is_some();
             self.run(Updater::check, cx);
             cx.notify();
         }

@@ -336,8 +336,9 @@ impl Updater {
         };
         let nightly = found.release.prerelease;
         let mut progress = |percent| {
-            if !background {
-                self.state().set(UpdateStatus::Downloading {
+            let mut state = self.state();
+            if !background && !state.quitting {
+                state.set(UpdateStatus::Downloading {
                     version: found.release.version.as_str().into(),
                     nightly,
                     percent,
@@ -349,6 +350,10 @@ impl Updater {
         let result = self
             .clear_stale(previous)
             .and_then(|()| self.stage_update(ready, &found, slot, &mut progress));
+        if result.is_err() {
+            // A rebuilt update can still fail its platform checks.
+            let _ = self.clear_stale(previous);
+        }
         let same_channel = self.channel() == channel;
         let mut state = self.state();
         match result {
@@ -370,8 +375,14 @@ impl Updater {
                     state.set(ready);
                 }
             }
-            Err(error) if same_channel => state.settle(failure(&error)),
-            _ => {}
+            // Quitting may already have reported a failed install.
+            Err(error) if same_channel && !state.quitting => state.settle(failure(&error)),
+            Err(_) => {}
+            Ok(_) => {
+                drop(state);
+                let _ = self.clear_stale(previous);
+                state = self.state();
+            }
         }
         state.busy = false;
         drop(state);

@@ -452,6 +452,67 @@ fn quitting_during_a_refresh_installs_the_previous_build() {
 }
 
 #[test]
+fn a_refresh_never_hides_a_failed_install() {
+    for (staged_first, suffix) in [(true, ".index"), (true, ".json"), (false, ".index")] {
+        let f = Fixture::new().automatic();
+        f.set_channel(NIGHTLY);
+        if staged_first {
+            f.updater.check();
+            f.publish(&[FakeRelease::nightly("0.4.0", "next")]);
+        }
+        f.world.launch_error.store(true, Ordering::Relaxed);
+        let world = f.world.clone();
+        let at_quit = Arc::new(Mutex::new(None));
+        let seen = at_quit.clone();
+        f.hook(move |url| {
+            if !url.ends_with(suffix) {
+                return None;
+            }
+            let updater = world.updater.lock().unwrap().clone().unwrap();
+            updater.install_on_quit(true);
+            updater.handle_quit();
+            *seen.lock().unwrap() = Some(updater.status());
+            Some(Err(io::Error::other("offline")))
+        });
+        f.updater.check();
+        assert_eq!(f.launches().len(), usize::from(staged_first));
+        let at_quit = at_quit.lock().unwrap().clone().expect("a quit");
+        assert_eq!(matches!(at_quit, UpdateStatus::Error { .. }), staged_first);
+        assert_eq!(f.updater.status(), at_quit, "{suffix}");
+        assert_eq!(f.statuses().last(), Some(&at_quit));
+        assert!(!f.updater.state().busy);
+    }
+}
+
+#[test]
+fn rejected_and_abandoned_updates_leave_no_files() {
+    // The fixture's file isn't a bundle, so it is rebuilt and then fails the bundle check.
+    let mut mac = releases();
+    mac[0].builds[0].0 = UpdatePlatform::Darwin;
+    let f = Fixture::with(&mac, |options| {
+        options.host.platform = Some(UpdatePlatform::Darwin);
+        options.host.exe = options.dir.with_file_name("App.app/Contents/MacOS/App");
+    })
+    .automatic();
+    f.updater.check();
+    assert!(error_text(f.updater.status()).contains("isn't this app's bundle"));
+    let files = |f: &Fixture| fs::read_dir(f.dir.path().join("updates")).unwrap().count();
+    assert_eq!(files(&f), 0);
+
+    let f = Fixture::new().automatic();
+    let world = f.world.clone();
+    f.hook(move |url| {
+        if url.ends_with(".exe") {
+            let updater = world.updater.lock().unwrap().clone().unwrap();
+            updater.handle_quit();
+        }
+        None
+    });
+    f.updater.check();
+    assert_eq!(files(&f), 0);
+}
+
+#[test]
 fn a_newer_build_is_offered_when_automatic_downloads_are_off() {
     let f = Fixture::new();
     f.updater.check();

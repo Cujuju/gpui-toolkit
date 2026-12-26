@@ -21,7 +21,7 @@ pub const WINDOWS_SEED_NAME: &str = "update-seed.bin";
 /// macOS runs a downloaded app it hasn't moved from here: a read-only copy that can't be replaced.
 const TRANSLOCATED: &str = "/AppTranslocation/";
 const BUNDLE_EXECUTABLES: &str = ".app/Contents/MacOS/";
-const BUNDLE_VERSION_KEY: &str = "<key>CFBundleShortVersionString</key>";
+const BUNDLE_VERSION_KEY: &str = "CFBundleShortVersionString";
 /// `--updated` keeps the install folder.
 const NSIS_SILENT: [&str; 2] = ["--updated", "/S"];
 /// Starts the app after a silent install.
@@ -167,13 +167,11 @@ fn check_bundle(bundle: &Path, installed: &Path, version: &str, exe: &Path) -> R
     Ok(())
 }
 
-/// Reads XML plists, which packagers write. Every mention of the key must agree, so a nested or
-/// commented one can't vouch for another version.
+/// Reads the top-level key as macOS does, from an XML or binary plist.
 pub(crate) fn plist_names_version(contents: &Path, version: &str) -> bool {
-    let value = format!("<string>{version}</string>");
-    fs::read_to_string(contents.join("Info.plist")).is_ok_and(|plist| {
-        let mut values = plist.split(BUNDLE_VERSION_KEY).skip(1).peekable();
-        values.peek().is_some() && values.all(|rest| rest.trim_start().starts_with(&value))
+    plist::Value::from_file(contents.join("Info.plist")).is_ok_and(|info| {
+        let named = info.as_dictionary().and_then(|d| d.get(BUNDLE_VERSION_KEY));
+        named.and_then(plist::Value::as_string) == Some(version)
     })
 }
 
