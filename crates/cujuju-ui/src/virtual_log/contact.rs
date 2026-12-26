@@ -2,7 +2,7 @@
 use super::VirtualLog;
 use gpui::{
     App, Context, Global, Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ScrollEvent, ScrollSource, TouchPhase, WeakEntity, Window, WindowId,
+    ScrollEvent, ScrollSource, Subscription, TouchPhase, WeakEntity, Window, WindowId,
 };
 use std::rc::{Rc, Weak};
 
@@ -18,8 +18,8 @@ impl Contacts {
     }
 }
 
-/// Shared by every log. A row can stop an event before later logs hear it, so the first log to
-/// hear a release passes it to all logs held in its window.
+/// Shared by every log. A row can stop an event before later logs hear it, so the first log
+/// passes a release to all logs held in its window.
 #[derive(Default)]
 struct Shared {
     /// The window receiving a tap as a left press and release, which say nothing about the mouse.
@@ -54,6 +54,34 @@ fn change_held(change: fn(&mut Contacts), w: &mut Window, cx: &mut App) {
     }
 }
 
+/// The window that shows the log.
+pub(super) struct Mount {
+    window: WindowId,
+    /// Alive while the listeners of the last frame that painted the log are.
+    painted: Weak<()>,
+    _watch: [Subscription; 2],
+}
+
+impl Mount {
+    pub(super) fn new(w: &mut Window, cx: &mut Context<VirtualLog>) -> Self {
+        let active = cx.observe_window_activation(w, |s, w, cx| {
+            if !w.is_window_active() {
+                s.release(w, cx)
+            }
+        });
+        let visible = cx.observe_window_visibility(w, |s, _, w, cx| {
+            if !w.is_visible() {
+                s.release(w, cx)
+            }
+        });
+        Self {
+            window: id(w),
+            painted: Weak::new(),
+            _watch: [active, visible],
+        }
+    }
+}
+
 impl VirtualLog {
     pub(super) fn press(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !tapping(w, cx) {
@@ -61,7 +89,7 @@ impl VirtualLog {
         }
     }
 
-    pub(super) fn release(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    fn release(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.change_contacts(|c| *c = Contacts::default(), w, cx);
     }
 
@@ -87,10 +115,16 @@ impl VirtualLog {
         self.tick(w, cx);
     }
 
-    /// GPUI drops the old listeners after a frame without the log, so a release can go unseen.
+    /// GPUI drops the old listeners after a frame without the log, and another window never hears
+    /// them, so a release can go unseen.
     fn painted(&mut self, listener: Weak<()>, w: &mut Window, cx: &mut Context<Self>) {
-        let last = self.listening.replace(listener);
-        if self.contacts.held() && last.is_none_or(|last| last.strong_count() == 0) {
+        let moved = self.mount.window != id(w);
+        let missed = self.mount.painted.strong_count() == 0;
+        if moved {
+            self.mount = Mount::new(w, cx);
+        }
+        self.mount.painted = listener;
+        if self.contacts.held() && (moved || missed) {
             cx.defer_in(w, |s, w, cx| s.release(w, cx));
         }
     }

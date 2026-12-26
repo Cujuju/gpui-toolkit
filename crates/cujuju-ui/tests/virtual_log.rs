@@ -99,6 +99,8 @@ enum Slot {
 struct Pair {
     logs: [Entity<VirtualLog>; 2],
     first: Slot,
+    /// Leaves out the second log, which would hear events for the first.
+    alone: bool,
 }
 
 impl Render for Pair {
@@ -115,7 +117,7 @@ impl Render for Pair {
             .size_full()
             .flex()
             .child(first)
-            .child(half().child(self.logs[1].clone()))
+            .when(!self.alone, |d| d.child(half().child(self.logs[1].clone())))
     }
 }
 
@@ -150,6 +152,7 @@ impl<'a> Touch<'a> {
         let (pair, cx) = cx.add_window_view(|w, cx| Pair {
             logs: std::array::from_fn(|_| cx.new(|cx| log(child, Phases::default(), w, cx))),
             first: Slot::Shown,
+            alone: false,
         });
         let view = pair.read_with(cx, |p, _| p.logs[0].clone());
         (Self::open(view, VIEW / 4., Phases::default(), cx), pair)
@@ -389,6 +392,7 @@ fn place(pair: &Entity<Pair>, first: Slot, t: &mut Touch) {
 #[gpui::test]
 fn log_that_misses_the_release_settles_when_it_returns(cx: &mut TestAppContext) {
     let (mut t, pair) = Touch::pair(Child::Plain, cx);
+    pair.update(t.cx, |p, _| p.alone = true);
     for away in [Slot::Unmounted, Slot::Hidden] {
         t.pan();
         place(&pair, away, &mut t);
@@ -503,4 +507,44 @@ fn a_captured_pan_end_reaches_the_other_log(cx: &mut TestAppContext) {
     t.send(TouchPhase::Cancelled, 0.);
     t.rest();
     assert!(!t.scrolling());
+}
+
+struct Host(Entity<VirtualLog>);
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+#[gpui::test]
+fn a_held_log_starts_fresh_in_another_window(cx: &mut TestAppContext) {
+    let mut t = Touch::new(Child::Plain, cx);
+    t.pan();
+    let view = t.view.clone();
+    // The new window paints the log before the old one drops its listeners.
+    let next = t.cx.add_window(move |_, _| Host(view));
+    t.cx.update(|w, _| w.remove_window());
+    let cx = &mut VisualTestContext::from_window(next.into(), t.cx);
+    cx.simulate_resize(size(px(VIEW), px(VIEW)));
+    let log = t.view;
+    let settled = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(REST);
+        for _ in 0..QUIET_FRAMES {
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+        !log.read_with(cx, |v, _| v.log.is_scrolling())
+    };
+    assert!(settled(cx), "still held by the closed window");
+    let at = point(px(VIEW / 2.), px(VIEW / 2.));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    assert!(!settled(cx));
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert!(settled(cx));
+    cx.update(|w, _| w.activate_window());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    assert!(!settled(cx));
+    cx.deactivate_window();
+    assert!(settled(cx), "the log still watches the closed window");
 }

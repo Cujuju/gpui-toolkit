@@ -7,7 +7,6 @@ use gpui::{
     AnyElement, App, Context, EventEmitter, FocusHandle, HitboxBehavior, KeyDownEvent, MouseButton,
     Role, ScrollEvent, Window, canvas, div, prelude::*,
 };
-use std::rc::Weak;
 
 pub struct RowMenu(pub String);
 impl EventEmitter<RowMenu> for VirtualLog {}
@@ -24,8 +23,7 @@ pub struct VirtualLog {
     current: Option<String>,
     frame: AfterFrame,
     contacts: contact::Contacts,
-    /// Alive while the listeners of the last frame that painted the log are.
-    listening: Option<Weak<()>>,
+    mount: contact::Mount,
 }
 
 impl VirtualLog {
@@ -34,18 +32,6 @@ impl VirtualLog {
         cx: &mut Context<Self>,
         render_row: impl Fn(&str, &mut Window, &mut App) -> AnyElement + 'static,
     ) -> Self {
-        cx.observe_window_activation(window, |s, w, cx| {
-            if !w.is_window_active() {
-                s.release(w, cx)
-            }
-        })
-        .detach();
-        cx.observe_window_visibility(window, |s, _, w, cx| {
-            if !w.is_visible() {
-                s.release(w, cx)
-            }
-        })
-        .detach();
         Self {
             log: Log::default(),
             follow_at_end: false,
@@ -54,7 +40,7 @@ impl VirtualLog {
             current: None,
             frame: AfterFrame::default(),
             contacts: Default::default(),
-            listening: None,
+            mount: contact::Mount::new(window, cx),
         }
     }
 
