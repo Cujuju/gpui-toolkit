@@ -84,8 +84,8 @@ impl NoticeCenter {
         }
     }
 
-    /// Forgets the window once its painted listeners are gone. An inline center then waits for
-    /// the pointer to move. A new popup trusts the pointer position it starts with.
+    /// Forgets the window once its painted listeners are gone. An inline center then waits for a
+    /// move or a hover report. A new popup trusts the pointer position it starts with.
     fn mount(&mut self, id: WindowId, native: bool, cx: &mut Context<Self>) -> Entity<()> {
         if let Some(painted) = self.mounts.get(&id).and_then(|m| m.painted.upgrade()) {
             return painted;
@@ -113,7 +113,10 @@ impl NoticeCenter {
         painted
     }
 
-    fn pointer_over(&mut self, w: &Window) -> bool {
+    fn pointer_over(&mut self, w: &Window, cx: &App) -> bool {
+        if cx.has_active_drag() {
+            return false;
+        }
         self.mounts
             .get_mut(&w.window_handle().window_id())
             .is_some_and(|m| m.pointer.over(window_hovered(w)))
@@ -139,8 +142,14 @@ impl NoticeCenter {
                     let _painted = &painted;
                     if phase.capture() {
                         center
-                            .update(cx, |s, _| {
-                                if let Some(m) = s.mounts.get_mut(&id) {
+                            .update(cx, |s, cx| {
+                                let Some(m) = s.mounts.get_mut(&id) else {
+                                    return;
+                                };
+                                // GPUI does not say where a dragged file leaves the window.
+                                if cx.has_active_drag() {
+                                    m.pointer.inside = false;
+                                } else {
                                     m.pointer.enter(window_hovered(w));
                                 }
                             })
@@ -178,7 +187,7 @@ impl NoticeCenter {
         let weak = cx.weak_entity();
         let read = move |w: &mut Window, cx: &mut App| {
             weak.update(cx, |s, cx| {
-                let over = s.pointer_over(w) && hitbox.is_hovered_at(w.mouse_position(), w);
+                let over = s.pointer_over(w, cx) && hitbox.is_hovered_at(w.mouse_position(), w);
                 s.hover(hover, over, cx);
             })
             .ok();

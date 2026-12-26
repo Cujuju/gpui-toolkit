@@ -1,7 +1,7 @@
 use super::*;
 use gpui::{
-    Entity, Modifiers, MouseExitEvent, Pixels, Point, TestAppContext, VisualTestContext, canvas,
-    div, point, px,
+    Entity, FileDropEvent, Modifiers, MouseExitEvent, Pixels, Point, TestAppContext,
+    VisualTestContext, canvas, div, point, px,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -679,4 +679,22 @@ fn a_card_under_an_overlay_does_not_pause(cx: &mut TestAppContext) {
         cx.simulate_mouse_move(card, None, Modifiers::none());
         assert_eq!(paused(cx), expected, "after the pointer moved");
     }
+}
+
+#[gpui::test]
+fn a_file_dragged_across_a_card_does_not_pause(cx: &mut TestAppContext) {
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let card = hover_card(&center, cx);
+    let paused = |cx: &mut VisualTestContext| center.read_with(cx, |s, _| s.queue.paused());
+    let entered = FileDropEvent::Entered {
+        position: card,
+        paths: Default::default(),
+    };
+    for event in [entered, FileDropEvent::Exited] {
+        cx.simulate_event(event);
+        cx.run_until_parked();
+        assert!(!paused(cx));
+    }
+    cx.simulate_mouse_move(card, None, Modifiers::none());
+    assert!(paused(cx));
 }
