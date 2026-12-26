@@ -1,0 +1,302 @@
+use super::*;
+use gpui::{Modifiers, TestAppContext, div, point, px};
+use std::{cell::RefCell, rc::Rc};
+
+fn input() -> Input {
+    Input {
+        title: "Saved".into(),
+        tone: "info".into(),
+        pinnable: true,
+        actions: vec![Action {
+            id: "retry".into(),
+            label: "Retry".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+#[gpui::test]
+fn paint_ack_hover_tools_and_open_are_distinct(cx: &mut TestAppContext) {
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let actions = events.clone();
+    let receipt = center.update(cx, |s, cx| {
+        cx.subscribe_self(move |_, event: &Event, _| actions.borrow_mut().push(event.clone()))
+            .detach();
+        s.configure(
+            Config {
+                reduced_motion: true,
+                ..Default::default()
+            },
+            cx,
+        );
+        let r = s.show(input(), cx);
+        assert_eq!(r.delivered(), None);
+        r
+    });
+    cx.run_until_parked();
+    assert_eq!(receipt.delivered(), Some(true));
+    let card = cx.debug_bounds("card-1").unwrap().center();
+    let action = cx.debug_bounds("action-1-retry").unwrap().center();
+    let pin = cx.debug_bounds("pin-1").unwrap().center();
+    cx.simulate_mouse_move(card, None, Modifiers::none());
+    cx.executor().advance_clock(DEFAULT_VISIBLE);
+    cx.run_until_parked();
+    center.read_with(cx, |s, _| assert!(s.queue.paused()));
+    cx.simulate_click(action, Modifiers::none());
+    cx.simulate_click(pin, Modifiers::none());
+    cx.simulate_mouse_move(point(px(0.), px(0.)), None, Modifiers::none());
+    cx.run_until_parked();
+    center.read_with(cx, |s, _| {
+        assert!(!s.queue.paused());
+        assert!(s.queue.items()[0].notice.pinned);
+    });
+    assert!(matches!(&events.borrow()[..],[Event::Action(_,a)] if a=="retry"));
+    cx.simulate_click(card, Modifiers::none());
+    cx.run_until_parked();
+    assert!(matches!(
+        events.borrow()[..],
+        [Event::Action(..), Event::Open(_), Event::Close(_)]
+    ));
+}
+
+#[gpui::test]
+fn custom_parts_only_in_tray_folded_notices_wait_for_paint(cx: &mut TestAppContext) {
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let part = |name: &'static str| -> Renderer {
+        Box::new(move |_, _, _| {
+            Some(
+                div()
+                    .debug_selector(move || name.into())
+                    .child(name)
+                    .into_any_element(),
+            )
+        })
+    };
+    let (a, b) = center.update(cx, |s, cx| {
+        s.configure(
+            Config {
+                tray_visible: 1,
+                reduced_motion: true,
+                ..Default::default()
+            },
+            cx,
+        );
+        s.appearance.renderers.insert(
+            "files".into(),
+            Parts {
+                head: Some(part("head")),
+                body: Some(part("body")),
+                foot: Some(part("foot")),
+            },
+        );
+        let a = s.show(input(), cx);
+        let mut rich = input();
+        rich.content = Some(Content {
+            kind: "files".into(),
+            data: Default::default(),
+        });
+        rich.tone = "error".into();
+        (a, s.show(rich, cx))
+    });
+    cx.run_until_parked();
+    assert_eq!((a.delivered(), b.delivered()), (None, Some(true)));
+    for name in ["head", "body", "foot"] {
+        assert!(cx.debug_bounds(name).is_some());
+    }
+    center.update(cx, |s, cx| {
+        assert!(s.queue.items()[1].sticky());
+        s.configure(
+            Config {
+                style: Style::Console,
+                ..s.queue.config()
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(a.delivered(), Some(true));
+    assert!(cx.debug_bounds("head").is_none());
+    cx.executor().advance_clock(DEFAULT_VISIBLE);
+    cx.run_until_parked();
+    center.read_with(cx, |s, _| assert_eq!(s.queue.items().len(), 1));
+}
+
+#[gpui::test]
+fn pending_timeout_before_mount(cx: &mut TestAppContext) {
+    let center = cx.new(NoticeCenter::new);
+    let receipt = center.update(cx, |s, cx| s.show(input(), cx));
+    cx.executor().advance_clock(ACK_TIMEOUT);
+    cx.run_until_parked();
+    assert_eq!(receipt.delivered(), Some(false));
+    center.read_with(cx, |s, _| assert!(s.queue.items().is_empty()));
+}
+
+#[gpui::test]
+fn popup_warm_close_replay_delivery_off_and_destroy(cx: &mut TestAppContext) {
+    let center = cx.new(NoticeCenter::new);
+    center.update(cx, |s, cx| {
+        s.native = Some(Default::default());
+        s.configure(
+            Config {
+                reduced_motion: true,
+                ..Default::default()
+            },
+            cx,
+        );
+        s.warm(cx);
+        s.warm(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.read(|cx| cx.windows().len()), 1);
+    let a = center.update(cx, |s, cx| s.show(input(), cx));
+    cx.run_until_parked();
+    assert_eq!(a.delivered(), Some(true));
+    let popup = cx.read(|cx| cx.windows()[0]);
+    popup.update(cx, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+    assert!(cx.read(|cx| cx.windows().is_empty()));
+    let b = center.update(cx, |s, cx| s.show(input(), cx));
+    cx.run_until_parked();
+    assert_eq!(b.delivered(), Some(true));
+    assert_eq!(cx.read(|cx| cx.windows().len()), 2);
+    center.update(cx, |s, cx| {
+        assert!(!s.owns(popup, true));
+        s.configure(
+            Config {
+                delivery: Delivery::System,
+                ..Default::default()
+            },
+            cx,
+        );
+        s.configure(Config::default(), cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.read(|cx| cx.windows().is_empty()));
+    let c = center.update(cx, |s, cx| {
+        let c = s.show(input(), cx);
+        s.destroy(cx);
+        c
+    });
+    cx.run_until_parked();
+    assert_eq!(c.delivered(), Some(false));
+    assert!(cx.read(|cx| cx.windows().is_empty()));
+}
+
+#[gpui::test]
+fn failed_custom_renderer_never_acknowledges(cx: &mut TestAppContext) {
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let receipt = center.update(cx, |s, cx| {
+        s.appearance.renderers.insert(
+            "missing".into(),
+            Parts {
+                body: Some(Box::new(|_, _, _| None)),
+                ..Default::default()
+            },
+        );
+        let mut n = input();
+        n.content = Some(Content {
+            kind: "missing".into(),
+            data: Default::default(),
+        });
+        s.show(n, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(receipt.delivered(), None);
+    cx.executor().advance_clock(ACK_TIMEOUT);
+    cx.run_until_parked();
+    assert_eq!(receipt.delivered(), Some(false));
+    assert!(cx.debug_bounds("card-1").is_none());
+}
+
+#[gpui::test]
+fn retiring_hovered_panel_resumes_remaining_timers(cx: &mut TestAppContext) {
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    center.update(cx, |s, cx| {
+        s.configure(
+            Config {
+                reduced_motion: true,
+                ..Default::default()
+            },
+            cx,
+        );
+        let _a = s.show(input(), cx);
+        let _b = s.show(input(), cx);
+    });
+    cx.run_until_parked();
+    let card = cx.debug_bounds("card-2").unwrap().center();
+    cx.simulate_mouse_move(card, None, Modifiers::none());
+    center.read_with(cx, |s, _| assert!(s.queue.paused()));
+    center.update(cx, |s, cx| s.withdraw(Withdraw::Id(2), cx));
+    center.read_with(cx, |s, _| assert!(!s.queue.paused()));
+    cx.executor().advance_clock(DEFAULT_VISIBLE);
+    cx.run_until_parked();
+    center.read_with(cx, |s, _| assert!(s.queue.items().is_empty()));
+}
+
+#[gpui::test]
+fn overflowing_native_stack_follows_placement_changes(cx: &mut TestAppContext) {
+    let center = cx.new(NoticeCenter::new);
+    let position = |top| {
+        Some(Placement {
+            top,
+            side: Side::Right,
+        })
+    };
+    center.update(cx, |s, cx| {
+        s.native = Some(Default::default());
+        s.configure(
+            Config {
+                position: position(false),
+                reduced_motion: true,
+                ..Default::default()
+            },
+            cx,
+        );
+        let height = cx.primary_display().unwrap().visible_bounds().size.height;
+        s.appearance.renderers.insert(
+            "tall".into(),
+            Parts {
+                body: Some(Box::new(move |_, _, _| {
+                    Some(div().h(height).into_any_element())
+                })),
+                ..Default::default()
+            },
+        );
+        let mut n = input();
+        n.content = Some(Content {
+            kind: "tall".into(),
+            data: Default::default(),
+        });
+        let _a = s.show(n, cx);
+        let _b = s.show(input(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.read(|cx| cx.windows().len()), 1);
+    center.update(cx, |s, cx| {
+        assert!(s.scroll.offset().y < px(0.));
+        s.configure(
+            Config {
+                position: position(true),
+                ..s.queue.config()
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    center.read_with(cx, |s, _| assert_eq!(s.scroll.offset().y, px(0.)));
+}
+
+#[gpui::test]
+fn app_motion_preference_applies_before_configuration(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let r = center.update(cx, |s, cx| s.show(input(), cx));
+    cx.run_until_parked();
+    assert_eq!(r.delivered(), Some(true));
+    center.update(cx, |s, cx| {
+        s.clear(cx);
+        assert!(s.queue.items().is_empty());
+    });
+}

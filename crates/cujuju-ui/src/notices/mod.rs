@@ -1,0 +1,225 @@
+//! Render the center inline or select native popups. Subscribe to Event for host routing.
+mod cards;
+mod lines;
+mod motion;
+mod native;
+mod surface;
+use crate::{
+    hooks::Debounce,
+    theme::{Theme, theme},
+};
+pub use cujuju_core::notices::*;
+use gpui::{AnyElement, App, Context, EventEmitter, Rgba, Subscription, Window, prelude::*, rgb};
+pub use native::supports_overlay;
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant, SystemTime},
+};
+
+const GLYPH: f32 = 13.;
+const TOOL: f32 = 12.;
+const WARNING: u32 = 0xf59e0b;
+
+#[derive(Clone)]
+pub struct Tone {
+    pub color: Rgba,
+    pub duration: Option<Duration>,
+    pub tag: Option<String>,
+    pub icon: Option<String>,
+}
+
+/// Return None if the content cannot be rendered. Delivery waits for a successful paint or timeout.
+pub type Renderer = Box<dyn Fn(&Notice, &mut Window, &mut App) -> Option<AnyElement>>;
+pub type Icon = Box<dyn Fn(f32) -> AnyElement>;
+
+#[derive(Default)]
+pub struct Parts {
+    pub head: Option<Renderer>,
+    pub body: Option<Renderer>,
+    pub foot: Option<Renderer>,
+}
+
+pub struct Appearance {
+    pub palette: Option<Theme>,
+    pub top: Theme,
+    pub glyph: f32,
+    pub tool: f32,
+    pub label: String,
+    pub icons: HashMap<String, Icon>,
+    pub renderers: HashMap<String, Parts>,
+    pub tones: HashMap<String, Tone>,
+}
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            palette: None,
+            top: Theme::dark(),
+            glyph: GLYPH,
+            tool: TOOL,
+            label: "Notifications".into(),
+            icons: HashMap::new(),
+            renderers: HashMap::new(),
+            tones: HashMap::new(),
+        }
+    }
+}
+impl Appearance {
+    fn tone(&self, key: &str, t: Theme) -> Tone {
+        if let Some(tone) = self.tones.get(key) {
+            return tone.clone();
+        }
+        let color = match key {
+            "ok" => t.green,
+            "warn" => rgb(WARNING),
+            "error" => t.red,
+            _ => t.accent,
+        };
+        Tone {
+            color,
+            duration: (key == "error").then_some(Duration::ZERO),
+            tag: Some(key.to_uppercase()),
+            icon: Some(key.to_string()),
+        }
+    }
+}
+
+pub struct NoticeCenter {
+    pub appearance: Appearance,
+    queue: Queue,
+    timer: Debounce,
+    native: Option<native::Windows>,
+    warned: HashSet<String>,
+    _observers: Vec<Subscription>,
+    scroll: gpui::ScrollHandle,
+    last_tail: Option<(bool, u64)>,
+    hovered: Option<(surface::Panel, gpui::AnyWindowHandle, bool)>,
+    morph: motion::Morph,
+}
+impl EventEmitter<Event> for NoticeCenter {}
+
+fn now(cx: &App) -> Instant {
+    cx.background_executor().now()
+}
+
+impl NoticeCenter {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let weak = cx.weak_entity();
+        let display = cx.observe_displays(move |_, cx| {
+            weak.update(cx, |s, cx| s.refresh(cx)).ok();
+        });
+        let weak = cx.weak_entity();
+        let close = cx.on_window_closed(move |cx, id| {
+            weak.update(cx, |s, cx| s.closed(id, cx)).ok();
+        });
+        cx.on_release(|s, cx| {
+            if let Some(windows) = s.native.take() {
+                windows.close(cx);
+            }
+        })
+        .detach();
+        let mut queue = Queue::default();
+        queue.configure(
+            Config {
+                reduced_motion: cx.reduce_motion(),
+                ..Default::default()
+            },
+            now(cx),
+        );
+        Self {
+            appearance: Appearance::default(),
+            queue,
+            timer: Debounce::default(),
+            native: None,
+            warned: HashSet::new(),
+            _observers: vec![display, close],
+            scroll: gpui::ScrollHandle::new(),
+            last_tail: None,
+            hovered: None,
+            morph: Default::default(),
+        }
+    }
+    pub fn queue(&self) -> &Queue {
+        &self.queue
+    }
+    pub fn configure(&mut self, mut config: Config, cx: &mut Context<Self>) {
+        config.reduced_motion |= cx.reduce_motion();
+        self.queue.configure(config, now(cx));
+        self.refresh(cx);
+    }
+    pub fn show(&mut self, input: Input, cx: &mut Context<Self>) -> Receipt {
+        let key = &input.tone;
+        if !matches!(key.as_str(), "info" | "ok" | "warn" | "error")
+            && !self.appearance.tones.contains_key(key)
+            && self.warned.insert(format!("tone:{key}"))
+        {
+            eprintln!("Unknown notice tone {key}, using accent");
+        }
+        if let Some(content) = &input.content
+            && !self.appearance.renderers.contains_key(&content.kind)
+            && self.warned.insert(format!("content:{}", content.kind))
+        {
+            eprintln!(
+                "No renderer for notice content {}, using title and body",
+                content.kind
+            );
+        }
+        let duration = self.appearance.tone(key, theme(cx)).duration;
+        let receipt = self.queue.show(input, duration, now(cx), SystemTime::now());
+        if let Some(native) = &mut self.native {
+            native.lost = false;
+        }
+        self.refresh(cx);
+        receipt
+    }
+    pub fn withdraw(&mut self, which: Withdraw, cx: &mut Context<Self>) {
+        self.queue.withdraw(which, now(cx));
+        self.refresh(cx);
+    }
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.queue.clear(now(cx));
+        self.refresh(cx);
+    }
+    pub fn destroy(&mut self, cx: &mut Context<Self>) {
+        if let Some(windows) = self.native.take() {
+            windows.close(cx);
+        }
+        self.queue.destroy();
+        self.refresh(cx);
+    }
+
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let time = now(cx);
+        let mut delay = self.queue.advance(time);
+        let config = self.queue.config();
+        let top = config.style == Style::Top && config.delivery != Delivery::System;
+        let shape = if top { self.queue.drip() } else { Drip::Hidden };
+        let transition = self.morph.update(
+            shape,
+            time,
+            !top || config.reduced_motion || cx.reduce_motion(),
+        );
+        self.sync_windows(cx);
+        if let Some((panel, handle, native)) = self.hovered
+            && (!self.owns(handle, native) || !self.panels(false).contains(&panel))
+        {
+            self.hovered = None;
+            self.queue.pause(false, time);
+            delay = self.queue.advance(time);
+        }
+        let delay = delay.into_iter().chain(transition).min();
+        for event in self.queue.events() {
+            cx.emit(event);
+        }
+        self.timer.cancel();
+        if let Some(delay) = delay {
+            let weak = cx.weak_entity();
+            self.timer.call(delay, cx, move |cx| {
+                weak.update(cx, |s, cx| s.refresh(cx)).ok();
+            });
+        }
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests;

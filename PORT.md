@@ -63,10 +63,27 @@ Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolki
 
 ## [5. Logs and notices](https://github.com/Cujuju/gpui-toolkit/issues/6)
 
-- [ ] `virtual-log` — keyed measurement, invalidation, follow mode, held rows, scroll-to-key and reading-position preservation.
-- [ ] `virtual-log` — coalesced paging in both directions, scroll runway and momentum under live updates.
-- [ ] `electron-notices` — keyed replacement, withdrawal, tone defaults, timers, pause, pinning, actions and custom content.
-- [ ] `electron-notices` — tray, top and console layouts, overlay readiness, delivery toggles and window lifecycle.
+- [x] Variable row estimates, keyed heights across edits and reordering, width and layout invalidation, overscan and end padding. [Geometry](crates/cujuju-core/src/virtual_log/layout.rs) and [measurement before paint](crates/cujuju-ui/src/virtual_log/draw.rs)
+- [x] Follow the newest row or pin the reading edge, fall back to a neighbor after deletion, jump, hold, restore signed offsets and release on input. [Log](crates/cujuju-core/src/virtual_log/mod.rs) and [model tests](crates/cujuju-core/tests/virtual_log.rs)
+- [x] Coalesce each direction, reject stale loads, consume and refill runway, defer corrections during input and fold them near the newest row. [Paging](crates/cujuju-core/src/virtual_log/paging.rs), [motion](crates/cujuju-core/src/virtual_log/motion.rs) and [100,000-row test](crates/cujuju-core/tests/virtual_log.rs)
+- [x] Single Tab stop, arrow navigation, pointer and keyboard row menus, delayed attachments, resize and bidirectional history. [GPUI log](crates/cujuju-ui/src/virtual_log/mod.rs) and [playground with dispatch tests](playground/src/virtual_log.rs)
+- [x] Keyed replacement and withdrawal, delivery receipts, timeouts, pause, pin, unpin, eviction, validated actions and close once. [Queue](crates/cujuju-core/src/notices/queue.rs) and [clock tests](crates/cujuju-core/tests/notices.rs)
+- [x] Tone, icon and duration overrides, custom head, body and foot, hover tools, danger actions, countdown, exit and reduced motion. [Cards](crates/cujuju-ui/src/notices/cards.rs) and [GPUI tests](crates/cujuju-ui/src/notices/tests.rs)
+- [x] Inline and native delivery, six placements and auto, folded tray, top panel, sticky chip, lip, console tail, clear and delivery toggles. [Surfaces](crates/cujuju-ui/src/notices/surface.rs), [transitions](crates/cujuju-ui/src/notices/motion.rs) and [playground](playground/src/notices.rs)
+- [x] Lazy open, warm-up, paint acknowledgment, display work area, popup ownership, closure, replay and teardown. [Native windows](crates/cujuju-ui/src/notices/native.rs) and [window tests](crates/cujuju-ui/src/notices/tests.rs)
+
+The macOS playground run held #1000 through attachment growth, opened the menu for #999,
+paged to #1149 and followed #2000. Native cards measured 320×127 and 320×155 with an
+8 px gap. Expiry reflowed the stack. Retry left the pinned card open. The top panel
+settled to a 200×26 chip and reopened on click. Switching delivery off and back on
+left the tray empty. Inline and native consoles showed one line per notice.
+
+GPUI delivers scroll deltas including momentum. A fling can exhaust the finite runway
+before a slow page arrives. Popups follow painted rectangles, with a single scrolling
+window for stacks taller than the work area. The host handles system delivery via
+`Event::System`. The demo logs that request. Wayland and unknown Linux backends
+use inline or host delivery. Physical touch, multiple displays, Windows and X11
+remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
 
 ## [6. Pattern matching](https://github.com/Cujuju/gpui-toolkit/issues/7)
 
