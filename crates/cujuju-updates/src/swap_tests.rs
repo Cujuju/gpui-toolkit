@@ -56,7 +56,8 @@ const DARWIN: [&str; 2] = ["darwin", "Contents/MacOS/App"];
 
 /// Relaunches without flags. A stand-in for macOS `open` records its arguments and opens nothing.
 fn script(pid: u32, target: &Path, staged: &Path, kind: [&str; 2]) -> Command {
-    let tools = target.parent().unwrap().join("tools");
+    let parent = target.parent().unwrap();
+    let tools = parent.join("tools");
     fs::create_dir_all(&tools).unwrap();
     let open = tools.join("open");
     let record = "#!/bin/sh\necho \"$(printf '[%s]' \"$@\")\" > \"$(dirname \"$0\")/launched\"\n";
@@ -71,12 +72,21 @@ fn script(pid: u32, target: &Path, staged: &Path, kind: [&str; 2]) -> Command {
         UpdatePlatform::Darwin
     };
     let contents = contents(platform, target, Path::new(kind[1])).unwrap_or_default();
+    let aside = aside_path(target).unwrap();
+    let swap_record = tools.join(SWAP_RECORD_NAME);
     let mut command = Command::new(SHELL);
     command
         .args(["-c", SWAP_SCRIPT, SHELL, &pid.to_string()])
         .args([target, staged])
         .args(kind)
-        .args([&inode.to_string(), &contents, RELAUNCH])
+        .args([
+            &inode.to_string(),
+            &contents,
+            aside.to_str().unwrap(),
+            swap_record.to_str().unwrap(),
+            "deadbeef01234567",
+            RELAUNCH,
+        ])
         .stdin(held.map_or_else(Stdio::null, Stdio::from))
         .env("PATH", path);
     command
@@ -353,7 +363,7 @@ fn swap_app_image(lose_staged: bool, expected: &str) {
     let flag = "--user-data-dir=an owner's profile";
     let flags = [marker.clone().into(), flag.into()];
     let app = running_app();
-    apply(&update, Some(&flags), app.id(), &SystemLauncher).unwrap();
+    apply(&update, dir.path(), Some(&flags), app.id(), &SystemLauncher).unwrap();
     if lose_staged {
         fs::remove_file(&path).unwrap();
     }
@@ -364,6 +374,7 @@ fn swap_app_image(lose_staged: bool, expected: &str) {
     assert_eq!(fs::read_to_string(&installed).unwrap(), app_image(expected));
     assert!(!path.exists());
     assert_nothing_set_aside(dir.path());
+    assert!(!dir.path().join(SWAP_RECORD_NAME).exists());
 }
 
 #[cfg(target_os = "linux")]
@@ -430,7 +441,14 @@ fn swap_bundle(lose_staged: bool, expected: &str) {
     let update = stage(&target, rebuilt, "1.0.1", &host.exe).unwrap();
     let app = running_app();
     let flag = "--user-data-dir=owner's";
-    apply(&update, Some(&[flag.into()]), app.id(), &SystemLauncher).unwrap();
+    apply(
+        &update,
+        &root,
+        Some(&[flag.into()]),
+        app.id(),
+        &SystemLauncher,
+    )
+    .unwrap();
     if lose_staged {
         fs::remove_dir_all(&path).unwrap();
     }
@@ -443,6 +461,7 @@ fn swap_bundle(lose_staged: bool, expected: &str) {
     assert!(plist_names_version(&contents, expected));
     assert!(!path.exists());
     assert_nothing_set_aside(&root.join("Applications"));
+    assert!(!root.join(SWAP_RECORD_NAME).exists());
 }
 
 #[cfg(target_os = "macos")]

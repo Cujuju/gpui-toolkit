@@ -8,6 +8,10 @@ use crate::{
     launch::Launcher,
     manifest::UpdatePlatform,
     options::Host,
+    recovery::{
+        SWAP_RECORD_NAME, SwapRecord, aside_path, lock_held, remove_record, unlock_held,
+        write_record,
+    },
     swap::{RELAUNCH, SWAP_SCRIPT},
     sync::{RebuiltUpdate, set_mode},
     verify::verify_staged,
@@ -168,6 +172,7 @@ fn check_bundle(bundle: &Path, installed: &InstalledApp, version: &str, exe: &Pa
 /// Starts applying `update` while the app identified by `pid` is quitting.
 pub(crate) fn apply(
     update: &StagedUpdate,
+    record_dir: &Path,
     relaunch: Option<&[OsString]>,
     pid: u32,
     launcher: &dyn Launcher,
@@ -196,14 +201,46 @@ pub(crate) fn apply(
         InstallTarget::Swap(installed) => {
             let contents = installed.verified_contents()?;
             let path = &installed.path;
+            let aside = aside_path(path)?;
+            let record_path = record_dir.join(SWAP_RECORD_NAME);
+            let record = SwapRecord::for_install(
+                pid,
+                installed,
+                aside.clone(),
+                staged.clone(),
+                contents.clone(),
+            )?;
+            let held = installed.hold()?;
+            if let Some(file) = held.as_ref() {
+                lock_held(file).map_err(Error::Io)?;
+            }
+            if let Err(error) = write_record(&record_path, &record) {
+                if let Some(file) = held.as_ref() {
+                    unlock_held(file);
+                }
+                return Err(error);
+            }
             let mut args: Vec<OsString> = vec!["-c".into(), SWAP_SCRIPT.into(), SHELL.into()];
             args.extend([pid.to_string().into(), path.into(), staged.into()]);
             args.push(installed.platform.as_str().into());
             args.push((&installed.executable).into());
-            args.extend([installed.inode().to_string().into(), contents.into()]);
+            args.extend([
+                installed.inode().to_string().into(),
+                contents.into(),
+                aside.into(),
+                record_path.clone().into(),
+                record.swap_id.into(),
+            ]);
             args.push(relaunch.map_or("", |_| RELAUNCH).into());
             args.extend_from_slice(relaunch.unwrap_or_default());
-            launcher.start(Path::new(SHELL), &args, installed.hold()?)
+            let started = launcher.start(Path::new(SHELL), &args, held);
+            if started.is_err() {
+                if let Ok(Some(file)) = installed.hold() {
+                    unlock_held(&file);
+                }
+                remove_record(&record_path);
+            }
+            started
         }
     }
     .map_err(Error::Io)
