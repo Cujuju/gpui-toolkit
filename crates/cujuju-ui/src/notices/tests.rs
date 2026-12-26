@@ -494,11 +494,24 @@ fn the_pointer_is_followed_between_notices(cx: &mut TestAppContext) {
     assert!(next(cx), "the pointer came back while nothing was shown");
 }
 
-struct Holder(Entity<NoticeCenter>);
+/// Windows reports only the loss of hover when the pointer leaves, and test windows never do.
+#[test]
+fn a_pointer_reported_elsewhere_is_not_over_the_window() {
+    let mut pointer = surface::Pointer::default();
+    pointer.enter(true);
+    assert!(!pointer.over(false));
+    pointer.enter(true);
+    assert!(pointer.over(true));
+    let mut unreported = surface::Pointer::default();
+    unreported.enter(false);
+    assert!(unreported.over(false));
+}
+
+struct Holder(Option<Entity<NoticeCenter>>);
 
 impl Render for Holder {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        self.0.clone()
+        div().children(self.0.clone())
     }
 }
 
@@ -506,11 +519,33 @@ impl Render for Holder {
 fn closing_the_hovered_window_resumes(cx: &mut TestAppContext) {
     let center = cx.new(NoticeCenter::new);
     let held = center.clone();
-    let (_, cx) = cx.add_window_view(|_, _| Holder(held));
+    let (_, cx) = cx.add_window_view(|_, _| Holder(Some(held)));
     hover_card(&center, cx);
     cx.update(|w, _| w.remove_window());
     cx.run_until_parked();
     center.read_with(&cx.cx, |s, _| assert!(!s.queue.paused()));
+}
+
+#[gpui::test]
+fn removing_the_hovered_center_resumes(cx: &mut TestAppContext) {
+    let center = cx.new(NoticeCenter::new);
+    let held = center.clone();
+    let (holder, cx) = cx.add_window_view(|_, _| Holder(Some(held)));
+    hover_card(&center, cx);
+    let place = |center, cx: &mut VisualTestContext| {
+        holder.update(cx, |h, cx| {
+            h.0 = center;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // Real windows update again after each frame, which releases what the frame dropped.
+        cx.update(|_, _| ());
+    };
+    place(None, cx);
+    assert!(!center.read_with(cx, |s, _| s.queue.paused()));
+    // The pointer may have left while nothing tracked it.
+    place(Some(center.clone()), cx);
+    assert!(!center.read_with(cx, |s, _| s.queue.paused()));
 }
 
 #[gpui::test]

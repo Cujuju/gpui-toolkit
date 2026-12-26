@@ -155,7 +155,7 @@ impl Render for Popup {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .child(s.presence(cx))
+                    .child(s.presence(true, cx))
                     .child(content)
                     .into_any_element()
             })

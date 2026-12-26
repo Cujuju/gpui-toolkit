@@ -95,7 +95,7 @@ pub struct NoticeCenter {
     last_tail: Option<(bool, u64)>,
     /// Every popup window tracks its own pointer, so more than one can report it for a moment.
     hovered: HashSet<surface::Hover>,
-    pointers: HashMap<gpui::WindowId, surface::Pointer>,
+    mounts: HashMap<gpui::WindowId, surface::Mount>,
     reduce_motion: bool,
     morph: motion::Morph,
 }
@@ -114,8 +114,6 @@ impl NoticeCenter {
         let weak = cx.weak_entity();
         let close = cx.on_window_closed(move |cx, id| {
             weak.update(cx, |s, cx| {
-                s.pointers.remove(&id);
-                s.leave(id, cx);
                 s.closed(id, cx);
             })
             .ok();
@@ -137,7 +135,7 @@ impl NoticeCenter {
             scroll: gpui::ScrollHandle::new(),
             last_tail: None,
             hovered: HashSet::new(),
-            pointers: HashMap::new(),
+            mounts: HashMap::new(),
             reduce_motion: cx.reduce_motion(),
             morph: Default::default(),
         }
