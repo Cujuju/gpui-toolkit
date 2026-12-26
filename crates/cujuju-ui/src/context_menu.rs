@@ -473,7 +473,7 @@ pub struct ContextMenu {
 impl ContextMenu {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::from(watch_escape(cx));
-        subscriptions.push(watch_release(window, cx));
+        subscriptions.push(watch_release(cx));
         Self {
             layer: Layer::new(LayerKind::Panel, window, cx),
             focus: cx.focus_handle(),
@@ -502,7 +502,7 @@ impl ContextMenu {
         self.position = position;
         self.timer = None;
         self.layer.open(window, cx);
-        window.focus(&self.focus, cx);
+        self.layer.focus(&self.focus, window, cx);
         cx.notify();
     }
 

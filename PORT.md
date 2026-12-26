@@ -41,7 +41,7 @@ Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolki
 - [x] `kv-tooltip`: key/value rows, hover intent, delayed dismissal, keyboard focus, frozen values, anchored placement, stable edge clamping, and Escape only while a panel is on screen. [Tooltip](crates/cujuju-ui/src/tooltip.rs), [intent model](crates/cujuju-core/src/overlay/hover.rs) and [tests](crates/cujuju-ui/tests/overlays/tooltip.rs)
 - [x] Overlays with a dock: dialogs cover floating panels and end running drags, a held Space leaves no pan behind, popovers and tooltips keep the floating panel they came from, and popovers work in detached panels. [Layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/dock.rs)
 - [x] Hints beside dialogs ([#25](https://github.com/Cujuju/gpui-toolkit/issues/25)): a dialog covers pending and visible hints of the page, including dock hints, disabled menu reasons, key and value tooltips and any GPUI tooltip built with `native_tooltip`. The pattern workshop counts as a dialog. Hints above the dialog and in other windows still show. [Wrapper](crates/cujuju-ui/src/tooltip.rs) and [tests](crates/cujuju-ui/tests/overlays/hint.rs). Editable rows and X11 are checked with phase 4.
-- [x] Surfaces that are open but not drawn ([#36](https://github.com/Cujuju/gpui-toolkit/issues/36)): inside a parent hidden with `display: none`, or while its anchor is clipped, a dialog, popover, menu or tooltip takes no keys and gives focus back. It returns in order when it is drawn again, and a dialog then starts on Cancel. [Lifecycle](crates/cujuju-ui/src/layer/presence.rs) and [tests](crates/cujuju-ui/tests/overlays/hidden.rs)
+- [x] Surfaces that are open but not drawn ([#36](https://github.com/Cujuju/gpui-toolkit/issues/36)): inside a parent hidden with `display: none`, or while its anchor is clipped, a dialog, popover, menu or tooltip takes no keys and gives focus back. It returns in order when it is drawn again, and a dialog then starts on Cancel. Focus never returns into a hidden surface. A dialog also keeps focus inside after it moves to another window. [Lifecycle](crates/cujuju-ui/src/layer/presence.rs), [tests](crates/cujuju-ui/tests/overlays/hidden.rs) and [return order](crates/cujuju-ui/tests/overlays/returning.rs)
 
 The [Surfaces page](playground/src/surfaces.rs) ran natively on Windows 11 in the dark and
 light themes with isolated settings. Window captures confirmed nested popovers, a popover
@@ -54,6 +54,10 @@ GPUI blurs only what lies behind a window. Menus inside a window are therefore o
 blur strength and backdrop saturation have no controls, though saved values are kept.
 Surfaces beneath an open dialog are inert, so a press in the dialog does not dismiss them.
 Menus also move with the Up, Down, Home and End keys. Hosts store the tint JSON themselves.
+
+GPUI places floating surfaces in ten rounds. When many popovers with nested ones are open at
+once, such as six pairs, overlapping ones may take each other's presses. A dialog above them
+still takes its own.
 
 GPUI does not report whether the system accepted a blur request, so hosts should let users
 turn it off. It also cannot hold back capture listeners, such as `capture_key_down` on a root

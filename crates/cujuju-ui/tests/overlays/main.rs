@@ -7,6 +7,7 @@ mod hidden;
 mod hint;
 mod menu;
 mod popover;
+mod returning;
 mod tooltip;
 
 use gpui::{

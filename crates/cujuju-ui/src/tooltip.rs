@@ -151,13 +151,24 @@ impl TooltipState {
                 }
             });
         }));
+        // The tooltip may be removed while a control in its panel has focus.
+        subscriptions.push(cx.on_release(|this, cx| {
+            let layer = this.layer.clone();
+            layer.update_window(cx, |window, cx| {
+                if layer.is_open() {
+                    layer.close(window, cx);
+                    layer.leave_scope(window, cx);
+                }
+            });
+        }));
+        let panel_focus = cx.focus_handle();
         Self {
-            layer: Layer::new(LayerKind::Hint, window, cx),
+            layer: Layer::new(LayerKind::Hint, window, cx).with_scope(&panel_focus),
             intent: HoverIntent::default(),
             config,
             placement: CursorPlacement::default(),
             trigger_focus,
-            panel_focus: cx.focus_handle(),
+            panel_focus,
             cursor: Point::default(),
             trigger: Bounds::default(),
             shown_at: None,
@@ -254,6 +265,7 @@ impl TooltipState {
 
     fn disappear(&mut self, window: &mut Window, cx: &mut App) {
         self.layer.close(window, cx);
+        self.layer.leave_scope(window, cx);
         self.panel = None;
         self.over_panel = false;
         self.shown_at = None;

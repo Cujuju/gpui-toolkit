@@ -136,6 +136,8 @@ pub struct AlertDialog {
     error: Option<SharedString>,
     /// Changes on every close, so a late result cannot affect a dialog opened since.
     session: usize,
+    /// Keeps focus inside, in the window that shows the dialog.
+    _containment: Subscription,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -149,7 +151,28 @@ impl AlertDialog {
                 Self::contain_key(&this, event, window, cx);
             }
         }));
-        subscriptions.push(cx.on_focus_out(&scope, window, |this, event, window, cx| {
+        subscriptions.push(watch_release(cx));
+        let cancel = cx.focus_handle().tab_stop(true);
+        Self {
+            layer: Layer::new(LayerKind::Modal, window, cx).with_first_focus(&cancel),
+            options: AlertDialogOptions::new(""),
+            scope: scope.clone(),
+            cancel,
+            confirm: cx.focus_handle().tab_stop(true),
+            pending: false,
+            error: None,
+            session: 0,
+            _containment: Self::contain_focus(&scope, window, cx),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn contain_focus(
+        scope: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.on_focus_out(scope, window, |this, event, window, cx| {
             // Focus may move to a surface opened later. Focus events also fire when the window
             // itself is deactivated.
             if this.is_in_front(window)
@@ -158,19 +181,13 @@ impl AlertDialog {
             {
                 window.focus(&previous, cx);
             }
-        }));
-        subscriptions.push(watch_release(window, cx));
-        let cancel = cx.focus_handle().tab_stop(true);
-        Self {
-            layer: Layer::new(LayerKind::Modal, window, cx).with_first_focus(&cancel),
-            options: AlertDialogOptions::new(""),
-            scope,
-            cancel,
-            confirm: cx.focus_handle().tab_stop(true),
-            pending: false,
-            error: None,
-            session: 0,
-            _subscriptions: subscriptions,
+        })
+    }
+
+    /// Focus events belong to one window, so follow the dialog into another.
+    fn follow_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.layer.is_in(window) {
+            self._containment = Self::contain_focus(&self.scope.clone(), window, cx);
         }
     }
 
@@ -204,6 +221,7 @@ impl AlertDialog {
         }
         self.options = options;
         self.error = None;
+        self.follow_window(window, cx);
         self.layer.open(window, cx);
         window.focus(&self.cancel, cx);
         cx.notify();
@@ -302,9 +320,11 @@ impl AlertDialog {
         {
             return;
         }
+        // Nothing can be chosen before the dialog has been on screen.
+        let drawn = dialog.layer.is_drawn();
         let (on_cancel, on_confirm) = (
-            dialog.cancel.is_focused(window),
-            dialog.confirm.is_focused(window),
+            drawn && dialog.cancel.is_focused(window),
+            drawn && dialog.confirm.is_focused(window),
         );
         match keystroke.key.as_str() {
             "escape" if !modifiers.modified() => {
@@ -400,6 +420,7 @@ fn spinner(cx: &App) -> impl IntoElement {
 
 impl Render for AlertDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_window(window, cx);
         self.layer.place_in_tree(None, window, cx);
         if !self.is_open() {
             return div().absolute().into_any_element();

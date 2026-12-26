@@ -36,8 +36,8 @@ type OnShown = Rc<dyn Fn(&mut Window, &mut App)>;
 struct Anchor {
     mark: EntityId,
     bounds: Bounds<Pixels>,
-    /// False once scrolled out of every clipping ancestor.
-    visible: bool,
+    /// The part inside every clipping ancestor. `None` once scrolled out of view.
+    visible: Option<Bounds<Pixels>>,
 }
 
 /// Open state for one popover. Closing returns focus to where it was before opening. It also
@@ -62,7 +62,7 @@ pub struct PopoverState {
 impl PopoverState {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::from(watch_escape(cx));
-        subscriptions.push(watch_release(window, cx));
+        subscriptions.push(watch_release(cx));
         Self {
             layer: Layer::new(LayerKind::Panel, window, cx),
             focus: cx.focus_handle(),
@@ -136,7 +136,7 @@ impl PopoverState {
         }
     }
 
-    /// Presses on the anchors are left for the trigger to handle.
+    /// Presses on the visible anchors are left for the trigger to handle.
     fn pressed_outside(
         this: &Entity<Self>,
         position: Point<Pixels>,
@@ -144,7 +144,10 @@ impl PopoverState {
         cx: &mut App,
     ) {
         let state = this.read(cx);
-        let anchors = [state.anchor.map(|anchor| anchor.bounds), state.side_anchor];
+        let anchors = [
+            state.anchor.and_then(|anchor| anchor.visible),
+            state.side_anchor,
+        ];
         let on_anchor = anchors
             .into_iter()
             .flatten()
@@ -189,6 +192,14 @@ fn is_visible(start: Pixels, end: Pixels, from: Pixels, to: Pixels) -> bool {
     }
 }
 
+/// The part of an anchor that no clipping ancestor cuts off. Call during prepaint.
+pub(crate) fn visible_part(bounds: Bounds<Pixels>, window: &Window) -> Option<Bounds<Pixels>> {
+    let mask = window.content_mask().bounds;
+    let visible = is_visible(bounds.left(), bounds.right(), mask.left(), mask.right())
+        && is_visible(bounds.top(), bounds.bottom(), mask.top(), mask.bottom());
+    visible.then(|| bounds.intersect(&mask))
+}
+
 /// Wraps the trigger a popover opens from.
 pub fn popover_anchor(state: &Entity<PopoverState>, trigger: impl IntoElement) -> PopoverAnchor {
     PopoverAnchor {
@@ -197,7 +208,8 @@ pub fn popover_anchor(state: &Entity<PopoverState>, trigger: impl IntoElement) -
     }
 }
 
-/// Lives as long as an anchor is drawn. Without one the popover is hidden.
+/// Lives as long as an anchor is placed on the page, so not inside a hidden parent. Without one
+/// the popover is hidden.
 struct AnchorMark;
 
 impl AnchorMark {
@@ -225,17 +237,15 @@ pub struct PopoverAnchor {
 }
 
 impl RenderOnce for PopoverAnchor {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = self.state.read(cx).anchor_focus.clone();
         let state = self.state;
-        let key = ("popover-anchor", state.entity_id());
-        let mark = window
-            .use_keyed_state(key, cx, |_, cx| AnchorMark::new(&state, cx))
-            .entity_id();
         let measure = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-            let mask = window.content_mask().bounds;
-            let visible = is_visible(bounds.left(), bounds.right(), mask.left(), mask.right())
-                && is_visible(bounds.top(), bounds.bottom(), mask.top(), mask.bottom());
+            let key = ("popover-anchor", state.entity_id());
+            let mark = window
+                .use_keyed_state(key, cx, |_, cx| AnchorMark::new(&state, cx))
+                .entity_id();
+            let visible = visible_part(bounds, window);
             state.update(cx, |state, _| {
                 state.anchor = Some(Anchor {
                     mark,
@@ -429,7 +439,7 @@ impl RenderOnce for AnchoredPopover {
             let bounds = rect(floating_bounds(window, cx));
             state.update(cx, |this, cx| {
                 let anchor = this.anchor;
-                let shown = anchor.is_some_and(|anchor| anchor.visible);
+                let shown = anchor.is_some_and(|anchor| anchor.visible.is_some());
                 if this.shown != shown {
                     this.shown = shown;
                     // Observers may read `is_shown`, so tell them once drawing is done.
