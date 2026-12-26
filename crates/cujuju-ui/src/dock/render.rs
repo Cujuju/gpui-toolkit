@@ -44,6 +44,7 @@ impl Render for Dock {
         } else {
             // Every header shows here, so nothing hides behind the rail's overflow button.
             self.overflowed.clear();
+            self.drop_rail();
             self.stack(window, cx)
         };
         let gap = self.metrics().card_gap;

@@ -114,7 +114,7 @@ pub struct Dock {
     pub(super) pointer: PointerDrag,
     pub(super) gesture: Gesture,
     pub(super) escape: EscapeOwner,
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 5],
 }
 
 impl EventEmitter<DockViewEvent> for Dock {}
@@ -127,7 +127,6 @@ impl Dock {
         cx: &mut Context<Self>,
     ) -> Self {
         let [blur, escape] = watch(window, cx);
-        let [space, unfocused, inactive] = watch_held_space(window, cx);
         Self {
             state: DockState::new(options),
             auto_hide: AutoHide::default(),
@@ -154,9 +153,7 @@ impl Dock {
             _subscriptions: [
                 blur,
                 escape,
-                space,
-                unfocused,
-                inactive,
+                watch_held_space(cx),
                 Self::watch_windows(window, cx),
                 cx.on_release(Self::close_windows),
             ],

@@ -27,6 +27,7 @@ impl Dock {
         let empty = self.state.options.has_rail_divider() && self.state.rail_ids().is_empty();
         if empty {
             self.overflowed.clear();
+            self.drop_rail();
         }
         let theme = theme(cx);
         let left = self.state.options.rail_side == RailSide::Left;

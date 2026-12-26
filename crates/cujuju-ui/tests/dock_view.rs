@@ -1081,3 +1081,93 @@ fn a_key_press_does_not_end_a_hover(cx: &mut TestAppContext) {
     wait(Duration::from_secs(2), cx);
     assert!(is_open(&host, "a", cx), "the pointer never left");
 }
+
+#[gpui::test]
+fn a_spent_space_stays_spent_through_deactivation(cx: &mut TestAppContext) {
+    let (host, cx) = panning(cx);
+    space_down(cx);
+    assert_eq!(drag_rail(&host, cx), px(-40.));
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    space_up(cx);
+    let clicks = |cx: &mut VisualTestContext| host.read_with(cx, |h, _| h.outside_clicks.get());
+    assert_eq!(clicks(cx), 0);
+    press("space", cx);
+    assert_eq!(clicks(cx), 1);
+}
+
+#[gpui::test]
+fn a_rail_that_is_gone_takes_no_press(cx: &mut TestAppContext) {
+    let (host, cx) = panning(cx);
+    edit(&host, cx, |state| {
+        state.options.orientation = Orientation::Vertical;
+    });
+    space_down(cx);
+    let (from, to) = (bounds("activator-a", cx), bounds("activator-b", cx));
+    let start = point(px(10.), from.center().y);
+    let below = point(px(10.), to.bottom() - px(2.));
+    drag(start, below, cx);
+    release(below, cx);
+    assert_eq!(order(&host, cx)[..2], ["b", "a"]);
+}
+
+/// A page that mounts its dock after the window opens.
+struct Late {
+    focus: FocusHandle,
+    dock: Option<Entity<Dock>>,
+}
+
+impl Render for Late {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        cujuju_ui::hooks::track_held_space(div())
+            .track_focus(&self.focus)
+            .size_full()
+            .children(self.dock.clone())
+    }
+}
+
+#[gpui::test]
+fn a_space_held_before_the_dock_mounts_is_still_let_go(cx: &mut TestAppContext) {
+    let (page, cx) = cx.add_window_view(|window, cx| {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Late { focus, dock: None }
+    });
+    cx.simulate_resize(size(px(900.), px(300.)));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    space_down(cx);
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let dock = page.update_in(cx, |page, window, cx| {
+        let options = DockOptions {
+            rail_overflow: RailOverflow::Pan,
+            ..columns()
+        };
+        let dock = cx.new(|cx| Dock::new(options, DockLook::default(), window, cx));
+        for spec in specs(&["a", "b", "c", "d", "e", "f", "g", "h"]) {
+            let id = spec.id.clone();
+            let body = cx.new(|cx| Body {
+                id: id.clone(),
+                width: px(100.),
+                focus: cx.focus_handle(),
+            });
+            let panel = DockPanel::new(spec, format!("Panel {id}"), body);
+            dock.update(cx, |dock, cx| dock.add_panel(panel, cx))
+                .unwrap();
+        }
+        page.dock = Some(dock.clone());
+        cx.notify();
+        dock
+    });
+    cx.run_until_parked();
+    let button = bounds("activator-a", cx).center();
+    let to = bounds("activator-b", cx);
+    let below = point(to.center().x, to.bottom() - px(2.));
+    drag(button, below, cx);
+    release(below, cx);
+    let first = dock.read_with(cx, |dock, _| dock.state().order().next().map(str::to_owned));
+    assert_eq!(first.as_deref(), Some("b"), "an ordinary drag reorders");
+}

@@ -134,7 +134,8 @@ impl Dock {
     }
 
     fn rail_pans(&self) -> bool {
-        self.state.options.rail_overflow == RailOverflow::Pan
+        self.spot(&Spot::Rail).is_some()
+            && self.state.options.rail_overflow == RailOverflow::Pan
             && self.rail_scroll.max_offset().y > Pixels::ZERO
     }
 
@@ -149,6 +150,12 @@ impl Dock {
             && self.rail_hovered
             && self.rail_pans()
             && !self.state.rail_ids().into_iter().any(focused)
+    }
+
+    /// The rail is not drawn, so what was measured or hovered on it no longer counts.
+    pub(super) fn drop_rail(&mut self) {
+        self.spots.remove(&Spot::Rail);
+        self.rail_hovered = false;
     }
 
     pub(super) fn panning(&self) -> bool {
