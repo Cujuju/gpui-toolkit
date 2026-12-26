@@ -227,6 +227,92 @@ fn focus_does_not_return_to_a_dialog_that_was_hidden(cx: &mut TestAppContext) {
     }
 }
 
+/// Also shows the menu again if it is open and hidden.
+fn open_menu(parts: &Parts, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        parts.menu.update(cx, |menu, cx| {
+            let options = ContextMenuOptions::new([MenuItem::new("Copy", |_, _| {}).into()]);
+            menu.open(at(200., 200.), options, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    set(&parts.menu_hidden, false, cx);
+}
+
+fn close_menu(parts: &Parts, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| parts.menu.update(cx, |menu, cx| menu.close(window, cx)));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn focus_does_not_return_to_a_field_first_drawn_beneath_a_dialog(cx: &mut TestAppContext) {
+    for hidden in [false, true] {
+        let mut cx = cx.new_app();
+        let (parts, cx) = parts(&mut cx);
+        cx.update(|window, cx| {
+            parts.popover.update(cx, |state, cx| state.open(window, cx));
+            window.focus(&parts.field, cx);
+            let options = AlertDialogOptions::new("Delete layout?");
+            parts
+                .first
+                .update(cx, |dialog, cx| dialog.open(options, window, cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.shows("field") && is_open(&parts.first, cx));
+        set(&parts.popover_hidden, hidden, cx);
+        dismiss(&parts.first, cx);
+        assert_eq!(cx.has_focus(&parts.page), hidden);
+        assert_eq!(cx.has_focus(&parts.field), !hidden);
+    }
+}
+
+#[gpui::test]
+fn a_menu_returns_focus_into_a_popover_that_was_hidden_meanwhile(cx: &mut TestAppContext) {
+    for hides in [false, true] {
+        let mut cx = cx.new_app();
+        let (parts, cx) = parts(&mut cx);
+        open_menu(&parts, cx);
+        set(&parts.menu_hidden, true, cx);
+        show(&parts.popover, cx);
+        cx.move_focus(&parts.field);
+        open_menu(&parts, cx);
+        assert!(!cx.has_focus(&parts.field));
+        if hides {
+            set(&parts.popover_hidden, true, cx);
+            set(&parts.popover_hidden, false, cx);
+        }
+        close_menu(&parts, cx);
+        assert!(cx.has_focus(&parts.field), "popover hides: {hides}");
+    }
+}
+
+#[gpui::test]
+fn a_menu_and_a_popover_do_not_return_focus_to_each_other(cx: &mut TestAppContext) {
+    for menu_first in [false, true] {
+        let mut cx = cx.new_app();
+        let (parts, cx) = parts(&mut cx);
+        open_menu(&parts, cx);
+        show(&parts.popover, cx);
+        cx.move_focus(&parts.field);
+        set(&parts.menu_hidden, true, cx);
+        assert!(cx.has_focus(&parts.field));
+        open_menu(&parts, cx);
+        assert!(!cx.has_focus(&parts.field));
+        if menu_first {
+            close_menu(&parts, cx);
+            assert!(cx.has_focus(&parts.field));
+        }
+        cx.update(|window, cx| {
+            parts
+                .popover
+                .update(cx, |state, cx| state.close(window, cx))
+        });
+        cx.run_until_parked();
+        close_menu(&parts, cx);
+        assert!(cx.has_focus(&parts.page), "menu first: {menu_first}");
+    }
+}
+
 #[gpui::test]
 fn focus_returns_to_a_popover_that_was_shown_again(cx: &mut TestAppContext) {
     let (parts, cx) = parts(cx);

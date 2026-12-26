@@ -182,6 +182,14 @@ fn records(window: &Window, cx: &App) -> Vec<Rc<Record>> {
     records.into_iter().map(|(_, record)| record).collect()
 }
 
+fn locate_returns(window: &mut Window, cx: &mut App) {
+    for record in records(window, cx) {
+        if record.needs_locating() {
+            record.locate_return(window, cx);
+        }
+    }
+}
+
 /// Repeats what opening did for surfaces that are back, oldest first.
 fn finish_return(window: &mut Window, cx: &mut App) {
     let open = records(window, cx);
@@ -213,7 +221,6 @@ fn finish_return(window: &mut Window, cx: &mut App) {
         let Some(released) = record.released.take() else {
             continue;
         };
-        record.redirect_older(&open);
         let held = released.held.and_then(|focus| focus.upgrade());
         let held = held.filter(|focus| focus.is_rendered(window));
         let left = released.left.and_then(|focus| focus.upgrade());
@@ -225,8 +232,7 @@ fn finish_return(window: &mut Window, cx: &mut App) {
         };
         let Some(target) = target else { continue };
         if window.focused(cx).is_some_and(|current| current != target) {
-            let current = ReturnFocus::current(record, window, cx);
-            *record.return_focus.borrow_mut() = current;
+            record.return_to(ReturnFocus::current(record, window, cx));
         }
         window.focus(&target, cx);
     }
@@ -297,6 +303,13 @@ impl Layer {
         *self.record.last_focus.borrow_mut() = window.focused(cx).map(|focus| focus.downgrade());
         self.record.drawn.set(true);
         self.record.placement.suspended.set(false);
+        // The owner of the target may itself be hidden.
+        if records(window, cx)
+            .iter()
+            .any(|record| record.needs_locating())
+        {
+            window.defer(cx, locate_returns);
+        }
         match self.record.stage.get() {
             Stage::Opened => self.record.set_stage(Stage::Drawn),
             Stage::Hidden => {

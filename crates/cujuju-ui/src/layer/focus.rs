@@ -10,6 +10,8 @@ pub(super) struct ReturnFocus {
     focus: Option<WeakFocusHandle>,
     /// The surface that held it. GPUI cannot tell once that surface is off screen.
     within: Weak<Record>,
+    /// Whether `within` is final, once a frame has shown what has focus.
+    located: bool,
     /// Set when it came from an older surface that closed, whose opening order this is. Surfaces
     /// that share it hand the keyboard to each other before it returns.
     inherited: Option<usize>,
@@ -21,15 +23,27 @@ impl ReturnFocus {
         let Some(focus) = window.focused(cx) else {
             return Self::default();
         };
+        let mut current = Self {
+            focus: Some(focus.downgrade()),
+            ..Self::default()
+        };
+        current.locate(record, window, cx);
+        current
+    }
+
+    /// Finds the surface around a target of `record`. A field can have focus before it is drawn,
+    /// and only a frame tells what is around it.
+    fn locate(&mut self, record: &Rc<Record>, window: &Window, cx: &App) {
+        let Some(focus) = self.handle() else { return };
         let within = cx
             .global::<Layers>()
             .all_in(window.window_handle().window_id())
             .filter(|(_, other)| !Rc::ptr_eq(other, record) && other.holds(&focus, window))
             .max_by_key(|(order, _)| *order);
-        Self {
-            focus: Some(focus.downgrade()),
-            within: within.map_or_else(Weak::new, |(_, holder)| Rc::downgrade(&holder)),
-            inherited: None,
+        self.located = focus.is_rendered(window);
+        // Off screen, a surface found earlier still counts.
+        if self.located || within.is_some() {
+            self.within = within.map_or_else(Weak::new, |(_, holder)| Rc::downgrade(&holder));
         }
     }
 
@@ -50,22 +64,27 @@ impl ReturnFocus {
         self.focus.as_ref()?.upgrade()
     }
 
+    /// The surfaces it leads through, starting with the one that held it.
+    fn path(&self) -> Vec<Rc<Record>> {
+        let mut path: Vec<Rc<Record>> = Vec::new();
+        let mut next = self.within.upgrade();
+        while let Some(holder) = next.filter(|next| !path.iter().any(|seen| Rc::ptr_eq(seen, next)))
+        {
+            next = holder.return_focus.borrow().within.upgrade();
+            path.push(holder);
+        }
+        path
+    }
+
     /// Where focus can go now. While the surface that held it is hidden, that is where the hidden
     /// one returns focus. The target itself stays, since the surface may be back before it is used.
     pub fn destination(&self) -> Option<FocusHandle> {
-        let mut target = self.clone();
-        let mut passed = Vec::new();
-        while let Some(within) = target.within.upgrade()
-            && within.passes_focus_on()
-        {
-            // A dialog that came back to the front may return focus into what was opened from it.
-            if passed.iter().any(|record| Rc::ptr_eq(record, &within)) {
-                return None;
-            }
-            target = within.return_focus.borrow().clone();
-            passed.push(within);
+        let path = self.path();
+        let hidden = path.iter().take_while(|holder| holder.passes_focus_on());
+        match hidden.last() {
+            Some(last) => last.return_focus.borrow().handle(),
+            None => self.handle(),
         }
-        target.handle()
     }
 
     pub fn apply(&self, window: &mut Window, cx: &mut App) {
@@ -111,16 +130,27 @@ impl Record {
         }
     }
 
-    /// Surfaces that this one has come in front of close after it, so they cannot return focus into
-    /// it. Call before it notes where focus is now.
-    pub(super) fn redirect_older(self: &Rc<Self>, open: &[Rc<Self>]) {
-        let own = self.return_focus.borrow().clone();
-        for older in open.iter().filter(|other| other.order < self.order) {
-            let mut target = older.return_focus.borrow_mut();
+    /// Returns focus to `to` from now on. A surface on the way there that would return focus into
+    /// this one returns it to where this one did so far, so that they do not lead to each other.
+    pub(super) fn return_to(self: &Rc<Self>, to: ReturnFocus) {
+        for holder in to.path() {
+            let mut target = holder.return_focus.borrow_mut();
             if target.is_within(self) {
-                target.redirect(&own);
+                target.redirect(&self.return_focus.borrow());
+                break;
             }
         }
+        *self.return_focus.borrow_mut() = to;
+    }
+
+    pub(super) fn needs_locating(&self) -> bool {
+        let target = self.return_focus.borrow();
+        !target.located && target.handle().is_some()
+    }
+
+    /// Finds the surface around its return target. Call after a frame.
+    pub(super) fn locate_return(self: &Rc<Self>, window: &Window, cx: &App) {
+        self.return_focus.borrow_mut().locate(self, window, cx);
     }
 
     /// Moves focus out of a surface that has gone to another window.
