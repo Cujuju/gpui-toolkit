@@ -569,13 +569,50 @@ fn a_search_field_is_named_after_its_submenu(cx: &mut TestAppContext) {
     open_at(&menu, 100., 100., searchable(&Log::default()), cx);
     cx.hover("menu-Symbols");
     let tree = cx.accessible();
-    assert!(tree.contains("Search Symbols"), "{tree}");
+    // Both the search region and the field that takes the focus.
+    assert_eq!(tree.matches("\"Search Symbols\"").count(), 2, "{tree}");
 }
 
 #[gpui::test]
-fn a_menu_opened_over_a_dialog_works_by_keyboard(cx: &mut TestAppContext) {
+fn submenus_hold_still_beneath_a_dialog(cx: &mut TestAppContext) {
     let log = Log::default();
-    let ((menu, dialog), _, cx) = host(
+    let ((menu, dialog), _, cx) = with_dialog(cx);
+    open_at(&menu, 100., 100., searchable(&log), cx);
+    let row = cx.bounds("menu-Recent");
+    let (edge, bottom) = (f32::from(row.right()), f32::from(row.bottom()));
+    cx.move_to(edge - 30., bottom - 3.);
+    // Heading for the open submenu, across Symbols.
+    cx.move_to(edge - 10., bottom + 6.);
+    open_dialog(&dialog, cx);
+    cx.wait(2000);
+    cx.press("escape");
+    assert!(cx.shows("menu-One") && !cx.shows("menu-AAPL"));
+    cx.press("down enter");
+    assert_eq!(taken(&log), ["One"]);
+}
+
+#[gpui::test]
+fn keys_work_after_the_focused_item_disappears(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let (menu, _, cx) = page(cx);
+    let shown = Rc::new(RefCell::new(true));
+    let (read, write) = (shown.clone(), shown);
+    let once = MenuItem::new("Once", move |_, _| *write.borrow_mut() = false)
+        .when(move |_| *read.borrow())
+        .keep_open();
+    let options = ContextMenuOptions::new([once.into(), item(&log, "Paste").into()]);
+    open_at(&menu, 100., 100., options, cx);
+    cx.press("down enter");
+    assert!(is_open(&menu, cx) && !cx.shows("menu-Once"));
+    cx.press("down enter");
+    assert_eq!(taken(&log), ["Paste"]);
+}
+
+type WithDialog = (Menu, Entity<AlertDialog>);
+
+fn with_dialog(cx: &mut TestAppContext) -> (WithDialog, Entity<Host>, &mut VisualTestContext) {
+    cx.update(bind_input_keys);
+    host(
         cx,
         |window, cx| {
             (
@@ -584,12 +621,20 @@ fn a_menu_opened_over_a_dialog_works_by_keyboard(cx: &mut TestAppContext) {
             )
         },
         |(menu, dialog), _, _| div().child(menu.clone()).child(dialog.clone()),
-    );
-    cx.update(|window, cx| {
-        dialog.update(cx, |dialog, cx| {
-            dialog.open(AlertDialogOptions::new("Delete?"), window, cx)
-        })
-    });
+    )
+}
+
+fn open_dialog(dialog: &Entity<AlertDialog>, cx: &mut VisualTestContext) {
+    let options = AlertDialogOptions::new("Delete?");
+    cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(options, window, cx)));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_menu_opened_over_a_dialog_works_by_keyboard(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let ((menu, dialog), _, cx) = with_dialog(cx);
+    open_dialog(&dialog, cx);
     open_at(&menu, 100., 100., edit(&log), cx);
     cx.press("down enter");
     assert_eq!(taken(&log), ["Cut", "closed"]);

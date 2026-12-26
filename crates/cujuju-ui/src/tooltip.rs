@@ -4,7 +4,7 @@ use crate::{
     hooks::floating_bounds,
     layer::{
         Layer, LayerKind, Overlay, any_surface_open, extent, floating, hint_order, modal_above,
-        newest_order, overlay_probe, position, rect, watch_escape,
+        overlay_probe, position, rect, watch_escape,
     },
 };
 pub use cujuju_core::overlay::TooltipPlacement;
@@ -122,8 +122,6 @@ struct TooltipState {
     over_trigger: bool,
     over_panel: bool,
     from_focus: bool,
-    /// The newest layer open when the pointer or focus arrived. A later dialog covers the trigger.
-    order: usize,
     frozen: Option<Frozen>,
     timer: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -138,7 +136,6 @@ impl TooltipState {
             cx.defer_in(window, |this, window, cx| {
                 if this.config.describe && this.trigger_focus.contains_focused(window, cx) {
                     this.from_focus = !this.over_trigger;
-                    this.order = newest_order(cx);
                     this.change(window, cx, |intent, _, rules| intent.show_now(rules));
                 }
             });
@@ -168,7 +165,6 @@ impl TooltipState {
             over_trigger: false,
             over_panel: false,
             from_focus: false,
-            order: 0,
             frozen: None,
             timer: None,
             _subscriptions: subscriptions,
@@ -185,7 +181,7 @@ impl TooltipState {
     }
 
     fn rules(&self, window: &Window, cx: &App) -> HoverRules {
-        let blocked = modal_above(self.order, window, cx)
+        let blocked = self.layer.is_covered(window, cx)
             || self.config.defer_to_surfaces && any_surface_open(window, cx);
         HoverRules {
             can_show: self.config.rules.can_show && !blocked,
@@ -227,6 +223,8 @@ impl TooltipState {
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(wait).await;
                 this.update_in(cx, |this, window, cx| {
+                    // The next move over the trigger then counts as arriving there.
+                    this.over_trigger &= !this.layer.is_covered(window, cx);
                     this.change(window, cx, |intent, now, rules| intent.tick(now, rules));
                 })
                 .ok();
@@ -254,7 +252,7 @@ impl TooltipState {
         }
     }
 
-    fn disappear(&mut self, window: &Window, cx: &mut App) {
+    fn disappear(&mut self, window: &mut Window, cx: &mut App) {
         self.layer.close(window, cx);
         self.panel = None;
         self.over_panel = false;
@@ -283,7 +281,6 @@ impl TooltipState {
         self.over_panel = over_panel;
         if over_trigger && !was_over.0 {
             self.from_focus = false;
-            self.order = hint_order(window, cx);
         }
         if was_over == (over_trigger, over_panel) {
             return;
@@ -555,8 +552,12 @@ impl RenderOnce for KvTooltip {
                 Some(frozen) if state.config.freeze => !frozen.entries.is_empty(),
                 _ => !entries.is_empty(),
             };
-            let on_screen =
-                state.intent.visible() && state.config.rules.can_show && (has_rows || has_extra);
+            // A panel that comes back would otherwise open above a dialog.
+            let may_show = state.layer.is_open() || !state.layer.is_covered(window, cx);
+            let on_screen = state.intent.visible()
+                && state.config.rules.can_show
+                && (has_rows || has_extra)
+                && may_show;
             state.sync_panel(on_screen, window, cx);
             state.layer.place_in_tree(None, window, cx);
             on_screen.then(|| {
@@ -776,16 +777,16 @@ impl RenderOnce for KvTooltipPanel {
         if entries.is_empty() {
             return div().absolute().into_any_element();
         }
-        let state = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
-            let layer = Layer::label(window, cx);
-            layer.open(window, cx);
-            PanelState {
-                layer,
-                placement: CursorPlacement::default(),
-            }
+        let state = window.use_keyed_state(self.id.clone(), cx, |window, cx| PanelState {
+            layer: Layer::label(window, cx),
+            placement: CursorPlacement::default(),
         });
         let layer = state.read(cx).layer.clone();
         layer.place_in_tree(None, window, cx);
+        if !layer.is_open() && layer.is_covered(window, cx) {
+            return div().absolute().into_any_element();
+        }
+        layer.open(window, cx);
         let content = panel(&entries, None)
             .id(self.id)
             .role(Role::Tooltip)

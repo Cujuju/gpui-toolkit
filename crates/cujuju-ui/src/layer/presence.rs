@@ -1,0 +1,244 @@
+//! Keeps open surfaces in step with what is on screen.
+//!
+//! A surface stays open inside a hidden parent, or while its anchor is clipped. Until it is drawn
+//! again it takes no keys, blocks nothing and holds no focus.
+
+use super::{Layer, LayerKind, Layers, ModalOpened, Record};
+use gpui::{App, AsyncWindowContext, FocusHandle, GlobalElementId, WeakFocusHandle, Window};
+use std::rc::{Rc, Weak};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Stage {
+    /// Not drawn since it opened. It already counts, so no key slips past it.
+    #[default]
+    Opened,
+    Drawn,
+    /// Open, but absent from the last frame.
+    Hidden,
+    /// Drawn again. It takes focus back when the frame ends.
+    Returning,
+}
+
+/// Where focus was when a surface was hidden.
+pub(super) struct Released {
+    /// What held it inside the surface.
+    held: Option<WeakFocusHandle>,
+    /// Where it went.
+    left: Option<WeakFocusHandle>,
+}
+
+/// GPUI drops this element state after the first frame without the surface. Reused views keep it.
+struct Presence {
+    record: Weak<Record>,
+    token: Rc<()>,
+    cx: AsyncWindowContext,
+}
+
+impl Drop for Presence {
+    fn drop(&mut self) {
+        let Some(record) = self.record.upgrade() else {
+            return;
+        };
+        // Another place in the tree may draw the surface by now.
+        let current = std::ptr::eq(record.presence.borrow().as_ptr(), Rc::as_ptr(&self.token));
+        if current && record.order.get().is_some() {
+            record.hide();
+            let release = async move |cx: &mut AsyncWindowContext| {
+                cx.update(release_focus).ok();
+            };
+            self.cx.spawn(release).detach();
+        }
+    }
+}
+
+impl Record {
+    pub(super) fn is_hidden(&self) -> bool {
+        self.stage.get() == Stage::Hidden
+    }
+
+    pub(super) fn set_stage(&self, stage: Stage) {
+        self.stage.set(stage);
+        self.owner.borrow().set_suspended(stage == Stage::Hidden);
+    }
+
+    fn hide(&self) {
+        self.set_stage(Stage::Hidden);
+        self.drawn.set(false);
+        self.bounds.borrow_mut().clear();
+        self.owner.borrow().set_bounds(Vec::new());
+    }
+}
+
+/// Moves focus out of surfaces that were hidden. Call between frames.
+pub(super) fn release_focus(window: &mut Window, cx: &mut App) {
+    let mut hidden = records(window, cx);
+    hidden.retain(|record| record.is_hidden() && record.released.borrow().is_none());
+    if hidden.is_empty() {
+        return;
+    }
+    let mut held = Vec::new();
+    // Newest first: focus in a nested surface returns to the one around it, then to the page.
+    for record in hidden.iter().rev() {
+        let stranded = window
+            .focused(cx)
+            .filter(|focus| !record.is_hint() && !focus.is_rendered(window));
+        if stranded.is_some() {
+            let previous = record.return_focus.borrow().clone();
+            match previous.and_then(|focus| focus.upgrade()) {
+                Some(previous) => window.focus(&previous, cx),
+                None => window.blur(cx),
+            }
+        }
+        held.push(stranded.map(|focus| focus.downgrade()));
+    }
+    let left = window.focused(cx).map(|focus| focus.downgrade());
+    for (record, held) in hidden.iter().rev().zip(held) {
+        let left = left.clone();
+        *record.released.borrow_mut() = Some(Released { held, left });
+    }
+    // Content that waited for these surfaces can draw again.
+    window.refresh();
+}
+
+/// Open surfaces of this window, oldest first, including hidden ones.
+fn records(window: &Window, cx: &App) -> Vec<Rc<Record>> {
+    let id = window.window_handle().window_id();
+    let mut records: Vec<_> = cx.global::<Layers>().all_in(id).collect();
+    records.sort_by_key(|(order, _)| *order);
+    records.into_iter().map(|(_, record)| record).collect()
+}
+
+/// Repeats what opening did for surfaces that are back, oldest first.
+fn finish_return(window: &mut Window, cx: &mut App) {
+    let (back, others): (Vec<_>, Vec<_>) = records(window, cx)
+        .into_iter()
+        .partition(|record| record.stage.get() == Stage::Returning);
+    if back.is_empty() {
+        return;
+    }
+    for record in &back {
+        record.set_stage(Stage::Drawn);
+    }
+    if back.iter().any(|record| record.kind == LayerKind::Modal) {
+        end_gestures(window, cx);
+    }
+    let start = window.focused(cx);
+    // Dialogs among `back` take focus after what they cover, as they did when they opened.
+    let covered = |record: &Record| {
+        others.iter().any(|other| {
+            other.kind == LayerKind::Modal
+                && !other.is_hidden()
+                && other.order.get() > record.order.get()
+        })
+    };
+    for record in back {
+        let Some(released) = record.released.take() else {
+            continue;
+        };
+        let held = released.held.and_then(|focus| focus.upgrade());
+        let held = held.filter(|focus| focus.is_rendered(window));
+        let left = released.left.and_then(|focus| focus.upgrade());
+        let target = if record.kind == LayerKind::Modal {
+            record.first_focus.borrow().clone().or(held)
+        } else {
+            // The user may have moved on while a popover or menu was hidden.
+            held.filter(|_| left == start && !covered(&record))
+        };
+        let Some(target) = target else { continue };
+        if let Some(current) = window.focused(cx).filter(|current| *current != target) {
+            *record.return_focus.borrow_mut() = Some(current.downgrade());
+        }
+        window.focus(&target, cx);
+    }
+    window.refresh();
+}
+
+/// Ends drags and other gestures, which must not go on beneath a dialog.
+pub(super) fn end_gestures(window: &mut Window, cx: &mut App) {
+    cx.set_global(ModalOpened);
+    window.release_pointer();
+    cx.stop_active_drag(window);
+}
+
+impl Layer {
+    /// Names what takes focus each time this dialog appears.
+    pub fn with_first_focus(self, focus: &FocusHandle) -> Self {
+        *self.record.first_focus.borrow_mut() = Some(focus.clone());
+        self
+    }
+
+    /// Notes that the surface is in this frame's tree, where it is still to be placed.
+    pub(super) fn track(&self, id: &GlobalElementId, window: &mut Window, cx: &mut App) {
+        window.with_element_state(id, |state: Option<Presence>, window| {
+            let state = state.unwrap_or_else(|| Presence {
+                record: Rc::downgrade(&self.record),
+                token: Rc::default(),
+                cx: window.to_async(cx),
+            });
+            *self.record.presence.borrow_mut() = Rc::downgrade(&state.token);
+            ((), state)
+        });
+        // Its front place must be known before it is queued.
+        if self.record.is_hidden() && self.record.kind == LayerKind::Modal {
+            self.raise(window, cx);
+        }
+    }
+
+    pub(super) fn mark_drawn(&self, window: &Window, cx: &mut App) {
+        self.record.drawn.set(true);
+        match self.record.stage.get() {
+            Stage::Opened => self.record.set_stage(Stage::Drawn),
+            Stage::Hidden => {
+                self.record.set_stage(Stage::Returning);
+                self.record.pointer_moved.set(false);
+                window.defer(cx, finish_return);
+            }
+            Stage::Drawn | Stage::Returning => {}
+        }
+    }
+
+    /// Notes that this frame has no place for the surface, such as while its anchor is clipped.
+    pub(super) fn mark_unplaced(&self, window: &Window, cx: &mut App) {
+        if !self.record.is_hidden() {
+            self.record.hide();
+            window.defer(cx, release_focus);
+        }
+    }
+
+    /// Puts a returning dialog in front of what opened meanwhile. Newer surfaces that were hidden
+    /// with it stay above it.
+    fn raise(&self, window: &Window, cx: &mut App) {
+        let mut group = records(window, cx);
+        let order = self.record.order.get();
+        group.retain(|record| {
+            let absent = matches!(record.stage.get(), Stage::Hidden | Stage::Returning);
+            absent && record.order.get() >= order
+        });
+        let layers = cx.global_mut::<Layers>();
+        for record in group {
+            layers.last_order += 1;
+            record.order.set(Some(layers.last_order));
+            record.owner.borrow().raise();
+        }
+    }
+
+    /// Hides the surface if no frame has drawn it since it opened. Call after a frame.
+    pub(super) fn check_drawn(&self, window: &mut Window, cx: &mut App) {
+        let record = &self.record;
+        if self.is_open() && self.is_in(window) && record.stage.get() == Stage::Opened {
+            record.hide();
+            release_focus(window, cx);
+        }
+    }
+
+    /// Covers a surface whose view is not rendered at all.
+    pub(super) fn check_next_frame(&self, window: &Window) {
+        let layer = self.clone();
+        // These callbacks run before a frame is drawn, so the second one follows the first frame.
+        window.on_next_frame(move |window, _| {
+            if layer.record.stage.get() == Stage::Opened {
+                window.on_next_frame(move |window, cx| layer.check_drawn(window, cx));
+            }
+        });
+    }
+}

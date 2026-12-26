@@ -3,6 +3,7 @@
 mod dialog;
 mod dock;
 mod glass;
+mod hidden;
 mod hint;
 mod menu;
 mod popover;

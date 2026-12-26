@@ -120,9 +120,12 @@ fn is_system_shortcut(keystroke: &Keystroke) -> bool {
 
 /// Render this entity as a child of the root view. It draws only while open.
 ///
+/// Inside a hidden parent it stays open, but takes no keys and gives focus back to the page. It
+/// starts on Cancel again when it is shown.
+///
 /// While it is in front, key bindings, `on_key_down`, `on_key_up` and pointer listeners of the
 /// page do not run. GPUI has no way to hold back capture listeners, such as `capture_key_down`
-/// on the root view or `Window::on_mouse_event`. Those must check `is_open` themselves.
+/// on the root view or `Window::on_mouse_event`. Those must check `is_shown` themselves.
 pub struct AlertDialog {
     layer: Layer,
     options: AlertDialogOptions,
@@ -157,11 +160,12 @@ impl AlertDialog {
             }
         }));
         subscriptions.push(watch_release(window, cx));
+        let cancel = cx.focus_handle().tab_stop(true);
         Self {
-            layer: Layer::new(LayerKind::Modal, window, cx),
+            layer: Layer::new(LayerKind::Modal, window, cx).with_first_focus(&cancel),
             options: AlertDialogOptions::new(""),
             scope,
-            cancel: cx.focus_handle().tab_stop(true),
+            cancel,
             confirm: cx.focus_handle().tab_stop(true),
             pending: false,
             error: None,
@@ -170,8 +174,14 @@ impl AlertDialog {
         }
     }
 
+    /// Also true while a hidden parent keeps it off screen.
     pub fn is_open(&self) -> bool {
         self.layer.is_open()
+    }
+
+    /// False while closed and inside a hidden parent.
+    pub fn is_shown(&self) -> bool {
+        self.layer.is_present()
     }
 
     pub fn is_pending(&self) -> bool {
@@ -195,9 +205,6 @@ impl AlertDialog {
         self.options = options;
         self.error = None;
         self.layer.open(window, cx);
-        // Ends a drag on the page: it must not go on beneath the dialog.
-        window.release_pointer();
-        cx.stop_active_drag(window);
         window.focus(&self.cancel, cx);
         cx.notify();
     }

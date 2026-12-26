@@ -4,8 +4,10 @@ use crate::*;
 use cujuju_ui::{
     alert_dialog::{AlertDialog, AlertDialogOptions},
     context_menu::{ContextMenu, ContextMenuOptions, MenuItem},
-    tooltip::{kv_tooltip, native_tooltip},
+    patterns::{PatternBuilder, engine::TextMatch},
+    tooltip::{kv_tooltip, kv_tooltip_panel, native_tooltip},
 };
+use gpui::LongPressEvent;
 
 const HINT: &str = "row-hint";
 const REASON: &str = "menu-reason";
@@ -157,9 +159,99 @@ fn a_pending_key_value_tooltip_stays_beneath_a_dialog(cx: &mut TestAppContext) {
     open_dialog(&page, cx);
     cx.wait(KV_DELAY);
     assert!(!cx.shows(KV_PANEL));
+    // It starts again on the next move, although the pointer never left the quote.
     cx.press("escape");
-    cx.move_to(400., 500.);
-    cx.move_to(40., 30.);
+    cx.move_to(50., 30.);
+    assert!(!cx.shows(KV_PANEL));
     cx.wait(KV_DELAY);
     assert!(cx.shows(KV_PANEL));
+}
+
+#[gpui::test]
+fn a_long_press_on_a_dialog_does_not_release_a_pending_hint(cx: &mut TestAppContext) {
+    let (page, cx) = page(cx);
+    cx.move_to(400., 300.);
+    cx.wait(100);
+    open_dialog(&page, cx);
+    let position = at(400., 300.);
+    cx.simulate_event(LongPressEvent {
+        start_position: position,
+        position,
+        ..Default::default()
+    });
+    cx.wait(HINT_DELAY);
+    assert!(!cx.shows(HINT));
+}
+
+/// A tooltip that follows its rows and a host's own panel, both on the page beneath a dialog.
+#[gpui::test]
+fn rows_that_come_back_beneath_a_dialog_stay_beneath_it(cx: &mut TestAppContext) {
+    for hosted in [false, true] {
+        let mut cx = cx.new_app();
+        let ((dialog, bid), _, cx) = host(
+            &mut cx,
+            |window, cx| {
+                let dialog = cx.new(|cx| AlertDialog::new(window, cx));
+                (dialog, Rc::new(RefCell::new("1.00")))
+            },
+            move |(dialog, bid), _, _| {
+                let rows = [("Bid", *bid.borrow())];
+                let quote = if hosted {
+                    kv_tooltip_panel("quote", rows, at(40., 30.)).into_any_element()
+                } else {
+                    kv_tooltip("quote", rows, div().w(px(100.)).h(px(30.))).into_any_element()
+                };
+                div()
+                    .child(place(20., 20., 100., 30.).child(quote))
+                    .child(dialog.clone())
+            },
+        );
+        cx.move_to(40., 30.);
+        assert!(cx.shows(KV_PANEL));
+        cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(delete(), window, cx)));
+        cx.run_until_parked();
+        for next in ["", "2.00"] {
+            *bid.borrow_mut() = next;
+            cx.redraw();
+        }
+        assert!(!cx.shows(KV_PANEL));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!dialog.read_with(cx, |dialog, _| dialog.is_open()));
+        cx.redraw();
+        assert!(cx.shows(KV_PANEL));
+    }
+}
+
+#[gpui::test]
+fn the_pattern_workshop_covers_hints_of_the_page(cx: &mut TestAppContext) {
+    for native in [false, true] {
+        let mut cx = cx.new_app();
+        let (_, _, cx) = host(
+            &mut cx,
+            |window, cx| cx.new(|cx| PatternBuilder::new(TextMatch::default(), window, cx)),
+            move |builder, _, _| {
+                if native {
+                    div()
+                        .id("builder")
+                        .tooltip(native_tooltip(|_, cx| cx.new(|_| Hint).into()))
+                        .child(builder.clone())
+                        .into_any_element()
+                } else {
+                    kv_tooltip("quote", [("Bid", "101.2")], builder.clone())
+                        .show_delay(Duration::from_millis(KV_DELAY))
+                        // Focus would show it before the workshop opens, which then covers it.
+                        .pointer_only()
+                        .into_any_element()
+                }
+            },
+        );
+        cx.hover("Edit regex");
+        cx.click_on("Edit regex");
+        cx.wait(HINT_DELAY);
+        assert!(cx.shows("pattern-dialog"));
+        assert!(!cx.shows(HINT) && !cx.shows(KV_PANEL), "native: {native}");
+        cx.press("escape");
+        assert!(!cx.shows("pattern-dialog"));
+    }
 }

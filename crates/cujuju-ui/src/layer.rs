@@ -4,6 +4,8 @@
 //! layer therefore takes its priority from its opening order and waits until older layers are
 //! placed, which keeps painting and hit testing in the same order.
 
+mod presence;
+
 use crate::{hooks::EscapeOwner, popup_menu::MENU_PRIORITY};
 use cujuju_core::overlay::Rect;
 use gpui::{
@@ -12,6 +14,7 @@ use gpui::{
     LayoutId, LongPressEvent, MouseDownEvent, MouseMoveEvent, Pixels, Point, Position, Size, Style,
     Subscription, WeakFocusHandle, Window, WindowId, canvas, point, prelude::*, px, size,
 };
+use presence::{Released, Stage, end_gestures, release_focus};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -47,12 +50,21 @@ struct Record {
     order: Cell<Option<usize>>,
     /// Prepaint rounds it last needed. Views that GPUI reuses do not report `pending`.
     round: Cell<usize>,
-    /// Cloned by each part that is laid out and not yet placed.
+    /// Cloned by each part that GPUI has queued and not yet placed.
     pending: Rc<()>,
     bounds: RefCell<Vec<Bounds<Pixels>>>,
     return_focus: RefCell<Option<WeakFocusHandle>>,
-    /// Whether the pointer has been used since this surface was drawn.
-    pointer_used: Cell<bool>,
+    /// Whether the pointer has moved since this surface was drawn.
+    pointer_moved: Cell<bool>,
+    /// True while a long press is being handled. A touch shows a tooltip without moving first.
+    long_press: Cell<bool>,
+    stage: Cell<Stage>,
+    /// The element state that last drew this surface.
+    presence: RefCell<Weak<()>>,
+    /// Set once a hidden surface has given up focus.
+    released: RefCell<Option<Released>>,
+    /// Takes focus each time a dialog appears.
+    first_focus: RefCell<Option<FocusHandle>>,
 }
 
 impl Record {
@@ -93,7 +105,13 @@ pub(crate) struct ModalOpened;
 impl Global for ModalOpened {}
 
 impl Layers {
+    /// Surfaces that can take input or block others. Hidden ones cannot.
     fn open_in(&self, window: WindowId) -> impl Iterator<Item = (usize, Rc<Record>)> {
+        self.all_in(window)
+            .filter(|(_, record)| !record.is_hidden())
+    }
+
+    fn all_in(&self, window: WindowId) -> impl Iterator<Item = (usize, Rc<Record>)> {
         self.records
             .iter()
             .filter_map(Weak::upgrade)
@@ -128,20 +146,18 @@ pub(crate) fn modal_open(window: &Window, cx: &App) -> bool {
     })
 }
 
-pub(crate) fn newest_order(cx: &App) -> usize {
-    cx.try_global::<Layers>()
-        .map_or(0, |layers| layers.last_order)
-}
-
-/// The newest layer that a tooltip started by the pointer can belong to. Until the pointer is used
-/// over a dialog, such a tooltip was started by something beneath it.
+/// The newest layer that a native tooltip shown now can belong to. Until the pointer moves over
+/// a dialog, such a tooltip was started by something beneath it.
 pub(crate) fn hint_order(window: &Window, cx: &App) -> usize {
     let Some(layers) = cx.try_global::<Layers>() else {
         return 0;
     };
     layers
         .open_in(window.window_handle().window_id())
-        .filter(|(_, record)| record.kind == LayerKind::Modal && !record.pointer_used.get())
+        .filter(|(_, record)| {
+            let used = record.pointer_moved.get() || record.long_press.get();
+            record.kind == LayerKind::Modal && !used
+        })
         .map(|(order, _)| order - 1)
         .min()
         .unwrap_or(layers.last_order)
@@ -177,7 +193,7 @@ impl Layer {
         Self::with_close(LayerKind::Label, window, cx, |_, _| {})
     }
 
-    fn with_close(
+    pub fn with_close(
         kind: LayerKind,
         window: &Window,
         cx: &mut App,
@@ -196,7 +212,12 @@ impl Layer {
             pending: Rc::default(),
             bounds: RefCell::default(),
             return_focus: RefCell::default(),
-            pointer_used: Cell::default(),
+            pointer_moved: Cell::default(),
+            long_press: Cell::default(),
+            stage: Cell::default(),
+            presence: RefCell::default(),
+            released: RefCell::default(),
+            first_focus: RefCell::default(),
         });
         let layers = cx.default_global::<Layers>();
         layers.records.retain(|record| record.strong_count() > 0);
@@ -204,8 +225,14 @@ impl Layer {
         Self { record }
     }
 
+    /// Also true while a hidden parent keeps it off screen.
     pub fn is_open(&self) -> bool {
         self.record.order.get().is_some()
+    }
+
+    /// Open, and not known to be off screen.
+    pub fn is_present(&self) -> bool {
+        self.is_open() && !self.record.is_hidden()
     }
 
     pub fn open(&self, window: &mut Window, cx: &mut App) {
@@ -213,15 +240,18 @@ impl Layer {
             return;
         }
         self.enter(window, cx);
+        self.record.set_stage(Stage::Opened);
+        self.record.released.take();
         self.register(cx);
         self.record.round.set(0);
-        self.record.pointer_used.set(false);
+        self.record.pointer_moved.set(false);
         let focused = window.focused(cx).map(|focus| focus.downgrade());
         *self.record.return_focus.borrow_mut() = focused;
         // Older layers inside cached views must report how many rounds they need.
         window.refresh();
+        self.check_next_frame(window);
         if self.record.kind == LayerKind::Modal {
-            cx.set_global(ModalOpened);
+            end_gestures(window, cx);
         }
     }
 
@@ -246,13 +276,25 @@ impl Layer {
         *self.record.owner.borrow_mut() = EscapeOwner::new(window, cx);
         self.record.bounds.borrow_mut().clear();
         self.record.return_focus.take();
+        self.record.set_stage(Stage::Opened);
+        self.record.released.take();
         if self.is_open() {
             self.register(cx);
         }
     }
 
+    /// True while a dialog covers the surface around this one, or the page.
+    pub fn is_covered(&self, window: &Window, cx: &App) -> bool {
+        let outer = self.record.outer.borrow().upgrade();
+        let order = outer.and_then(|outer| outer.order.get());
+        modal_above(order.unwrap_or_default(), window, cx)
+    }
+
     /// Surfaces opened from this one close afterwards, through their own entities.
-    pub fn close(&self, window: &Window, cx: &mut App) {
+    pub fn close(&self, window: &mut Window, cx: &mut App) {
+        if self.is_open() && self.record.is_hidden() && !self.record.is_hint() {
+            release_focus(window, cx);
+        }
         if self.record.order.take().is_none() {
             return;
         }
@@ -261,7 +303,7 @@ impl Layer {
         self.owner().close();
         let mut children: Vec<_> = cx
             .global::<Layers>()
-            .open_in(self.record.window.get())
+            .all_in(self.record.window.get())
             .filter(|(_, record)| {
                 let parent = record.parent.borrow().upgrade();
                 parent.is_some_and(|parent| Rc::ptr_eq(&parent, &self.record))
@@ -298,6 +340,10 @@ impl Layer {
             None => outer.clone(),
         };
         *self.record.outer.borrow_mut() = outer;
+        if self.is_open() && self.record.stage.get() == Stage::Opened {
+            let layer = self.clone();
+            window.defer(cx, move |window, cx| layer.check_drawn(window, cx));
+        }
     }
 
     /// Returns focus to where it was before opening, unless the user has moved it elsewhere.
@@ -307,7 +353,7 @@ impl Layer {
             return;
         };
         // A surface opened from this one can no longer return focus into it.
-        for (_, record) in cx.global::<Layers>().open_in(self.record.window.get()) {
+        for (_, record) in cx.global::<Layers>().all_in(self.record.window.get()) {
             let mut inherited = record.return_focus.borrow_mut();
             let target = inherited.as_ref().and_then(|focus| focus.upgrade());
             if target.is_some_and(|target| scope.contains(&target, window)) {
@@ -335,23 +381,18 @@ impl Layer {
         self.owner().set_bounds(parts.clone());
     }
 
-    /// Surfaces drawn inside a hidden one are hidden with it.
-    fn forget_nested_bounds(&self, cx: &App) {
-        for (_, record) in cx.global::<Layers>().open_in(self.record.window.get()) {
-            if !record.is_drawn() {
-                record.bounds.borrow_mut().clear();
-                record.owner.borrow().set_bounds(Vec::new());
-            }
-        }
-    }
-
     /// False while closed, or while this surface or one around it is out of view.
     pub fn is_drawn(&self) -> bool {
         self.record.is_drawn()
     }
 
-    /// True while a modal opened later than this layer.
+    /// True while closed, hidden or beneath a dialog.
     pub fn is_inert(&self, cx: &App) -> bool {
+        self.record.is_hidden() || self.is_beneath_modal(cx)
+    }
+
+    /// True while closed, and while a modal opened later than this layer.
+    fn is_beneath_modal(&self, cx: &App) -> bool {
         let Some(order) = self.record.order.get() else {
             return true;
         };
@@ -471,7 +512,7 @@ type Press = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub(crate) struct Floating {
     layer: Layer,
     round: usize,
-    /// Held from layout until placement.
+    /// Held while queued.
     pending: Option<Rc<()>>,
     presses: bool,
     part: usize,
@@ -540,14 +581,96 @@ impl Floating {
                 .open_in(self.layer.record.window.get())
                 .any(|(other, record)| other < order && record.is_pending())
     }
+
+    /// Draws this in the next round. Newer layers wait until it is placed.
+    fn queue(mut self, window: &mut Window, cx: &mut App) {
+        let priority = self.priority();
+        self.pending = Some(self.layer.record.pending.clone());
+        let mut element = FloatingElement(self).into_any_element();
+        element.layout_as_root(AvailableSpace::min_size(), window, cx);
+        window.defer_draw(element, Point::default(), priority, None);
+    }
 }
 
 impl IntoElement for Floating {
-    type Element = gpui::Deferred;
+    type Element = Declared;
 
-    fn into_element(self) -> Self::Element {
-        let priority = self.priority();
-        gpui::deferred(FloatingElement(self)).priority(priority)
+    fn into_element(self) -> Declared {
+        // The first part stands for the whole surface.
+        let record = Rc::as_ptr(&self.layer.record);
+        let id = (self.part == 0).then(|| ("layer", record as usize).into());
+        Declared {
+            id,
+            floating: Some(self),
+        }
+    }
+}
+
+/// The surface takes no space where it is declared.
+fn no_space(window: &mut Window, cx: &mut App) -> LayoutId {
+    let style = Style {
+        position: Position::Absolute,
+        size: size(px(0.).into(), px(0.).into()),
+        ..Default::default()
+    };
+    window.request_layout(style, [], cx)
+}
+
+/// Queues a surface from its place in the tree. A surface inside a hidden one is never queued.
+pub(crate) struct Declared {
+    id: Option<ElementId>,
+    floating: Option<Floating>,
+}
+
+impl Element for Declared {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        self.id.clone()
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (no_space(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(floating) = self.floating.take() {
+            if let Some(id) = id {
+                floating.layer.track(id, window, cx);
+            }
+            floating.queue(window, cx);
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
     }
 }
 
@@ -572,15 +695,7 @@ impl Element for FloatingElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let pending = &self.0.layer.record.pending;
-        self.0.pending.get_or_insert_with(|| pending.clone());
-        // The surface takes no space where it is declared.
-        let style = Style {
-            position: Position::Absolute,
-            size: size(px(0.).into(), px(0.).into()),
-            ..Default::default()
-        };
-        (window.request_layout(style, [], cx), ())
+        (no_space(window, cx), ())
     }
 
     fn prepaint(
@@ -597,21 +712,19 @@ impl Element for FloatingElement {
             return;
         };
         if this.must_wait(cx) {
-            let priority = this.priority();
-            let mut later = FloatingElement(Floating {
+            let later = Floating {
                 layer: this.layer.clone(),
                 round: this.round + 1,
-                pending: this.pending.take(),
+                pending: None,
                 presses: this.presses,
                 part: this.part,
                 content: Some(content),
                 place: Some(place),
                 on_outside_press: this.on_outside_press.take(),
                 visible: false,
-            })
-            .into_any_element();
-            later.layout_as_root(AvailableSpace::min_size(), window, cx);
-            window.defer_draw(later, Point::default(), priority, None);
+            };
+            later.queue(window, cx);
+            this.pending = None;
             return;
         }
 
@@ -626,7 +739,9 @@ impl Element for FloatingElement {
         let wrapped = size(widest.into(), AvailableSpace::MaxContent);
         let measured = content.layout_as_root(wrapped, window, cx);
         if let Some(origin) = place(measured, window, cx) {
-            this.layer.record.drawn.set(true);
+            if this.part == 0 {
+                this.layer.mark_drawn(window, cx);
+            }
             let bounds = Bounds::new(origin, measured);
             if this.presses {
                 window.insert_hitbox(bounds, HitboxBehavior::BlockMouse);
@@ -637,8 +752,7 @@ impl Element for FloatingElement {
         } else {
             this.layer.set_part(this.part, None);
             if this.part == 0 {
-                this.layer.record.drawn.set(false);
-                this.layer.forget_nested_bounds(cx);
+                this.layer.mark_unplaced(window, cx);
             }
         }
         let layers = cx.global_mut::<Layers>();
@@ -665,8 +779,8 @@ impl Element for FloatingElement {
             let layer = this.layer.clone();
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture
-                    && layer.is_open()
-                    && !layer.is_inert(cx)
+                    // A press also closes a popover whose anchor is out of view.
+                    && !layer.is_beneath_modal(cx)
                     && !layer.owns(event.position, cx)
                 {
                     listener(event, window, cx);
@@ -676,8 +790,15 @@ impl Element for FloatingElement {
         if this.layer.record.kind == LayerKind::Modal {
             let moved = this.layer.record.clone();
             let held = moved.clone();
-            window.on_mouse_event(move |_: &MouseMoveEvent, _, _, _| moved.pointer_used.set(true));
-            window.on_mouse_event(move |_: &LongPressEvent, _, _, _| held.pointer_used.set(true));
+            window.on_mouse_event(move |_: &MouseMoveEvent, _, _, _| moved.pointer_moved.set(true));
+            window.on_mouse_event(move |_: &LongPressEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    held.long_press.set(true);
+                    let held = held.clone();
+                    // A hint that the page scheduled earlier must not count as this press.
+                    cx.defer(move |_| held.long_press.set(false));
+                }
+            });
         }
         if this.visible {
             content.paint(window, cx);

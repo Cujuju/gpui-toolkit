@@ -83,7 +83,7 @@ impl PopoverState {
         self.layer.is_open()
     }
 
-    /// False while closed, and while the anchor is scrolled out of view.
+    /// False while closed, inside a hidden parent, and while the anchor is scrolled out of view.
     pub fn is_shown(&self) -> bool {
         self.layer.is_drawn()
     }
@@ -179,6 +179,16 @@ impl Overlay for PopoverState {
     }
 }
 
+/// Whether part of an anchor lies in the visible range, along one axis. An anchor without a size,
+/// such as an empty wrapper, still marks a place, also on the edge.
+fn is_visible(start: Pixels, end: Pixels, from: Pixels, to: Pixels) -> bool {
+    if start == end {
+        from <= start && start <= to
+    } else {
+        start < to && end > from
+    }
+}
+
 /// Wraps the trigger a popover opens from.
 pub fn popover_anchor(state: &Entity<PopoverState>, trigger: impl IntoElement) -> PopoverAnchor {
     PopoverAnchor {
@@ -224,11 +234,8 @@ impl RenderOnce for PopoverAnchor {
             .entity_id();
         let measure = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
             let mask = window.content_mask().bounds;
-            // An anchor without a size, such as an empty wrapper, still marks a place.
-            let visible = bounds.left() <= mask.right()
-                && bounds.right() >= mask.left()
-                && bounds.top() <= mask.bottom()
-                && bounds.bottom() >= mask.top();
+            let visible = is_visible(bounds.left(), bounds.right(), mask.left(), mask.right())
+                && is_visible(bounds.top(), bounds.bottom(), mask.top(), mask.bottom());
             state.update(cx, |state, _| {
                 state.anchor = Some(Anchor {
                     mark,

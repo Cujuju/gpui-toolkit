@@ -1,4 +1,5 @@
 use crate::*;
+use cujuju_ui::alert_dialog::{AlertDialog, AlertDialogOptions};
 use cujuju_ui::popover::{
     AnchoredPopover, DismissReason, Placement, PopoverState, anchored_popover, popover_anchor,
 };
@@ -465,10 +466,13 @@ fn on_shown_runs_once_for_each_opening(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn hides_with_its_nested_popover_while_the_anchor_is_clipped(cx: &mut TestAppContext) {
-    let ((outer, inner), _, cx) = host(
+    let ((outer, inner, dialog), _, cx) = host(
         cx,
-        |window, cx| (state(window, cx), state(window, cx)),
-        |(outer, inner), _, _| {
+        |window, cx| {
+            let dialog = cx.new(|cx| AlertDialog::new(window, cx));
+            (state(window, cx), state(window, cx), dialog)
+        },
+        |(outer, inner, dialog), _, _| {
             let content = panel("outer", 180., 50.)
                 .child(popover_anchor(inner, div().size(px(30.))))
                 .child(
@@ -488,6 +492,7 @@ fn hides_with_its_nested_popover_while_the_anchor_is_clipped(cx: &mut TestAppCon
                         .child(div().h(px(500.))),
                 )
                 .child(anchored_popover(outer, content))
+                .child(dialog.clone())
         },
     );
     open(&outer, cx);
@@ -503,8 +508,19 @@ fn hides_with_its_nested_popover_while_the_anchor_is_clipped(cx: &mut TestAppCon
     assert_eq!(cx.bounds("outer").origin, start);
     assert!(is_shown(&outer, cx) && is_shown(&inner, cx));
 
-    // A hidden panel must not count a press where it used to be as its own.
     cx.wheel(at(290., 195.), -60.);
+    // A dialog does not wait for panels that are out of view.
+    cx.update(|window, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.open(AlertDialogOptions::new("Delete?"), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(cx.shows("alert-dialog"));
+    cx.press("escape");
+    assert!(is_open(&inner, cx) && !cx.shows("alert-dialog"));
+
+    // A hidden panel must not count a press where it used to be as its own.
     let old = start + at(5., 5.);
     cx.click_at(old.x.into(), old.y.into());
     assert!(!is_open(&outer, cx));
@@ -512,7 +528,6 @@ fn hides_with_its_nested_popover_while_the_anchor_is_clipped(cx: &mut TestAppCon
 
 #[gpui::test]
 fn ignores_a_press_inside_a_dialog_above_it(cx: &mut TestAppContext) {
-    use cujuju_ui::alert_dialog::{AlertDialog, AlertDialogOptions};
     let ((state, dialog), _, cx) = host(
         cx,
         |window, cx| (state(window, cx), cx.new(|cx| AlertDialog::new(window, cx))),
@@ -627,7 +642,7 @@ fn a_dialog_covers_popovers_in_a_cached_view(cx: &mut TestAppContext) {
                 inner: inner.clone(),
                 log: presses,
             };
-            let dialog = cx.new(|cx| cujuju_ui::alert_dialog::AlertDialog::new(window, cx));
+            let dialog = cx.new(|cx| AlertDialog::new(window, cx));
             (outer, inner, cx.new(|_| nest), dialog)
         },
         |(_, _, nest, dialog), _, _| {
@@ -643,7 +658,7 @@ fn a_dialog_covers_popovers_in_a_cached_view(cx: &mut TestAppContext) {
     cx.click_on("inner");
     assert_eq!(taken(&log), ["inner"]);
     cx.update(|window, cx| {
-        let options = cujuju_ui::alert_dialog::AlertDialogOptions::new("Delete?");
+        let options = AlertDialogOptions::new("Delete?");
         dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
     });
     cx.run_until_parked();

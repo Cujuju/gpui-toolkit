@@ -455,6 +455,10 @@ impl Level {
     }
 }
 
+fn search_name(label: &str) -> String {
+    format!("Search {label}")
+}
+
 /// Render this entity inside the root view. It draws only while open.
 pub struct ContextMenu {
     layer: Layer,
@@ -587,7 +591,8 @@ impl ContextMenu {
             self.levels[level].submenu_scroll = offset;
             let mut child = Level::new(submenu.entries, submenu.label, cx);
             if submenu.searchable {
-                let input = cx.new(|cx| TextInput::new("", cx));
+                let name = search_name(&child.label);
+                let input = cx.new(|cx| TextInput::new("", cx).aria_label(name));
                 focus = Some(input.focus_handle(cx));
                 child._search_changed = Some(cx.observe(&input, |_, _, cx| cx.notify()));
                 child.search = Some(input);
@@ -694,6 +699,13 @@ impl ContextMenu {
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(wait).await;
                 this.update_in(cx, |this, window, cx| {
+                    if this.layer.is_inert(cx) {
+                        // Submenus stay as they were when the dialog opened.
+                        for level in &mut this.levels {
+                            level.hover.set(level.hover.active());
+                        }
+                        return;
+                    }
                     let now = cx.background_executor().now();
                     for index in 0..this.levels.len() {
                         if let Some(level) = this.levels.get_mut(index) {
@@ -1175,7 +1187,7 @@ impl ContextMenu {
                     div()
                         .id("search")
                         .role(Role::Search)
-                        .aria_label(format!("Search {}", level.label))
+                        .aria_label(search_name(&level.label))
                         .p_2()
                         .bg(palette.chrome_bg)
                         .child(search),
@@ -1270,6 +1282,15 @@ impl Render for ContextMenu {
             && let Some(focus) = self.set_submenu(level, None, window, cx)
         {
             // Focus cannot change while drawing.
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+        // A control that a host callback hid or disabled can no longer hold focus.
+        let stranded = self.levels.iter().find(|level| {
+            let enabled = level.enabled_stops(cx);
+            let mut stops = level.stops.iter();
+            stops.any(|(stop, focus)| focus.is_focused(window) && !enabled.contains(stop))
+        });
+        if let Some(focus) = stranded.map(|level| level.resting_focus(cx)) {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
         let levels: Vec<_> = (0..self.levels.len())
