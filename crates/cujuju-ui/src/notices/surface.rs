@@ -57,9 +57,17 @@ impl NoticeCenter {
         size(px(width), px(height))
     }
 
-    pub(super) fn panel(&self, panel: Panel, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn panel(
+        &self,
+        panel: Panel,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let t = self.appearance.palette.unwrap_or_else(|| theme(cx));
         let mut ids = Vec::new();
+        let weak = cx.weak_entity();
+        let handle = w.window_handle();
+        let native = self.native.is_some();
         let child = match panel {
             Panel::Fold => self
                 .clear_row(
@@ -76,15 +84,28 @@ impl NoticeCenter {
                 )
                 .into_any_element(),
             Panel::Card(id) => {
-                let Some(item) = self.queue.items().iter().find(|i| i.notice.id == id) else {
-                    return div().into_any_element();
-                };
+                let item = self.queue.items().iter().find(|i| i.notice.id == id)?;
                 if !item.delivered() {
                     ids.push(id);
                 }
                 match self.card(item, t, w, cx) {
                     Some(card) => card,
-                    None => return div().into_any_element(),
+                    None => {
+                        if native {
+                            w.defer(cx, move |_, cx| {
+                                weak.update(cx, |s, cx| {
+                                    if s.owns(handle, true)
+                                        && let Some(windows) = &mut s.native
+                                        && windows.measure_empty(panel)
+                                    {
+                                        s.refresh(cx);
+                                    }
+                                })
+                                .ok();
+                            });
+                        }
+                        return None;
+                    }
                 }
             }
             Panel::Console => {
@@ -105,65 +126,64 @@ impl NoticeCenter {
                 }
                 self.drip(w, cx)
             }
-            _ => return div().into_any_element(),
+            _ => return None,
         };
-        let weak = cx.weak_entity();
-        let handle = w.window_handle();
-        let native = self.native.is_some();
-        div()
-            .id(format!("panel-{panel:?}"))
-            .flex_none()
-            .w_full()
-            .relative()
-            .child(child)
-            .on_hover(cx.listener(move |s, over: &bool, _, cx| {
-                if s.owns(handle, native) {
-                    if *over {
-                        s.hovered = Some((panel, handle, native));
-                    } else if s.hovered == Some((panel, handle, native)) {
-                        s.hovered = None;
-                    } else {
-                        return;
+        Some(
+            div()
+                .id(format!("panel-{panel:?}"))
+                .flex_none()
+                .w_full()
+                .relative()
+                .child(child)
+                .on_hover(cx.listener(move |s, over: &bool, _, cx| {
+                    if s.owns(handle, native) {
+                        if *over {
+                            s.hovered = Some((panel, handle, native));
+                        } else if s.hovered == Some((panel, handle, native)) {
+                            s.hovered = None;
+                        } else {
+                            return;
+                        }
+                        s.queue.pause(*over, now(cx));
+                        s.refresh(cx);
                     }
-                    s.queue.pause(*over, now(cx));
-                    s.refresh(cx);
-                }
-            }))
-            .when(native || !ids.is_empty(), |root| {
-                root.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, _, w, cx| {
-                            if bounds.size.height <= px(0.) || bounds.size.width <= px(0.) {
-                                return;
-                            }
-                            w.defer(cx, move |_, cx| {
-                                weak.update(cx, |s, cx| {
-                                    if !s.owns(handle, native) {
-                                        return;
-                                    }
-                                    if let Some(windows) = &mut s.native
-                                        && windows.measure(panel, bounds.size.height)
-                                    {
-                                        s.refresh(cx);
-                                        return;
-                                    }
-                                    if !ids.is_empty() {
-                                        for id in ids {
-                                            s.queue.painted(id, now(cx));
+                }))
+                .when(native || !ids.is_empty(), |root| {
+                    root.child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, w, cx| {
+                                if bounds.size.height <= px(0.) || bounds.size.width <= px(0.) {
+                                    return;
+                                }
+                                w.defer(cx, move |_, cx| {
+                                    weak.update(cx, |s, cx| {
+                                        if !s.owns(handle, native) {
+                                            return;
                                         }
-                                        s.refresh(cx);
-                                    }
-                                })
-                                .ok();
-                            });
-                        },
+                                        if let Some(windows) = &mut s.native
+                                            && windows.measure(panel, bounds.size.height)
+                                        {
+                                            s.refresh(cx);
+                                            return;
+                                        }
+                                        if !ids.is_empty() {
+                                            for id in ids {
+                                                s.queue.painted(id, now(cx));
+                                            }
+                                            s.refresh(cx);
+                                        }
+                                    })
+                                    .ok();
+                                });
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
                     )
-                    .absolute()
-                    .inset_0(),
-                )
-            })
-            .into_any_element()
+                })
+                .into_any_element(),
+        )
     }
 
     pub(super) fn stack(
@@ -188,7 +208,11 @@ impl NoticeCenter {
             .flex()
             .flex_col()
             .gap(px(GAP))
-            .children(self.panels(top).into_iter().map(|p| self.panel(p, w, cx)))
+            .children(
+                self.panels(top)
+                    .into_iter()
+                    .filter_map(|p| self.panel(p, w, cx)),
+            )
     }
 }
 

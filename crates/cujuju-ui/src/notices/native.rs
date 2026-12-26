@@ -17,8 +17,10 @@ pub fn supports_overlay(cx: &App) -> bool {
 pub(super) struct Windows {
     slots: HashMap<Panel, Slot>,
     heights: HashMap<Panel, Pixels>,
+    skip_probe: HashSet<Panel>,
     pub lost: bool,
     warm: bool,
+    probing: bool,
     top: bool,
     display: Option<DisplayId>,
 }
@@ -43,13 +45,89 @@ impl Windows {
         }
     }
     pub fn measure(&mut self, panel: Panel, height: Pixels) -> bool {
-        matches!(panel, Panel::Card(_))
-            && self.heights.insert(panel, height.ceil()) != Some(height.ceil())
+        let height = height.max(px(0.)).ceil();
+        matches!(panel, Panel::Card(_)) && self.heights.insert(panel, height) != Some(height)
+    }
+    pub fn measure_empty(&mut self, panel: Panel) -> bool {
+        let changed = self.measure(panel, px(0.));
+        if changed {
+            self.skip_probe.insert(panel);
+        }
+        changed
+    }
+    fn empty_candidates(&self, panels: &[Panel], skip: &HashSet<Panel>) -> Vec<Panel> {
+        panels
+            .iter()
+            .copied()
+            .filter(|p| !skip.contains(p) && self.heights.get(p).is_some_and(|h| *h <= px(0.)))
+            .collect()
     }
     fn matches(&self, panel: Panel, token: &Rc<()>) -> bool {
         self.slots
             .get(&panel)
             .is_some_and(|s| Rc::ptr_eq(&s.token, token))
+    }
+    #[cfg(test)]
+    pub fn slot_bounds(&self, panel: Panel) -> Option<Bounds<Pixels>> {
+        self.slots.get(&panel).map(|s| s.bounds)
+    }
+}
+
+/// Hidden render-pass probe at card popup dimensions so custom renderers run in a valid render context.
+struct Probe {
+    owner: WeakEntity<NoticeCenter>,
+    panels: Vec<Panel>,
+    ran: bool,
+}
+impl Render for Probe {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.ran {
+            return div();
+        }
+        self.ran = true;
+        close(w.window_handle(), cx);
+        let panels = std::mem::take(&mut self.panels);
+        let restored = self
+            .owner
+            .update(cx, |s, cx| {
+                let active = s.panels(false);
+                let Some(windows) = s.native.as_ref() else {
+                    return Vec::new();
+                };
+                let t = s.appearance.palette.unwrap_or_else(|| theme(cx));
+                panels
+                    .into_iter()
+                    .filter(|panel| {
+                        let Panel::Card(id) = *panel else {
+                            return false;
+                        };
+                        active.contains(panel)
+                            && windows.heights.get(panel).is_some_and(|h| *h <= px(0.))
+                            && s.queue
+                                .items()
+                                .iter()
+                                .find(|i| i.notice.id == id)
+                                .is_some_and(|item| s.card(item, t, w, cx).is_some())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !restored.is_empty() {
+            let owner = self.owner.clone();
+            cx.defer(move |cx| {
+                owner
+                    .update(cx, |s, cx| {
+                        if let Some(windows) = &mut s.native {
+                            for panel in restored {
+                                windows.heights.remove(&panel);
+                            }
+                            s.refresh(cx);
+                        }
+                    })
+                    .ok();
+            });
+        }
+        div()
     }
 }
 
@@ -75,7 +153,7 @@ impl Render for Popup {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .child(s.panel(panel, w, cx))
+                    .children(s.panel(panel, w, cx))
                     .into_any_element()
             })
             .unwrap_or_else(|_| div().into_any_element())
@@ -162,6 +240,9 @@ impl NoticeCenter {
             for panel in panels {
                 let mut dim = self.dimensions(panel);
                 if let Some(height) = windows.heights.get(&panel) {
+                    if *height <= px(0.) {
+                        continue;
+                    }
                     dim.height = *height;
                 }
                 let gap = if panel == Panel::Top {
@@ -233,21 +314,98 @@ impl NoticeCenter {
                     token: token.clone(),
                 },
             );
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                display_id: Some(display.id()),
-                kind: WindowKind::PopUp,
-                titlebar: None,
-                focus: false,
-                show: panel != Panel::Warm,
-                window_background: WindowBackgroundAppearance::Transparent,
-                is_movable: false,
-                is_resizable: false,
-                is_minimizable: false,
-                ..Default::default()
-            };
+            let options = popup_options(bounds, display.id(), panel != Panel::Warm);
             spawn_popup(panel, token, options, cx);
         }
+    }
+
+    pub(super) fn probe_empty(&mut self, cx: &mut Context<Self>) {
+        let active = self.panels(false);
+        let card_dim = self.dimensions(Panel::Card(0));
+        let Some(windows) = self.native.as_mut() else {
+            return;
+        };
+        let skip = std::mem::take(&mut windows.skip_probe);
+        if windows.lost
+            || windows.probing
+            || windows.slots.contains_key(&Panel::Stack)
+            || self.queue.config().delivery == Delivery::System
+        {
+            return;
+        }
+        let candidates = windows.empty_candidates(&active, &skip);
+        if candidates.is_empty() {
+            return;
+        }
+        windows.probing = true;
+        let weak = cx.weak_entity();
+        let preferred_display = windows.display;
+        cx.defer(move |cx| {
+            let panels = weak
+                .update(cx, |s, _| {
+                    let active = s.panels(false);
+                    let Some(windows) = &mut s.native else {
+                        return Vec::new();
+                    };
+                    windows.probing = false;
+                    if windows.lost
+                        || windows.slots.contains_key(&Panel::Stack)
+                        || s.queue.config().delivery == Delivery::System
+                    {
+                        return Vec::new();
+                    }
+                    candidates
+                        .into_iter()
+                        .filter(|p| {
+                            active.contains(p)
+                                && windows.heights.get(p).is_some_and(|h| *h <= px(0.))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if panels.is_empty() {
+                return;
+            }
+            let Some(display) = preferred_display
+                .and_then(|id| cx.find_display(id))
+                .or_else(|| cx.primary_display())
+            else {
+                return;
+            };
+            let room = display.visible_bounds().inset(px(INSET));
+            if room.size.width <= px(0.) || room.size.height <= px(0.) {
+                return;
+            }
+            let dim = gpui::size(
+                card_dim.width.min(room.size.width),
+                card_dim.height.min(room.size.height),
+            );
+            let options = popup_options(Bounds::new(room.origin, dim), display.id(), false);
+            cx.open_window(options, move |_, cx| {
+                cx.new(|_| Probe {
+                    owner: weak,
+                    panels,
+                    ran: false,
+                })
+            })
+            .detach();
+        });
+    }
+}
+
+fn popup_options(bounds: Bounds<Pixels>, display_id: DisplayId, show: bool) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id: Some(display_id),
+        kind: WindowKind::PopUp,
+        titlebar: None,
+        focus: false,
+        show,
+        window_background: WindowBackgroundAppearance::Transparent,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        ..Default::default()
     }
 }
 
