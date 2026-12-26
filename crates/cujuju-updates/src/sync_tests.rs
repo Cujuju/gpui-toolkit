@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     UpdatePlatform,
     fixtures::{pseudo_random_bytes, respond, response},
+    index::parse_index,
     release::build_index,
 };
 use std::sync::{

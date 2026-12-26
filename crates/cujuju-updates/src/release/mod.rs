@@ -16,6 +16,7 @@ use crate::{
     error::bail,
     hash::{github_digest, sha512},
     index::parse_index,
+    manifest::read_metadata,
     signing::{SignedFields, generate_key_pair, parse_private_key, parse_public_key},
     version::Version,
 };
@@ -183,7 +184,7 @@ fn sign_updates(config: &ReleaseConfig, platform: UpdatePlatform) -> Result<Sign
         let built = build_index(&source, platform, arch, &config.dist)?;
         let name = platform.index_name(arch);
         // Installed apps read the index the same way.
-        parse_index(&built.bytes)?;
+        parse_index(&read_metadata(&built.bytes[..])?)?;
         let (size, sha512) = (built.bytes.len() as u64, sha512(&built.bytes));
         // An installer or AppImage is its own pack and may sit in a subfolder of dist.
         let pack = match platform {

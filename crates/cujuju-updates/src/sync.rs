@@ -5,7 +5,7 @@ use crate::{
     error::bail,
     feed::{HTTP_OK, HTTP_PARTIAL_CONTENT, Request, Response, Transport},
     hash,
-    index::{IndexChunk, IndexEntry, UpdateIndex, decompress_chunk, parse_index},
+    index::{IndexChunk, IndexEntry, UpdateIndex, decompress_chunk, listed_index},
     manifest::UpdateFile,
 };
 use sha2::{Digest, Sha512};
@@ -152,8 +152,7 @@ fn fetch_missing(
             .filter(|chunk| !locations.contains_key(&chunk.hash))
             .collect(),
     );
-    let pack_size = index.chunks.iter().map(|c| c.offset + c.size).max();
-    let pack_size = pack_size.unwrap_or(0);
+    let pack_size = index.pack_size();
     let mut progress = Progress {
         total: ranges.iter().map(|r| r.end - r.start).sum(),
         received: 0,
@@ -360,10 +359,7 @@ fn rebuild(options: &mut FetchOptions<'_>, staged: &Path, partial: &Path) -> Res
         bail!("index download failed: {}", response.status);
     }
     let data = response.bytes()?;
-    if !options.listing.describes(&data) {
-        bail!("the download does not match the signed release listing");
-    }
-    let index = parse_index(&data)?;
+    let index = listed_index(&data, options.listing)?;
     let wanted = index.chunks.iter().map(|c| c.hash.as_str()).collect();
     let mut locations = Locations::new();
     for seed in options.seeds {

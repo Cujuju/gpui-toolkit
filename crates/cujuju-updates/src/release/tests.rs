@@ -3,7 +3,7 @@ use crate::{
     fixtures::{CONTEXT, plist, plist_with, pseudo_random_bytes, version_entry},
     hash,
     index::{decompress_chunk, parse_index},
-    manifest::UPDATE_PLATFORMS as PLATFORMS,
+    manifest::{MAX_METADATA_BYTES, UPDATE_PLATFORMS as PLATFORMS},
     sync::set_mode,
 };
 use cujuju_core::process::{CommandError, CommandRunner};
@@ -593,15 +593,20 @@ fn only_a_release_that_installed_apps_accept_is_promoted() {
         change(&mut manifest);
         *json = serde_json::to_vec(&manifest).unwrap();
     }
+    /// Trailing spaces keep JSON valid.
+    fn pad(assets: &mut BTreeMap<String, Vec<u8>>, name: &str) {
+        let size = MAX_METADATA_BYTES as usize + 1;
+        assets.get_mut(name).unwrap().resize(size, b' ');
+    }
     let platform = UpdatePlatform::Darwin;
-    let damages: [(Damage, &str); 8] = [
+    let damages: [(Damage, &str); 11] = [
         (
             |a| edit(a, |m| m.version = "1.2.2".into()),
-            "another release",
+            "carries a manifest for",
         ),
         (
             |a| edit(a, |m| m.platform = UpdatePlatform::Linux),
-            "another release",
+            "carries a manifest for",
         ),
         (|a| edit(a, |m| drop(m.files.pop())), "doesn't list"),
         (
@@ -610,7 +615,7 @@ fn only_a_release_that_installed_apps_accept_is_promoted() {
         ),
         (
             |a| a.get_mut("update-darwin-x64.index").unwrap().push(0),
-            "isn't the one that was signed",
+            "does not match the signed",
         ),
         (|a| drop(a.remove("update-darwin-x64.index")), "no readable"),
         (
@@ -621,6 +626,12 @@ fn only_a_release_that_installed_apps_accept_is_promoted() {
             |a| drop(a.remove("update-darwin-x64.pack")),
             "lacks a complete",
         ),
+        (
+            |a| a.get_mut("update-darwin-x64.pack").unwrap().push(0),
+            "lacks a complete",
+        ),
+        (|a| pad(a, "update-darwin.json"), "oversized"),
+        (|a| pad(a, "update-darwin-x64.index"), "oversized"),
     ];
     for (damage, expected) in damages {
         let (_dir, config, gh) = fixture(platform, false);

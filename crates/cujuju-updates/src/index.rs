@@ -3,7 +3,7 @@ use crate::{
     Error, Result,
     chunker::{CHUNKING, Chunking},
     error::bail,
-    manifest::MAX_SAFE_INTEGER,
+    manifest::{MAX_SAFE_INTEGER, UpdateFile},
 };
 use brotli::{CompressorReader, Decompressor};
 use serde::{Deserialize, Serialize};
@@ -77,6 +77,11 @@ impl UpdateIndex {
             entries: Vec::new(),
         }
     }
+    /// The exact size of the pack, which a server must confirm for every range.
+    pub(crate) fn pack_size(&self) -> u64 {
+        let ends = self.chunks.iter().map(|chunk| chunk.offset + chunk.size);
+        ends.max().unwrap_or(0)
+    }
     /// The name of the installer, AppImage or bundle that the index rebuilds.
     pub(crate) fn root(&self) -> &str {
         root_of(self.entries[0].path())
@@ -138,6 +143,14 @@ fn link_stays_inside(root: &str, path: &str, target: &str) -> bool {
         }
     }
     resolved.first() == Some(&root)
+}
+
+/// The index a signed listing names.
+pub(crate) fn listed_index(data: &[u8], listing: &UpdateFile) -> Result<UpdateIndex> {
+    if !listing.describes(data) {
+        bail!("the download does not match the signed release listing");
+    }
+    parse_index(data)
 }
 
 pub(crate) fn parse_index(data: &[u8]) -> Result<UpdateIndex> {

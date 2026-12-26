@@ -2,7 +2,7 @@
 use crate::{
     Error, Result,
     error::bail,
-    manifest::{ASSET_UPLOADED, UpdateFile, UpdatePlatform, parse_manifest},
+    manifest::{ASSET_UPLOADED, UpdateFile, UpdatePlatform, manifest_for, read_metadata},
     version::Version,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -21,8 +21,6 @@ const GITHUB_HEADERS: [(&str, &str); 2] = [
 pub(crate) const HTTP_OK: u16 = 200;
 pub(crate) const HTTP_PARTIAL_CONTENT: u16 = 206;
 const HTTP_NOT_FOUND: u16 = 404;
-/// Metadata is small. The cap bounds memory for a misbehaving server.
-const MAX_METADATA_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateChannel {
@@ -57,14 +55,7 @@ impl<F: Fn(&Request<'_>) -> io::Result<Response> + Send + Sync> Transport for F 
 
 impl Response {
     pub(crate) fn bytes(self) -> Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        self.body
-            .take(MAX_METADATA_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_METADATA_BYTES {
-            bail!("the update server sent an oversized response");
-        }
-        Ok(bytes)
+        read_metadata(self.body)
     }
 }
 
@@ -180,15 +171,8 @@ impl Feed<'_> {
             if response.status != HTTP_OK {
                 bail!("GitHub answered {} for {manifest_name}", response.status);
             }
-            let manifest = parse_manifest(&response.bytes()?)?;
             let version = release.version.as_str();
-            if manifest.version != version || manifest.platform != self.platform {
-                bail!(
-                    "release {version} carries a manifest for {} {}",
-                    manifest.platform.as_str(),
-                    manifest.version
-                );
-            }
+            let manifest = manifest_for(&response.bytes()?, version, self.platform)?;
             // This release has no build for this arch. An older one may.
             let Some(file) = manifest.files.iter().find(|f| f.arch == self.arch) else {
                 continue;

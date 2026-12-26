@@ -1,6 +1,7 @@
 //! One signed `update-<platform>.json` per platform in each release.
 use crate::{Error, Result, error::bail, hash::sha512, signing::SignedFields};
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 
 /// JavaScript peers read sizes as doubles, so larger integers lose precision.
 pub(crate) const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -11,6 +12,21 @@ pub enum UpdatePlatform {
     Win32,
     Darwin,
     Linux,
+}
+
+/// Metadata is small. The cap bounds memory for a misbehaving server.
+pub(crate) const MAX_METADATA_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Reads a manifest, index or GitHub answer. Apps and the release tool share the limit.
+pub(crate) fn read_metadata(source: impl Read) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    source
+        .take(MAX_METADATA_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_METADATA_BYTES {
+        bail!("the update metadata is oversized");
+    }
+    Ok(bytes)
 }
 
 /// GitHub's state for a finished upload. A failed one can leave an empty asset behind.
@@ -103,6 +119,23 @@ impl UpdateFile {
     pub(crate) fn describes(&self, bytes: &[u8]) -> bool {
         bytes.len() as u64 == self.size && sha512(bytes) == self.sha512
     }
+}
+
+/// The manifest of one release and platform. Signatures are checked per file.
+pub(crate) fn manifest_for(
+    text: &[u8],
+    version: &str,
+    platform: UpdatePlatform,
+) -> Result<UpdateManifest> {
+    let manifest = parse_manifest(text)?;
+    if manifest.version != version || manifest.platform != platform {
+        bail!(
+            "release {version} carries a manifest for {} {}",
+            manifest.platform.as_str(),
+            manifest.version
+        );
+    }
+    Ok(manifest)
 }
 
 /// Checks the shape only. Signatures are checked separately.

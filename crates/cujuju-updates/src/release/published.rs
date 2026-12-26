@@ -3,11 +3,11 @@ use super::publish::{ReleaseView, failed};
 use crate::{
     Result, UpdatePlatform,
     error::bail,
-    index::parse_index,
-    manifest::{UpdateManifest, parse_manifest},
+    index::listed_index,
+    manifest::{UpdateManifest, manifest_for, read_metadata},
 };
 use cujuju_core::process::CommandRunner;
-use std::fs;
+use std::fs::File;
 
 pub(super) struct Published<'a> {
     pub commands: &'a dyn CommandRunner,
@@ -36,15 +36,12 @@ impl Published<'_> {
             args.extend(["--pattern", name]);
         }
         self.commands.run("gh", &args).map_err(failed)?;
-        let read = |name: &str| match fs::read(dir.path().join(name)) {
-            Ok(bytes) => Ok(bytes),
+        let read = |name: &str| match File::open(dir.path().join(name)) {
+            Ok(file) => read_metadata(file),
             Err(error) => bail!("{tag} has no readable {name}: {error}"),
         };
 
-        let manifest = parse_manifest(&read(&manifest_name)?)?;
-        if manifest.version != self.version || manifest.platform != platform {
-            bail!("{manifest_name} in {tag} belongs to another release");
-        }
+        let manifest = manifest_for(&read(&manifest_name)?, self.version, platform)?;
         for (arch, name) in archs.iter().zip(&names[1..]) {
             self.check_arch(&manifest, arch, name, &read(name)?)?;
         }
@@ -64,13 +61,9 @@ impl Published<'_> {
             bail!("the manifest in {tag} doesn't list {name}");
         };
         file.verify(manifest, self.context, self.public_key)?;
-        if !file.describes(index) {
-            bail!("{name} in {tag} isn't the one that was signed");
-        }
-        let index = parse_index(index)?;
-        let needed = index.chunks.iter().map(|c| c.offset + c.size).max();
+        let index = listed_index(index, file)?;
         let pack = self.release.asset(&index.pack);
-        if !pack.is_some_and(|pack| pack.finished() && Some(pack.size) >= needed) {
+        if !pack.is_some_and(|pack| pack.finished() && pack.size == index.pack_size()) {
             bail!("{tag} lacks a complete {}", index.pack);
         }
         Ok(())
