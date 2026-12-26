@@ -142,10 +142,10 @@ impl<'a> Touch<'a> {
         Self::open(view, VIEW / 2., seen, cx)
     }
 
-    /// Touches the first of two logs.
-    fn pair(cx: &'a mut TestAppContext) -> (Self, Entity<Pair>) {
+    /// Touches the first of two logs, whose rows hold the child.
+    fn pair(child: Child, cx: &'a mut TestAppContext) -> (Self, Entity<Pair>) {
         let (pair, cx) = cx.add_window_view(|w, cx| Pair {
-            logs: std::array::from_fn(|_| cx.new(|cx| log(Child::Plain, Phases::default(), w, cx))),
+            logs: std::array::from_fn(|_| cx.new(|cx| log(child, Phases::default(), w, cx))),
             first: Slot::Shown,
         });
         let view = pair.read_with(cx, |p, _| p.logs[0].clone());
@@ -385,7 +385,7 @@ fn place(pair: &Entity<Pair>, first: Slot, t: &mut Touch) {
 
 #[gpui::test]
 fn log_that_misses_the_release_settles_when_it_returns(cx: &mut TestAppContext) {
-    let (mut t, pair) = Touch::pair(cx);
+    let (mut t, pair) = Touch::pair(Child::Plain, cx);
     for away in [Slot::Unmounted, Slot::Hidden] {
         t.pan();
         place(&pair, away, &mut t);
@@ -397,7 +397,7 @@ fn log_that_misses_the_release_settles_when_it_returns(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn a_new_parent_keeps_the_pan(cx: &mut TestAppContext) {
-    let (mut t, pair) = Touch::pair(cx);
+    let (mut t, pair) = Touch::pair(Child::Plain, cx);
     t.pan();
     place(&pair, Slot::Moved, &mut t);
     t.append();
@@ -409,7 +409,7 @@ fn a_new_parent_keeps_the_pan(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn stray_mouse_move_does_not_release_a_pan(cx: &mut TestAppContext) {
-    let (mut t, _) = Touch::pair(cx);
+    let (mut t, _) = Touch::pair(Child::Plain, cx);
     t.pan();
     let elsewhere = point(px(VIEW * 3. / 4.), px(VIEW / 2.));
     t.cx.simulate_mouse_move(elsewhere, None, Modifiers::none());
@@ -424,7 +424,7 @@ fn stray_mouse_move_does_not_release_a_pan(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_touch_ending_elsewhere_does_not_release_the_mouse(cx: &mut TestAppContext) {
-    let (mut t, pair) = Touch::pair(cx);
+    let (mut t, pair) = Touch::pair(Child::Plain, cx);
     let second = pair.read_with(t.cx, |p, _| p.logs[1].clone());
     let held = point(px(VIEW * 3. / 4.), px(VIEW / 2.));
     t.cx.simulate_mouse_down(held, MouseButton::Left, Modifiers::none());
@@ -449,4 +449,24 @@ fn a_touch_ending_elsewhere_does_not_release_the_mouse(cx: &mut TestAppContext) 
     t.rest();
     assert!(!second.read_with(t.cx, |v, _| v.log.is_scrolling()));
     t.assert_settles();
+}
+
+#[gpui::test]
+fn a_captured_tap_does_not_hide_the_mouse_release(cx: &mut TestAppContext) {
+    let (mut t, pair) = Touch::pair(Child::CapturesReleases, cx);
+    let second = pair.read_with(t.cx, |p, _| p.logs[1].clone());
+    let held = point(px(VIEW * 3. / 4.), px(VIEW / 2.));
+    t.cx.simulate_mouse_down(held, MouseButton::Left, Modifiers::none());
+    t.send(TouchPhase::Started, 0.);
+    t.send(TouchPhase::Ended, 0.);
+    // The second log listens after the first log's rows, so let this release through.
+    pair.update(t.cx, |p, cx| {
+        p.first = Slot::Unmounted;
+        cx.notify();
+    });
+    t.cx.run_until_parked();
+    assert!(second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+    t.cx.simulate_mouse_up(held, MouseButton::Left, Modifiers::none());
+    t.rest();
+    assert!(!second.read_with(t.cx, |v, _| v.log.is_scrolling()));
 }

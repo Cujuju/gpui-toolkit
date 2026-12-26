@@ -18,8 +18,8 @@ type Renderer = dyn Fn(&str, &mut Window, &mut App) -> AnyElement;
 enum Contact {
     /// The left button went down on the log.
     Mouse,
-    /// The left button went down anywhere.
-    Press,
+    /// A tap is about to arrive as a left press and release.
+    Tap,
     Lift,
     /// The mouse moved with no button held.
     Idle,
@@ -29,7 +29,7 @@ enum Contact {
 #[derive(Clone, Copy, Default)]
 struct Contacts {
     mouse: bool,
-    /// GPUI turns a tap into a left press and release. A press while the mouse is held is a tap.
+    /// Set only while GPUI delivers a tap, which says nothing about the mouse.
     tap: bool,
     touch: bool,
 }
@@ -113,11 +113,14 @@ impl VirtualLog {
     fn contact(&mut self, change: &Contact, w: &mut Window, cx: &mut Context<Self>) {
         let mut next = self.contacts;
         match change {
-            Contact::Mouse => next.mouse = true,
-            Contact::Press => next.tap = next.mouse,
-            Contact::Lift if next.tap => next.tap = false,
-            Contact::Lift => next.mouse = false,
-            Contact::Idle => (next.mouse, next.tap) = (false, false),
+            Contact::Tap => {
+                next.tap = true;
+                cx.defer_in(w, |s, _, _| s.contacts.tap = false);
+            }
+            Contact::Mouse if !next.tap => next.mouse = true,
+            Contact::Lift if !next.tap => next.mouse = false,
+            Contact::Mouse | Contact::Lift => {}
+            Contact::Idle => next.mouse = false,
             Contact::Pan(down) => next.touch = *down,
         }
         self.set_contacts(next, w, cx);
@@ -239,10 +242,10 @@ impl Render for VirtualLog {
                         let contact: Rc<Listener> = Rc::new(contact);
                         view.update(cx, |s, cx| s.listen(&contact, w, cx)).ok();
                         // Listen before the rows, so none of them can stop a release first.
-                        let press = contact.clone();
-                        w.on_mouse_event(move |e: &gpui::MouseDownEvent, phase, w, cx| {
-                            if phase.capture() && e.button == MouseButton::Left {
-                                press(&Contact::Press, w, cx)
+                        let tap = contact.clone();
+                        w.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, w, cx| {
+                            if phase.capture() && w.last_input_was_touch() {
+                                tap(&Contact::Tap, w, cx)
                             }
                         });
                         let lift = contact.clone();
