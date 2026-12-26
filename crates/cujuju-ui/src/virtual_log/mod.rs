@@ -3,14 +3,16 @@ mod draw;
 use crate::hooks::{AfterFrame, Hotkey};
 pub use cujuju_core::virtual_log::*;
 use gpui::{
-    AnyElement, App, Context, EntityId, EventEmitter, FocusHandle, HitboxBehavior, KeyDownEvent,
-    MouseButton, Role, ScrollEvent, ScrollSource, TouchPhase, Window, canvas, div, prelude::*,
+    AnyElement, App, Context, EventEmitter, FocusHandle, HitboxBehavior, KeyDownEvent, MouseButton,
+    Role, ScrollEvent, ScrollSource, TouchPhase, Window, canvas, div, prelude::*,
 };
+use std::rc::{Rc, Weak};
 
 pub struct RowMenu(pub String);
 impl EventEmitter<RowMenu> for VirtualLog {}
 impl EventEmitter<PageRequest> for VirtualLog {}
 
+type Listener = dyn Fn(&(Contact, bool), &mut Window, &mut App);
 type Renderer = dyn Fn(&str, &mut Window, &mut App) -> AnyElement;
 
 #[derive(Clone, Copy)]
@@ -40,8 +42,8 @@ pub struct VirtualLog {
     current: Option<String>,
     frame: AfterFrame,
     contacts: Contacts,
-    /// Changes when the log returns after frames without it, where it saw no release.
-    mount: Option<EntityId>,
+    /// Held by the mouse listeners of the last frame that painted the log.
+    listening: Option<Weak<Listener>>,
 }
 
 impl VirtualLog {
@@ -70,7 +72,7 @@ impl VirtualLog {
             current: None,
             frame: AfterFrame::default(),
             contacts: Contacts::default(),
-            mount: None,
+            listening: None,
         }
     }
 
@@ -120,6 +122,14 @@ impl VirtualLog {
         if was != held {
             self.log.pointer(held, cx.background_executor().now());
             self.tick(w, cx);
+        }
+    }
+
+    /// GPUI drops the old listeners after a frame without the log, so a release can go unseen.
+    fn listen(&mut self, listener: &Rc<Listener>, w: &mut Window, cx: &mut Context<Self>) {
+        let last = self.listening.replace(Rc::downgrade(listener));
+        if self.contacts.held() && last.is_none_or(|last| last.strong_count() == 0) {
+            cx.defer_in(w, |s, w, cx| s.release(w, cx));
         }
     }
 
@@ -181,13 +191,9 @@ impl VirtualLog {
 }
 
 impl Render for VirtualLog {
-    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let key = ("log-mount", cx.entity_id());
-        let mount = w.use_keyed_state(key, cx, |_, _| ()).entity_id();
-        if self.mount.replace(mount) != Some(mount) && self.contacts.held() {
-            cx.defer_in(w, |s, w, cx| s.release(w, cx));
-        }
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.weak_entity();
+        let view = weak.clone();
         let contact = cx.listener(|s, (by, down): &(Contact, bool), w, cx| {
             s.contact(*by, *down, w, cx);
         });
@@ -224,7 +230,8 @@ impl Render for VirtualLog {
                         for mut row in rows {
                             row.paint(w, cx);
                         }
-                        let contact = std::rc::Rc::new(contact);
+                        let contact: Rc<Listener> = Rc::new(contact);
+                        view.update(cx, |s, cx| s.listen(&contact, w, cx)).ok();
                         let release = contact.clone();
                         w.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, w, cx| {
                             if phase.capture() {

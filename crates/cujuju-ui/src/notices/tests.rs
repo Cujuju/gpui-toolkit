@@ -1,6 +1,12 @@
 use super::*;
-use gpui::{Modifiers, MouseExitEvent, TestAppContext, VisualTestContext, div, point, px};
-use std::{cell::RefCell, rc::Rc};
+use gpui::{
+    Entity, Modifiers, MouseExitEvent, Pixels, Point, TestAppContext, VisualTestContext, canvas,
+    div, point, px,
+};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 fn input() -> Input {
     Input {
@@ -210,8 +216,11 @@ fn failed_custom_renderer_never_acknowledges(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("card-1").is_none());
 }
 
-#[gpui::test]
-fn retiring_hovered_panel_resumes_remaining_timers(cx: &mut TestAppContext) {
+/// Two cards at the bottom of the window with the pointer over one of them.
+fn hover_one_of_two<'a>(
+    card: &'static str,
+    cx: &'a mut TestAppContext,
+) -> (Entity<NoticeCenter>, &'a mut VisualTestContext) {
     let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     center.update(cx, |s, cx| {
         s.configure(
@@ -225,14 +234,31 @@ fn retiring_hovered_panel_resumes_remaining_timers(cx: &mut TestAppContext) {
         let _b = s.show(input(), cx);
     });
     cx.run_until_parked();
-    let card = cx.debug_bounds("card-2").unwrap().center();
+    let card = cx.debug_bounds(card).unwrap().center();
     cx.simulate_mouse_move(card, None, Modifiers::none());
     center.read_with(cx, |s, _| assert!(s.queue.paused()));
-    center.update(cx, |s, cx| s.withdraw(Withdraw::Id(2), cx));
+    (center, cx)
+}
+
+#[gpui::test]
+fn retiring_hovered_panel_resumes_remaining_timers(cx: &mut TestAppContext) {
+    let (center, cx) = hover_one_of_two("card-1", cx);
+    center.update(cx, |s, cx| s.withdraw(Withdraw::Id(1), cx));
+    cx.run_until_parked();
     center.read_with(cx, |s, _| assert!(!s.queue.paused()));
     cx.executor().advance_clock(DEFAULT_VISIBLE);
     cx.run_until_parked();
     center.read_with(cx, |s, _| assert!(s.queue.items().is_empty()));
+}
+
+#[gpui::test]
+fn a_card_that_moves_under_the_pointer_pauses(cx: &mut TestAppContext) {
+    let (center, cx) = hover_one_of_two("card-2", cx);
+    let place = cx.debug_bounds("card-2").unwrap().center();
+    center.update(cx, |s, cx| s.withdraw(Withdraw::Id(2), cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("card-1").unwrap().contains(&place));
+    center.read_with(cx, |s, _| assert!(s.queue.paused()));
 }
 
 #[gpui::test]
@@ -302,7 +328,7 @@ fn app_motion_preference_applies_before_configuration(cx: &mut TestAppContext) {
 }
 
 /// Shows a card, then clears it or lets it expire, and reports whether it faded out.
-fn fades(center: &gpui::Entity<NoticeCenter>, expire: bool, cx: &mut VisualTestContext) -> bool {
+fn fades(center: &Entity<NoticeCenter>, expire: bool, cx: &mut VisualTestContext) -> bool {
     let receipt = center.update(cx, |s, cx| s.show(input(), cx));
     cx.run_until_parked();
     assert_eq!(receipt.delivered(), Some(true));
@@ -435,4 +461,116 @@ fn leaving_the_window_resumes_until_the_pointer_returns(cx: &mut TestAppContext)
     cx.simulate_mouse_move(card, None, Modifiers::none());
     cx.run_until_parked();
     assert!(paused(cx));
+}
+
+/// Shows a card that does not move, then puts the pointer on it.
+fn hover_card(center: &Entity<NoticeCenter>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    center.update(cx, |s, cx| _ = s.show(input(), cx));
+    cx.run_until_parked();
+    let card = cx.debug_bounds("card-1").unwrap().center();
+    cx.simulate_mouse_move(card, None, Modifiers::none());
+    center.read_with(cx, |s, _| assert!(s.queue.paused()));
+    card
+}
+
+#[gpui::test]
+fn the_pointer_is_followed_between_notices(cx: &mut TestAppContext) {
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let card = hover_card(&center, cx);
+    let next = |cx: &mut VisualTestContext| {
+        center.update(cx, |s, cx| _ = s.show(input(), cx));
+        cx.run_until_parked();
+        let paused = center.read_with(cx, |s, _| s.queue.paused());
+        center.update(cx, |s, cx| s.clear(cx));
+        cx.run_until_parked();
+        paused
+    };
+    center.update(cx, |s, cx| s.clear(cx));
+    cx.run_until_parked();
+    cx.simulate_event(MouseExitEvent::default());
+    assert!(!next(cx), "the pointer left while nothing was shown");
+    cx.simulate_mouse_move(card, None, Modifiers::none());
+    assert!(next(cx), "the pointer came back while nothing was shown");
+}
+
+struct Holder(Entity<NoticeCenter>);
+
+impl Render for Holder {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.0.clone()
+    }
+}
+
+#[gpui::test]
+fn closing_the_hovered_window_resumes(cx: &mut TestAppContext) {
+    let center = cx.new(NoticeCenter::new);
+    let held = center.clone();
+    let (_, cx) = cx.add_window_view(|_, _| Holder(held));
+    hover_card(&center, cx);
+    cx.update(|w, _| w.remove_window());
+    cx.run_until_parked();
+    center.read_with(&cx.cx, |s, _| assert!(!s.queue.paused()));
+}
+
+#[gpui::test]
+fn a_hovered_lip_pauses_the_notice_it_opens(cx: &mut TestAppContext) {
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    center.update(cx, |s, cx| {
+        cx.set_reduce_motion(true);
+        let config = Config {
+            style: Style::Top,
+            lip: true,
+            ..Default::default()
+        };
+        s.configure(config, cx);
+    });
+    cx.run_until_parked();
+    let middle = cx.update(|w, _| w.viewport_size().width / 2.);
+    cx.simulate_mouse_move(point(middle, px(2.)), None, Modifiers::none());
+    center.update(cx, |s, cx| _ = s.show(input(), cx));
+    cx.run_until_parked();
+    center.read_with(cx, |s, _| assert!(s.queue.paused()));
+}
+
+#[gpui::test]
+fn staying_inline_keeps_the_pause(cx: &mut TestAppContext) {
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    hover_card(&center, cx);
+    center.update(cx, |s, cx| _ = s.set_native(false, None, cx));
+    cx.run_until_parked();
+    center.read_with(cx, |s, _| assert!(s.queue.paused()));
+}
+
+#[gpui::test]
+fn a_fade_cut_short_is_not_painted_again(cx: &mut TestAppContext) {
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let paints = Rc::new(Cell::new(0));
+    let count = paints.clone();
+    center.update(cx, |s, cx| {
+        let body: Renderer = Box::new(move |_, _, _| {
+            let count = count.clone();
+            let paint = move |_, _, _: &mut Window, _: &mut App| count.set(count.get() + 1);
+            Some(canvas(|_, _, _| (), paint).into_any_element())
+        });
+        let parts = Parts {
+            body: Some(body),
+            ..Default::default()
+        };
+        s.appearance.renderers.insert("counted".into(), parts);
+        let mut notice = input();
+        notice.content = Some(Content {
+            kind: "counted".into(),
+            data: Default::default(),
+        });
+        _ = s.show(notice, cx);
+    });
+    cx.run_until_parked();
+    center.update(cx, |s, cx| s.clear(cx));
+    cx.run_until_parked();
+    let before = paints.get();
+    assert!(before > 0);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.run_until_parked();
+    assert_eq!(paints.get(), before);
 }

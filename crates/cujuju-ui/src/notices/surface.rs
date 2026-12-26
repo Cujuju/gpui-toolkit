@@ -2,7 +2,7 @@ use super::*;
 use crate::hooks::floating_bounds;
 use gpui::{
     AnyWindowHandle, Div, Hitbox, HitboxBehavior, MouseExitEvent, MouseMoveEvent, Pixels, Size,
-    canvas, div, px, size,
+    WindowId, canvas, div, px, size,
 };
 
 pub(super) const GAP: f32 = 8.;
@@ -51,17 +51,53 @@ impl NoticeCenter {
     }
 
     fn hover(&mut self, hover: Hover, over: bool, cx: &mut Context<Self>) {
-        let was = !self.hovered.is_empty();
-        if over && self.shows(&hover) {
-            self.hovered.insert(hover);
+        let changed = if over && self.shows(&hover) {
+            self.hovered.insert(hover)
         } else {
-            self.hovered.remove(&hover);
-        }
-        let paused = !self.hovered.is_empty();
-        if was != paused {
-            self.queue_mut(cx).pause(paused, now(cx));
+            self.hovered.remove(&hover)
+        };
+        if changed {
             self.refresh(cx);
         }
+    }
+
+    pub(super) fn leave(&mut self, window: WindowId, cx: &mut Context<Self>) {
+        let before = self.hovered.len();
+        self.hovered.retain(|(_, w, _)| w.window_id() != window);
+        if self.hovered.len() != before {
+            self.refresh(cx);
+        }
+    }
+
+    /// Notes when the pointer leaves and enters the window, even while no notice is shown. Goes
+    /// before the panels, which read the result.
+    pub(super) fn presence(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let weak = cx.weak_entity();
+        canvas(
+            |_, _, _| (),
+            move |_, _, w, _| {
+                let id = w.window_handle().window_id();
+                let center = weak.clone();
+                w.on_mouse_event(move |_: &MouseMoveEvent, phase, _, cx| {
+                    if phase.capture() {
+                        center
+                            .update(cx, |s, _| s.pointers.entry(id).or_default().exited = false)
+                            .ok();
+                    }
+                });
+                w.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                    if phase.capture() {
+                        weak.update(cx, |s, cx| {
+                            s.pointers.entry(id).or_default().exited = true;
+                            s.leave(id, cx);
+                        })
+                        .ok();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     /// Reads the hit test instead of `on_hover`, which misses the pointer leaving the window.
@@ -88,19 +124,8 @@ impl NoticeCenter {
             if phase.capture() {
                 weak.update(cx, |s, cx| {
                     let pointer = s.pointers.entry(id).or_default();
-                    pointer.exited = false;
                     let over = pointer.inside(w) && hitbox.should_handle_scroll(w);
                     s.hover(hover, over, cx);
-                })
-                .ok();
-            }
-        });
-        let weak = cx.weak_entity();
-        w.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
-            if phase.capture() {
-                weak.update(cx, |s, cx| {
-                    s.pointers.entry(id).or_default().exited = true;
-                    s.hover(hover, false, cx);
                 })
                 .ok();
             }
@@ -314,7 +339,7 @@ impl Render for NoticeCenter {
             .copied()
             .filter(|_| self.native.is_none())
         else {
-            return div().into_any_element();
+            return div().child(self.presence(cx)).into_any_element();
         };
         let bounds = floating_bounds(w, cx);
         let gap = if panel == Panel::Top {
@@ -345,6 +370,9 @@ impl Render for NoticeCenter {
             .position(gpui::point(left, y))
             .snap_to_window()
             .child(stack);
-        gpui::deferred(layer).with_priority(1).into_any_element()
+        div()
+            .child(self.presence(cx))
+            .child(gpui::deferred(layer).with_priority(1))
+            .into_any_element()
     }
 }

@@ -145,15 +145,18 @@ impl Render for Popup {
                 if !s.owns(handle, true) {
                     return div().into_any_element();
                 }
-                if panel == Panel::Stack {
+                let content = if panel == Panel::Stack {
                     let top = s.native.as_ref().unwrap().top;
-                    return s.stack(top, w, cx).size_full().into_any_element();
-                }
+                    s.stack(top, w, cx).size_full().into_any_element()
+                } else {
+                    s.panel(panel, w, cx)
+                };
                 div()
                     .size_full()
                     .flex()
                     .flex_col()
-                    .children(s.panel(panel, w, cx))
+                    .child(s.presence(cx))
+                    .child(content)
                     .into_any_element()
             })
             .unwrap_or_else(|_| div().into_any_element())
@@ -176,7 +179,6 @@ impl NoticeCenter {
         } else if let Some(w) = self.native.take() {
             w.close(cx);
         }
-        self.queue_mut(cx).pause(false, now(cx));
         self.refresh(cx);
         true
     }

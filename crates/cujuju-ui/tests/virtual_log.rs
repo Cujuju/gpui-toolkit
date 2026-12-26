@@ -5,7 +5,12 @@ use gpui::{
     TouchDragEvent, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window, canvas, div, point,
     prelude::*, px, size,
 };
-use std::{cell::RefCell, ops::Range, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    ops::Range,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 const ROW: f32 = 20.;
 const ROWS: usize = 200;
@@ -19,7 +24,7 @@ const REST: Duration = Duration::from_millis(600);
 const STILL: Duration = Duration::from_millis(60);
 const SAMPLE: Duration = Duration::from_millis(8);
 const SAMPLES: usize = 4;
-const FLINGS: usize = 5;
+const FLINGS: usize = 20;
 const QUIET_FRAMES: usize = 4;
 
 #[derive(Clone, Copy)]
@@ -62,21 +67,36 @@ fn row(child: Child, seen: &Phases) -> AnyElement {
     .into_any_element()
 }
 
-/// Two logs side by side. The host keeps both and can stop rendering the first.
+#[derive(Clone, Copy)]
+enum Slot {
+    Shown,
+    Unmounted,
+    Hidden,
+    /// Under a parent with an id of its own.
+    Moved,
+}
+
+/// Two logs side by side. The host keeps both and places the first.
 struct Pair {
     logs: [Entity<VirtualLog>; 2],
-    first: bool,
+    first: Slot,
 }
 
 impl Render for Pair {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let half =
-            |log: Option<&Entity<VirtualLog>>| div().flex_1().h_full().children(log.cloned());
+        let half = || div().flex_1().h_full();
+        let log = self.logs[0].clone();
+        let first = match self.first {
+            Slot::Shown => half().child(log).into_any_element(),
+            Slot::Unmounted => half().into_any_element(),
+            Slot::Hidden => half().hidden().child(log).into_any_element(),
+            Slot::Moved => half().id("moved").child(log).into_any_element(),
+        };
         div()
             .size_full()
             .flex()
-            .child(half(self.first.then_some(&self.logs[0])))
-            .child(half(Some(&self.logs[1])))
+            .child(first)
+            .child(half().child(self.logs[1].clone()))
     }
 }
 
@@ -110,7 +130,7 @@ impl<'a> Touch<'a> {
     fn pair(cx: &'a mut TestAppContext) -> (Self, Entity<Pair>) {
         let (pair, cx) = cx.add_window_view(|w, cx| Pair {
             logs: std::array::from_fn(|_| cx.new(|cx| log(Child::Plain, Phases::default(), w, cx))),
-            first: true,
+            first: Slot::Shown,
         });
         let view = pair.read_with(cx, |p, _| p.logs[0].clone());
         (Self::open(view, VIEW / 4., Phases::default(), cx), pair)
@@ -158,9 +178,12 @@ impl<'a> Touch<'a> {
     fn fling(&mut self) {
         for _ in 0..FLINGS {
             self.send(TouchPhase::Started, 0.);
+            let mut took = Duration::ZERO;
             for _ in 0..SAMPLES {
-                std::thread::sleep(SAMPLE);
+                std::thread::sleep(SAMPLE.saturating_sub(took));
+                let sent = Instant::now();
                 self.send(TouchPhase::Moved, PAN / SAMPLES as f32);
+                took = sent.elapsed();
             }
             self.send(TouchPhase::Ended, 0.);
             let lifted = self.offset();
@@ -324,20 +347,35 @@ fn child_that_consumes_the_pan_cannot_hide_its_end(cx: &mut TestAppContext) {
     t.assert_settles();
 }
 
+fn place(pair: &Entity<Pair>, first: Slot, t: &mut Touch) {
+    pair.update(t.cx, |p, cx| {
+        p.first = first;
+        cx.notify();
+    });
+    t.cx.run_until_parked();
+}
+
 #[gpui::test]
-fn log_unmounted_mid_pan_settles_when_it_returns(cx: &mut TestAppContext) {
+fn log_that_misses_the_release_settles_when_it_returns(cx: &mut TestAppContext) {
     let (mut t, pair) = Touch::pair(cx);
-    let show = |t: &mut Touch, first| {
-        pair.update(t.cx, |p, cx| {
-            p.first = first;
-            cx.notify();
-        });
-        t.cx.run_until_parked();
-    };
+    for away in [Slot::Unmounted, Slot::Hidden] {
+        t.pan();
+        place(&pair, away, &mut t);
+        t.send(TouchPhase::Cancelled, 0.);
+        place(&pair, Slot::Shown, &mut t);
+        t.assert_settles();
+    }
+}
+
+#[gpui::test]
+fn a_new_parent_keeps_the_pan(cx: &mut TestAppContext) {
+    let (mut t, pair) = Touch::pair(cx);
     t.pan();
-    show(&mut t, false);
+    place(&pair, Slot::Moved, &mut t);
+    t.append();
+    t.rest();
+    assert!(t.scrolling(), "moving the log released the finger");
     t.send(TouchPhase::Cancelled, 0.);
-    show(&mut t, true);
     t.assert_settles();
 }
 

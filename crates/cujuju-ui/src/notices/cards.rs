@@ -277,7 +277,7 @@ impl NoticeCenter {
             card = card.opacity(opacity);
         } else if item.leaving.is_some() {
             // The preference changed during the fade. The next refresh removes the card.
-            card = card.opacity(0.);
+            card = card.invisible();
         }
         Some(card.into_any_element())
     }

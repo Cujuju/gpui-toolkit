@@ -115,6 +115,7 @@ impl NoticeCenter {
         let close = cx.on_window_closed(move |cx, id| {
             weak.update(cx, |s, cx| {
                 s.pointers.remove(&id);
+                s.leave(id, cx);
                 s.closed(id, cx);
             })
             .ok();
@@ -210,11 +211,11 @@ impl NoticeCenter {
         );
         self.sync_windows(cx);
         let mut hovered = std::mem::take(&mut self.hovered);
-        let was = !hovered.is_empty();
         hovered.retain(|hover| self.shows(hover));
         self.hovered = hovered;
-        if was && self.hovered.is_empty() {
-            self.queue_mut(cx).pause(false, time);
+        let paused = !self.hovered.is_empty() && !self.queue.items().is_empty();
+        if paused != self.queue.paused() {
+            self.queue_mut(cx).pause(paused, time);
             delay = self.queue_mut(cx).advance(time);
         }
         let delay = delay.into_iter().chain(transition).min();
