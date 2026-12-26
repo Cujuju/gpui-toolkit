@@ -1,11 +1,11 @@
 //! Drags inside the dock: reordering, moving a boundary and panning the rail.
 use super::view::{Dock, Spot};
 use crate::gestures::GestureOwner;
-use crate::hooks::{DragEnd, DragReason, EscapeOwner, PointerDrag};
+use crate::hooks::{DragEnd, DragReason, EscapeOwner, PointerDrag, space_held, use_held_space};
 use crate::tiling::number;
-use cujuju_workspace::dock::{RAIL_PAN_THRESHOLD_PX, RailSide};
+use cujuju_workspace::dock::{RAIL_PAN_THRESHOLD_PX, RailOverflow, RailSide};
 use gpui::{
-    Bounds, Context, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Window, point,
+    App, Bounds, Context, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Window, point,
 };
 
 /// Travel before a press on a header becomes a reorder.
@@ -70,7 +70,11 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.button != MouseButton::Left || !self.state.options.reorderable {
+        // A pan already claimed this press.
+        if self.gesture_running()
+            || event.button != MouseButton::Left
+            || !self.state.options.reorderable
+        {
             return;
         }
         let reorder = Reorder {
@@ -106,7 +110,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.rail_scroll.max_offset().y <= Pixels::ZERO {
+        if self.gesture_running() || !self.rail_pans() {
             return;
         }
         // The primary button drags a rail button to reorder it, so it pans only from bare rail.
@@ -117,12 +121,38 @@ impl Dock {
         if event.button == MouseButton::Left && on_button {
             return;
         }
+        self.begin_pan(event, window, cx);
+    }
+
+    fn begin_pan(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let gesture = Gesture::Pan {
             press: event.position,
             offset: self.rail_scroll.offset(),
             button: event.button,
         };
         self.begin_gesture(gesture, window, cx);
+    }
+
+    fn rail_pans(&self) -> bool {
+        self.state.options.rail_overflow == RailOverflow::Pan
+            && self.rail_scroll.max_offset().y > Pixels::ZERO
+    }
+
+    /// Space is held to pan the rail. A focused rail button keeps Space for itself.
+    pub(super) fn pan_armed(&self, window: &Window, cx: &App) -> bool {
+        let focused = |id: &str| {
+            self.activators
+                .get(id)
+                .is_some_and(|focus| focus.is_focused(window))
+        };
+        space_held(window, cx)
+            && self.rail_hovered
+            && self.rail_pans()
+            && !self.state.rail_ids().into_iter().any(focused)
+    }
+
+    pub(super) fn panning(&self) -> bool {
+        matches!(self.gesture, Gesture::Pan { .. }) && self.pointer.engaged()
     }
 
     pub(super) fn gesture_running(&self) -> bool {
@@ -246,6 +276,18 @@ impl GestureOwner for Dock {
         match self.gesture {
             Gesture::Pan { button, .. } => button,
             _ => MouseButton::Left,
+        }
+    }
+
+    fn claim_press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let on_rail = self
+            .spot(&Spot::Rail)
+            .is_some_and(|rail| rail.contains(&event.position));
+        if event.button == MouseButton::Left && on_rail && self.pan_armed(window, cx) {
+            use_held_space(window, cx);
+            // Focus stays put, so Space still reaches the control that had it.
+            window.prevent_default();
+            self.begin_pan(event, window, cx);
         }
     }
 

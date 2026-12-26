@@ -155,6 +155,9 @@ impl Dock {
             return element;
         }
         let id = id.to_owned();
+        // By default a key press ends a hover, with the pointer still here.
+        let element =
+            element.hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent);
         element.on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
             let busy = this.gesture_running() || this.menu.is_some();
             let timer = if *hovered {
@@ -257,6 +260,7 @@ impl Dock {
                 .bg(theme.surface)
                 .text_color(theme.text)
                 .shadow_lg()
+                .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
                 .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                     if *hovered {
                         this.auto_hide.surface_entered(&left);

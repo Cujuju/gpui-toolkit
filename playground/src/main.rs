@@ -176,7 +176,7 @@ impl Render for Playground {
                 cx.notify();
             }))
         });
-        div()
+        cujuju_ui::hooks::track_held_space(div())
             .track_focus(&self.focus)
             .size_full()
             .flex()

@@ -53,7 +53,8 @@ entities you own so moves preserve it. Subscribe to `TilingEvent` to save the la
 [`Dock`](crates/cujuju-ui/src/dock/mod.rs) holds panels as views, so their state survives
 floating, pinning and separate windows. Change it with `edit` and `configure`. Save `settings()`
 on `DockViewEvent` and hand it back to `restore`. A lazy panel's builder runs inside the dock's
-update, so it must not read the dock.
+update, so it must not read the dock. Wrap the window's root element in `track_held_space` so
+holding Space pans a scrolling rail.
 
 ## Workspace
 

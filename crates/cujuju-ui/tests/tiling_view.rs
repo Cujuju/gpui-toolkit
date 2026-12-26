@@ -796,3 +796,64 @@ fn a_held_divider_reports_its_readout(cx: &mut TestAppContext) {
     release(divider, cx);
     assert_eq!(events(&host, cx), [TilingEvent::OverlayChanged(false)]);
 }
+
+#[gpui::test]
+fn t_places_a_new_tile_as_a_tab(cx: &mut TestAppContext) {
+    let options = TilingOptions {
+        keyboard_placement: true,
+        ..tabbed()
+    };
+    let (host, cx) = open(pair(), options, cx);
+    host.update_in(cx, |host, window, cx| {
+        host.workspace.update(cx, |workspace, cx| {
+            workspace.start_placing("c", "a new tile", window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.focus_next(cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("t enter");
+    let root = layout(&host, cx).expect("a layout");
+    let slot = root.find_slot("c").expect("placed").slot;
+    assert!(slot.contains("a") || slot.contains("b"));
+}
+
+/// Shrinks a pushed page that is scrolled down, then runs one frame after the release.
+fn scroll_after_one_frame(reduced: bool, cx: &mut TestAppContext) -> (Pixels, Pixels) {
+    let scroll = ScrollHandle::new();
+    let stack = TileNode::column([1.0, 1.0], [TileNode::tile("a"), TileNode::tile("b")]);
+    let options = TilingOptions {
+        vertical_resize: VerticalResize::Push,
+        scroller: Some(scroll.clone()),
+        ..small()
+    };
+    let (_, cx) = open(Some(stack), options, cx);
+    cx.update(|_, cx| cx.set_reduce_motion(reduced));
+    let divider = bounds("divider-[]-0", cx).center();
+    let low = point(divider.x, px(600.));
+    press(divider, cx);
+    drag_to(low, cx);
+    frames(20, cx);
+    release(low, cx);
+    let divider = bounds("divider-[]-0", cx).center();
+    let high = point(divider.x, px(100.));
+    press(divider, cx);
+    drag_to(high, cx);
+    release(high, cx);
+    frames(1, cx);
+    let first = scroll.offset().y;
+    frames(60, cx);
+    (first, scroll.offset().y)
+}
+
+#[gpui::test]
+fn reduced_motion_settles_the_page_in_one_frame(cx: &mut TestAppContext) {
+    let (first, last) = scroll_after_one_frame(true, cx);
+    assert_eq!(first, last);
+}
+
+#[gpui::test]
+fn a_shrunk_page_glides_into_place(cx: &mut TestAppContext) {
+    let (first, last) = scroll_after_one_frame(false, cx);
+    assert!(first < last, "{first:?} {last:?}");
+}

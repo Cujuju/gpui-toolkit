@@ -9,8 +9,8 @@ use cujuju_workspace::tiling::{
     plan_placement, plan_placement_at,
 };
 use gpui::{
-    App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Point,
-    Role, SharedString, Stateful, Window, div, prelude::*, px,
+    App, Context, Div, Entity, FocusHandle, FontWeight, HoverListenerMode, KeyDownEvent,
+    MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, div, prelude::*, px,
 };
 use std::collections::HashMap;
 
@@ -415,6 +415,8 @@ pub(super) fn placement_layer(
                     this.choose(choice, cx);
                 });
             })
+            // A key press would otherwise end the hover and clear the side it just picked.
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(move |inside, _, cx| {
                 if !inside {
                     left.update(cx, |this, cx| this.choose(None, cx));

@@ -4,7 +4,7 @@ use super::metrics::{Density, Metrics};
 use super::panel::{DockPanel, PanelEntry, PanelLook};
 use super::pointer::Gesture;
 use crate::gestures::watch;
-use crate::hooks::{EscapeOwner, PointerDrag};
+use crate::hooks::{EscapeOwner, PointerDrag, watch_held_space};
 use crate::popup_menu::PopupMenu;
 use cujuju_workspace::dock::{
     AutoHide, DefaultSize, DockEvent, DockOptions, DockSettings, DockState, DuplicatePanel,
@@ -105,6 +105,8 @@ pub struct Dock {
     pub(super) displays: HashMap<String, gpui::DisplayId>,
     pub(super) menu: Option<(Entity<PopupMenu>, Subscription)>,
     pub(super) rail_scroll: ScrollHandle,
+    /// The pointer is on the rail, with nothing over it.
+    pub(super) rail_hovered: bool,
     /// The press now ending began with a menu open, and closed it.
     pub(super) menu_was_open: bool,
     /// Panels whose rail buttons did not fit.
@@ -112,7 +114,7 @@ pub struct Dock {
     pub(super) pointer: PointerDrag,
     pub(super) gesture: Gesture,
     pub(super) escape: EscapeOwner,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 7],
 }
 
 impl EventEmitter<DockViewEvent> for Dock {}
@@ -125,6 +127,7 @@ impl Dock {
         cx: &mut Context<Self>,
     ) -> Self {
         let [blur, escape] = watch(window, cx);
+        let [space, unfocused, inactive] = watch_held_space(window, cx);
         Self {
             state: DockState::new(options),
             auto_hide: AutoHide::default(),
@@ -142,6 +145,7 @@ impl Dock {
             displays: HashMap::new(),
             menu: None,
             rail_scroll: ScrollHandle::new(),
+            rail_hovered: false,
             menu_was_open: false,
             overflowed: Vec::new(),
             pointer: PointerDrag::default(),
@@ -150,6 +154,9 @@ impl Dock {
             _subscriptions: [
                 blur,
                 escape,
+                space,
+                unfocused,
+                inactive,
                 Self::watch_windows(window, cx),
                 cx.on_release(Self::close_windows),
             ],

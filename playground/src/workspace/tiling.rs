@@ -315,6 +315,7 @@ impl TilingDemo {
                         this.guide = drop_zone_at(&DropZone::ALL, x.into(), y.into());
                         cx.notify();
                     }))
+                    .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
                     .on_hover(cx.listener(|this, hovered, _, cx| {
                         if !hovered {
                             this.guide = None;

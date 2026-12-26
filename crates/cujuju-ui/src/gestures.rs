@@ -14,6 +14,8 @@ pub(crate) trait GestureOwner: Sized + 'static {
         MouseButton::Left
     }
     fn dragged(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>);
+    /// Starts a gesture that takes a press before the controls under it see it.
+    fn claim_press(&mut self, _: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {}
     /// The gesture ended, whether or not it became a drag. Only `Release` commits it.
     fn settled(&mut self, end: DragEnd, window: &mut Window, cx: &mut Context<Self>);
 
@@ -88,6 +90,7 @@ pub(crate) trait GestureOwner: Sized + 'static {
             // The button went up where this window could not see it, or it could not go down again.
             self.end_gesture(DragReason::LostRelease, window, cx);
         }
+        self.claim_press(event, window, cx);
     }
 }
 

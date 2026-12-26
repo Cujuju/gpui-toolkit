@@ -5,7 +5,7 @@ use gpui::{
     Subscription, TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
 };
 use serde_json::json;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -35,18 +35,34 @@ struct Host {
     dock: Entity<Dock>,
     crumbs: Entity<DockBreadcrumbs>,
     bodies: HashMap<String, Entity<Body>>,
+    /// Controls beside the dock, not inside it.
+    outside: FocusHandle,
+    sibling: FocusHandle,
+    outside_clicks: Rc<Cell<usize>>,
     events: Rc<RefCell<Vec<DockViewEvent>>>,
     _events: Subscription,
 }
 
 impl Render for Host {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+        cujuju_ui::hooks::track_held_space(div())
             .size_full()
             .flex()
             .flex_col()
             .child(self.crumbs.clone())
             .child(div().flex_1().min_h_0().child(self.dock.clone()))
+            .child(
+                div()
+                    .id("outside")
+                    .debug_selector(|| "outside".into())
+                    .size(px(20.))
+                    .track_focus(&self.outside)
+                    .on_click({
+                        let clicks = self.outside_clicks.clone();
+                        move |_, _, _| clicks.set(clicks.get() + 1)
+                    }),
+            )
+            .child(div().track_focus(&self.sibling))
     }
 }
 
@@ -81,6 +97,9 @@ fn open(
             crumbs: cx.new(|cx| DockBreadcrumbs::new(dock.clone(), cx)),
             dock,
             bodies,
+            outside: cx.focus_handle(),
+            sibling: cx.focus_handle(),
+            outside_clicks: Rc::default(),
             events,
             _events,
         }
@@ -912,4 +931,153 @@ fn reopening_at_once_leaves_one_window(cx: &mut TestAppContext) {
     entity.update(cx, |dock, cx| dock.redock("a", cx));
     cx.run_until_parked();
     assert!(other_window(cx).is_none());
+}
+
+/// A rail too short for its buttons, with focus on a control outside the dock.
+fn panning(cx: &mut TestAppContext) -> (Entity<Host>, &mut VisualTestContext) {
+    let ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let options = DockOptions {
+        rail_overflow: RailOverflow::Pan,
+        ..columns()
+    };
+    let (host, cx) = open(options, DockLook::default(), specs(&ids), cx);
+    cx.simulate_resize(size(px(900.), px(300.)));
+    focus_outside(&host, |host| &host.outside, cx);
+    let button = bounds("activator-b", cx).center();
+    cx.simulate_mouse_move(button, None, Modifiers::none());
+    (host, cx)
+}
+
+fn focus_outside(
+    host: &Entity<Host>,
+    handle: impl FnOnce(&Host) -> &FocusHandle,
+    cx: &mut VisualTestContext,
+) {
+    let focus = host.read_with(cx, |host, _| handle(host).clone());
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+}
+
+fn space_down(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("space");
+    cx.run_until_parked();
+}
+
+fn space_up(cx: &mut VisualTestContext) {
+    let keystroke = gpui::Keystroke::parse("space").unwrap();
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    cx.run_until_parked();
+}
+
+/// Drags up from the second button. Returns how far the rail moved, having put the order back.
+fn drag_rail(host: &Entity<Host>, cx: &mut VisualTestContext) -> Pixels {
+    let button = bounds("activator-b", cx);
+    let to = button.center() - point(px(0.), px(40.));
+    drag(button.center(), to, cx);
+    release(to, cx);
+    let moved = bounds("activator-b", cx).top() - button.top();
+    if order(host, cx)[0] == "b" {
+        edit(host, cx, |state| state.move_to("b", 1));
+        return px(0.);
+    }
+    moved
+}
+
+#[gpui::test]
+fn held_space_pans_from_a_rail_button(cx: &mut TestAppContext) {
+    let (host, cx) = panning(cx);
+    space_down(cx);
+    assert_eq!(drag_rail(&host, cx), px(-40.));
+    assert!(!is_open(&host, "b", cx), "the pan's release clicks nothing");
+    let outside = host.read_with(cx, |host, _| host.outside.clone());
+    assert!(cx.update(|window, _| outside.is_focused(window)));
+    space_up(cx);
+    let clicks = |cx: &mut VisualTestContext| host.read_with(cx, |h, _| h.outside_clicks.get());
+    assert_eq!(clicks(cx), 0, "a Space spent on a pan activates nothing");
+    press("space", cx);
+    assert_eq!(clicks(cx), 1, "an ordinary Space still does");
+}
+
+#[gpui::test]
+fn a_space_released_after_focus_moves_disarms(cx: &mut TestAppContext) {
+    let (host, cx) = panning(cx);
+    space_down(cx);
+    focus_outside(&host, |host| &host.sibling, cx);
+    assert_eq!(drag_rail(&host, cx), px(-40.), "still held");
+    space_up(cx);
+    assert_eq!(drag_rail(&host, cx), px(0.));
+}
+
+#[gpui::test]
+fn lost_focus_and_deactivation_disarm_a_held_space(cx: &mut TestAppContext) {
+    let (host, cx) = panning(cx);
+    space_down(cx);
+    cx.update(|window, cx| window.blur(cx));
+    cx.run_until_parked();
+    // This release reaches no element, so nothing else could clear it.
+    space_up(cx);
+    assert_eq!(drag_rail(&host, cx), px(0.));
+
+    focus_outside(&host, |host| &host.outside, cx);
+    space_down(cx);
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert_eq!(drag_rail(&host, cx), px(0.));
+}
+
+#[gpui::test]
+fn a_focused_rail_button_keeps_space(cx: &mut TestAppContext) {
+    let (host, cx) = panning(cx);
+    click("activator-a", cx);
+    edit(&host, cx, |state| state.set_open("a", false));
+    space_down(cx);
+    assert_eq!(drag_rail(&host, cx), px(0.));
+    space_up(cx);
+    click("activator-a", cx);
+    assert!(is_open(&host, "a", cx));
+    press("space", cx);
+    assert!(!is_open(&host, "a", cx));
+}
+
+#[gpui::test]
+fn reduced_motion_opens_panels_at_once(cx: &mut TestAppContext) {
+    let look = DockLook {
+        animated: true,
+        ..DockLook::default()
+    };
+    let (host, cx) = open(columns(), look, specs(&["a"]), cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    edit(&host, cx, |state| state.set_open("a", true));
+    assert_eq!(bounds("panel-a", cx).size.width, px(230.));
+}
+
+#[gpui::test]
+fn tab_reaches_the_rail_once(cx: &mut TestAppContext) {
+    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b", "c"]), cx);
+    let next = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.focus_next(cx);
+            window.focused(cx)
+        })
+    };
+    let first = next(cx);
+    assert!(first.is_some());
+    assert_eq!(next(cx), first, "the closed rail is the only stop");
+    cx.run_until_parked();
+    press("down enter", cx);
+    assert!(is_open(&host, "b", cx), "arrows move within the rail");
+}
+
+#[gpui::test]
+fn a_key_press_does_not_end_a_hover(cx: &mut TestAppContext) {
+    let (host, cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
+    let button = bounds("activator-a", cx).center();
+    cx.simulate_mouse_move(button, None, Modifiers::none());
+    wait(HOVER_OPEN_DELAY * 2, cx);
+    assert!(is_open(&host, "a", cx));
+    focus_outside(&host, |host| &host.outside, cx);
+    press("x", cx);
+    wait(Duration::from_secs(2), cx);
+    assert!(is_open(&host, "a", cx), "the pointer never left");
 }

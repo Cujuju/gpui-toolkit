@@ -10,9 +10,9 @@ use crate::theme::theme;
 use crate::tiling::number;
 use cujuju_workspace::dock::{RailOverflow, RailSide, visible_rail_count};
 use gpui::{
-    Anchor, AnyElement, App, AvailableSpace, Bounds, Context, Edges, Entity, FontStyle, FontWeight,
-    MouseButton, Orientation, Pixels, Role, SharedString, Stateful, Window, canvas, div,
-    prelude::*, px, size,
+    Anchor, AnyElement, App, AvailableSpace, Bounds, Context, CursorStyle, Edges, Entity,
+    FontStyle, FontWeight, HoverListenerMode, MouseButton, Orientation, Pixels, Role, SharedString,
+    Stateful, Window, canvas, div, prelude::*, px, size,
 };
 
 const MORE_GLYPH: &str = "⋯";
@@ -312,11 +312,26 @@ fn build(
     if dock.read(cx).state.options.rail_overflow == RailOverflow::Pan {
         return dock.update(cx, |this, cx| {
             this.set_overflowed(Vec::new(), window, cx);
+            let cursor = if this.panning() {
+                Some(CursorStyle::ClosedHand)
+            } else {
+                this.pan_armed(window, cx).then_some(CursorStyle::OpenHand)
+            };
             let buttons: Vec<_> = ids
                 .iter()
-                .map(|id| this.rail_button(id, window, cx))
+                .map(|id| {
+                    let button = this.rail_button(id, window, cx);
+                    button.when_some(cursor, |button, cursor| button.cursor(cursor))
+                })
                 .collect();
             let strip = strip
+                .when_some(cursor, |strip, cursor| strip.cursor(cursor))
+                // Holding Space is keyboard input, which would otherwise end the hover.
+                .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.rail_hovered = *hovered;
+                    cx.notify();
+                }))
                 .overflow_y_scroll()
                 .track_scroll(&this.rail_scroll)
                 .on_mouse_down(MouseButton::Left, cx.listener(Dock::press_rail))
