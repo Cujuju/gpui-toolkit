@@ -214,20 +214,32 @@ fn focus_skips_a_popover_that_stays_hidden(cx: &mut TestAppContext) {
     }
 }
 
-/// Two popovers, one opened from the other's field, and a dialog opened from the second.
+/// Three popovers, each opened from the field of the one before, and a dialog opened from the last.
 #[gpui::test]
 fn focus_returns_through_popovers_hidden_in_any_order(cx: &mut TestAppContext) {
-    let orders: [&[usize]; 5] = [&[0], &[1], &[0, 1], &[1, 0], &[]];
-    for first in [0, 1] {
-        for returning in orders {
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    for hiding in orders {
+        // Any number of them may return, in any order.
+        let returns = orders
+            .iter()
+            .flat_map(|order| (0..=order.len()).map(move |count| &order[..count]));
+        for returning in returns {
             let mut cx = cx.new_app();
-            let hidden = Rc::new([Cell::new(false), Cell::new(false)]);
+            let hidden = Rc::new([(); 3].map(|_| Cell::new(false)));
             let hide = hidden.clone();
             let ((stage, page, fields), _, cx) = host(
                 &mut cx,
                 |window, cx| {
-                    let fields = [cx.focus_handle(), cx.focus_handle()];
-                    (Stage::new(&[1, 1], window, cx), cx.focus_handle(), fields)
+                    let fields = [(); 3].map(|_| cx.focus_handle());
+                    let stage = Stage::new(&[1, 1, 1], window, cx);
+                    (stage, cx.focus_handle(), fields)
                 },
                 move |(stage, page, fields), _, _| {
                     let part = |i: usize| {
@@ -241,8 +253,7 @@ fn focus_returns_through_popovers_hidden_in_any_order(cx: &mut TestAppContext) {
                     div()
                         .size_full()
                         .track_focus(page)
-                        .child(part(0))
-                        .child(part(1))
+                        .children((0..3).map(part))
                         .child(stage.dialog.clone())
                 },
             );
@@ -254,7 +265,7 @@ fn focus_returns_through_popovers_hidden_in_any_order(cx: &mut TestAppContext) {
             }
             stage.ask(cx);
             cx.run_until_parked();
-            for i in [first, 1 - first] {
+            for i in hiding {
                 hidden[i].set(true);
                 cx.redraw();
             }
@@ -264,7 +275,7 @@ fn focus_returns_through_popovers_hidden_in_any_order(cx: &mut TestAppContext) {
             }
             cx.press("escape");
             let expected = returning.iter().max().map_or(&page, |i| &fields[*i]);
-            assert!(cx.has_focus(expected), "{first} first, then {returning:?}");
+            assert!(cx.has_focus(expected), "{hiding:?}, then {returning:?}");
         }
     }
 }

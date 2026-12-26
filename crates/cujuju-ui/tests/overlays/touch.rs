@@ -4,7 +4,7 @@ use crate::rounds::{Stage, stacks, stage};
 use crate::*;
 use cujuju_ui::{
     alert_dialog::{AlertDialogOptions, Confirm},
-    context_menu::{ContextMenu, ContextMenuOptions, MenuItem, Submenu},
+    context_menu::{ContextMenu, ContextMenuOptions, MenuButton, MenuEntry, MenuItem, Submenu},
     hooks::{DragEnd, DragTarget, PointerDrag, drag_click_guard, drag_target, observe_drag},
 };
 use gpui::{MouseButton, TouchEvent, TouchId, TouchPhase};
@@ -303,4 +303,61 @@ fn taps_open_a_submenu_and_run_its_entry(cx: &mut TestAppContext) {
     let at = cx.bounds("menu-One").center();
     tap(at, cx);
     assert_eq!(taken(&log), ["One"]);
+}
+
+#[gpui::test]
+fn a_tap_that_ends_on_another_control_runs_neither(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let (menu, cx) = menu(cx);
+    let action = |label: &'static str| {
+        let log = log.clone();
+        move |_: &mut Window, _: &mut App| note(&log, label)
+    };
+    let options = ContextMenuOptions::new([
+        MenuItem::new("Select", action("Select")).into(),
+        MenuItem::new("Delete", action("Delete")).into(),
+        MenuEntry::Buttons(vec![
+            MenuButton::new("Left", action("Left")),
+            MenuButton::new("Right", action("Right")),
+        ]),
+        Submenu::new("Export", [MenuItem::new("PNG", action("PNG")).into()]).into(),
+    ]);
+    cx.update(|window, cx| {
+        menu.update(cx, |menu, cx| {
+            menu.open(at(100., 100.), options, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    // Near enough for GPUI to still see a tap.
+    let edges = |from: &'static str, to: &'static str, cx: &mut VisualTestContext| {
+        let (from, to) = (cx.bounds(from), cx.bounds(to));
+        if from.top() == to.top() {
+            let y = from.center().y;
+            (
+                point(from.right() - px(1.), y),
+                point(to.left() + px(1.), y),
+            )
+        } else {
+            let x = from.center().x;
+            (
+                point(x, from.bottom() - px(1.)),
+                point(x, to.top() + px(1.)),
+            )
+        }
+    };
+    let pairs = [
+        ("menu-Select", "menu-Delete"),
+        ("menu-Left", "menu-Right"),
+        ("menu-Right", "menu-Export"),
+    ];
+    for (from, to) in pairs {
+        let (start, end) = edges(from, to, cx);
+        touch(TouchPhase::Started, start, cx);
+        touch(TouchPhase::Ended, end, cx);
+        assert!(taken(&log).is_empty(), "{from} to {to}");
+        assert!(!cx.shows("menu-PNG"), "{from} to {to}");
+    }
+    let button = cx.bounds("menu-Right").center();
+    tap(button, cx);
+    assert_eq!(taken(&log), ["Right"]);
 }

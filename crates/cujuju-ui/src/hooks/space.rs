@@ -1,4 +1,5 @@
 //! Space held as a modifier for a drag, tracked per window.
+use crate::layer::release_key;
 use gpui::{App, AppContext, Context, Entity, InteractiveElement, Subscription, Window, WindowId};
 use std::collections::HashMap;
 
@@ -21,7 +22,8 @@ struct HeldSpace(HashMap<WindowId, Hold>);
 impl gpui::Global for HeldSpace {}
 
 /// Wrap the window's root element, once. GPUI sends keys to the focused element and its ancestors,
-/// so only the root sees a release after focus moves. Typing and Space clicks work as before.
+/// so only the root sees a release after focus moves. Dialogs also learn here that Enter or Space
+/// was released on the page. Typing and Space clicks work as before.
 pub fn track_held_space<E: InteractiveElement>(root: E) -> E {
     root.capture_key_down(|event, window, cx| {
         let stroke = &event.keystroke;
@@ -30,6 +32,7 @@ pub fn track_held_space<E: InteractiveElement>(root: E) -> E {
         }
     })
     .capture_key_up(|event, window, cx| {
+        release_key(&event.keystroke.key, cx);
         if event.keystroke.key != SPACE {
             return;
         }

@@ -1,9 +1,10 @@
 //! Shared ordering, ownership and dismissal for floating surfaces.
 //!
 //! `rounds` decides when each surface is placed, `presence` follows what is on screen, and `focus`
-//! returns focus.
+//! returns focus. `keys` tells a new key press from a held one.
 
 mod focus;
+mod keys;
 mod presence;
 mod rounds;
 
@@ -17,6 +18,11 @@ use gpui::{
     MouseMoveEvent, MousePressureEvent, MouseUpEvent, PinchEvent, Pixels, Point, Position,
     ScrollEvent, Size, Style, Subscription, TouchDragEvent, TouchPhase, WeakFocusHandle, Window,
     WindowId, canvas, point, prelude::*, px, size,
+};
+use keys::Keys;
+pub(crate) use keys::{
+    current_press, is_activation, is_bound, lose_sight_of_keys, marks_repeats, release_key,
+    watch_keys,
 };
 use presence::{Released, Stage, end_gestures, release_focus};
 pub(crate) use rounds::{Page, mark_page};
@@ -108,8 +114,7 @@ impl Record {
 #[derive(Default)]
 struct Layers {
     last_order: usize,
-    /// How often a surface has seen Enter or Space released.
-    key_releases: usize,
+    keys: Keys,
     rounds: Rounds,
     records: Vec<Weak<Record>>,
     /// Layers whose content is being laid out, outermost first.
@@ -155,15 +160,6 @@ pub(crate) fn inside<R>(
     let result = layout(window, cx);
     cx.global_mut::<Layers>().owners.pop();
     result
-}
-
-/// Whether a key presses the focused button.
-pub(crate) fn is_activation(key: &str) -> bool {
-    matches!(key, "enter" | "space")
-}
-
-pub(crate) fn key_releases(cx: &App) -> usize {
-    cx.global::<Layers>().key_releases
 }
 
 /// Whether a dialog covers the page.
@@ -303,6 +299,9 @@ impl Layer {
         if self.record.kind != LayerKind::Label {
             self.owner().open(None, self.record.is_hint());
         }
+        if !self.record.is_hint() {
+            lose_sight_of_keys(cx);
+        }
     }
 
     /// Follows the view that holds this layer into another window.
@@ -366,6 +365,9 @@ impl Layer {
         self.record.drawn.set(false);
         self.record.bounds.borrow_mut().clear();
         self.owner().close();
+        if !self.record.is_hint() {
+            lose_sight_of_keys(cx);
+        }
         // Suspended surfaces may have room now, also those in views that GPUI would reuse.
         rounds::refresh_suspended(window, cx);
         let mut children: Vec<_> = cx
@@ -836,8 +838,8 @@ impl Element for FloatingElement {
             return;
         };
         window.on_key_event(|event: &KeyUpEvent, phase, _, cx| {
-            if phase.capture() && is_activation(&event.keystroke.key) {
-                cx.global_mut::<Layers>().key_releases += 1;
+            if phase.capture() {
+                release_key(&event.keystroke.key, cx);
             }
         });
         if let Some(listener) = this.on_outside_press.take() {

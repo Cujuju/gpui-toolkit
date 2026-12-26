@@ -2,6 +2,7 @@
 
 use crate::rounds::{Stage, stacks, stage};
 use crate::*;
+use cujuju_ui::hooks::track_held_space;
 use cujuju_ui::{
     alert_dialog::{AlertDialog, AlertDialogOptions, Confirm},
     popover::{PopoverState, anchored_popover, popover_anchor},
@@ -168,4 +169,146 @@ fn page_shortcuts_stay_off_beneath_a_popover_over_a_dialog(cx: &mut TestAppConte
     // The page has its shortcut back.
     cx.press("a");
     assert_eq!(taken(&stage.pressed), ["page"]);
+}
+
+/// Shift+Escape is a shortcut like any other.
+#[gpui::test]
+fn modified_escape_does_not_reach_the_page(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.bind_keys([KeyBinding::new("shift-escape", PageShortcut, None)]));
+    let (stage, state, cx) = covered(cx);
+    cover(&state, cx);
+    cx.press("shift-escape");
+    assert!(taken(&stage.pressed).is_empty() && stage.asks(cx));
+}
+
+fn failing(stage: &Stage, cx: &mut VisualTestContext) {
+    let log = stage.pressed.clone();
+    let options = AlertDialogOptions::new("Retry?").on_confirm(move |_, _| {
+        note(&log, "attempt");
+        Confirm::Pending(Task::ready(Err("Try again".into())))
+    });
+    cx.update(|window, cx| {
+        let dialog = &stage.dialog;
+        dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
+    });
+    cx.run_until_parked();
+    cx.press("tab");
+}
+
+#[gpui::test]
+fn releasing_one_key_does_not_renew_the_other(cx: &mut TestAppContext) {
+    for (held, released) in [("enter", "space"), ("space", "enter")] {
+        for is_marked in [true, false] {
+            let mut cx = cx.new_app();
+            let (stage, cx) = stage(stacks(0, 0), &mut cx);
+            failing(&stage, cx);
+            key_down(released, false, cx);
+            key_down(held, false, cx);
+            assert_eq!(taken(&stage.pressed), ["attempt", "attempt"]);
+            key_up(released, cx);
+            key_down(held, is_marked, cx);
+            key_down(held, is_marked, cx);
+            assert!(taken(&stage.pressed).is_empty(), "{held}, {is_marked}");
+            key_up(held, cx);
+            cx.press(held);
+            assert_eq!(taken(&stage.pressed), ["attempt"], "{held}");
+        }
+    }
+}
+
+/// A page with its own key listeners, and a dialog that Enter has just closed.
+fn closed_by_enter<'a>(
+    is_tracked: bool,
+    cx: &'a mut TestAppContext,
+) -> (Stage, Log, &'a mut VisualTestContext) {
+    let keys = Log::default();
+    let (captured, bubbled) = (keys.clone(), keys.clone());
+    let ((stage, page), _, cx) = host(
+        cx,
+        |window, cx| (Stage::new(&[], window, cx), cx.focus_handle()),
+        move |(stage, page), _, _| {
+            let (captured, bubbled) = (captured.clone(), bubbled.clone());
+            let root = div()
+                .size_full()
+                .capture_key_down(move |_, _, _| note(&captured, "captured"))
+                .on_key_down(move |_, _, _| note(&bubbled, "page"))
+                .child(div().size(px(20.)).track_focus(page))
+                .child(stage.dialog.clone());
+            if is_tracked {
+                track_held_space(root)
+            } else {
+                root
+            }
+        },
+    );
+    cx.move_focus(&page);
+    stage.ask(cx);
+    cx.run_until_parked();
+    key_down("enter", false, cx);
+    assert!(!stage.asks(cx) && cx.has_focus(&page));
+    taken(&keys);
+    (stage, keys, cx)
+}
+
+#[gpui::test]
+fn a_held_key_does_not_act_on_the_next_opening(cx: &mut TestAppContext) {
+    for on_confirm in [false, true] {
+        let mut cx = cx.new_app();
+        let (stage, keys, cx) = closed_by_enter(false, &mut cx);
+        stage.ask(cx);
+        cx.run_until_parked();
+        if on_confirm {
+            cx.press("tab");
+        }
+        for _ in 0..3 {
+            key_down("enter", true, cx);
+        }
+        assert!(stage.asks(cx) && taken(&stage.pressed).is_empty());
+        assert!(!taken(&keys).contains(&"page".into()));
+        key_up("enter", cx);
+        cx.press("enter");
+        assert!(!stage.asks(cx));
+        assert_eq!(taken(&stage.pressed).len(), usize::from(on_confirm));
+    }
+}
+
+/// Nothing sees the release while the page has focus, unless the root is tracked.
+#[gpui::test]
+fn a_key_released_between_openings_acts_again(cx: &mut TestAppContext) {
+    for is_tracked in [false, true] {
+        let mut cx = cx.new_app();
+        let (stage, keys, cx) = closed_by_enter(is_tracked, &mut cx);
+        key_up("enter", cx);
+        stage.ask(cx);
+        cx.run_until_parked();
+        cx.press("tab");
+        taken(&keys);
+        key_down("enter", false, cx);
+        assert_eq!(taken(&stage.pressed), ["confirmed"], "{is_tracked}");
+        assert!(!taken(&keys).contains(&"page".into()));
+    }
+}
+
+/// The page's binding would run before the dialog could tell a repeat, so it must not see the key.
+#[gpui::test]
+fn a_bound_key_never_reaches_the_page_through_a_dialog(cx: &mut TestAppContext) {
+    for is_tracked in [false, true] {
+        let mut cx = cx.new_app();
+        cx.update(|cx| cx.bind_keys([KeyBinding::new("enter", PageShortcut, None)]));
+        let (stage, keys, cx) = closed_by_enter(is_tracked, &mut cx);
+        key_up("enter", cx);
+        stage.ask(cx);
+        cx.run_until_parked();
+        cx.press("tab");
+        taken(&keys);
+        key_down("enter", false, cx);
+        // Only a tracked root has seen the release, so otherwise the first press is ignored.
+        assert_eq!(taken(&stage.pressed).len(), usize::from(is_tracked));
+        key_up("enter", cx);
+        if !is_tracked {
+            key_down("enter", false, cx);
+            assert_eq!(taken(&stage.pressed), ["confirmed"]);
+        }
+        assert!(taken(&keys).iter().all(|key| key != "page"));
+    }
 }

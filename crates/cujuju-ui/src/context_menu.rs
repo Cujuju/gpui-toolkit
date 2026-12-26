@@ -477,8 +477,8 @@ pub struct ContextMenu {
     position: Point<Pixels>,
     levels: Vec<Level>,
     timer: Option<Task<()>>,
-    /// The level that the last touch began in.
-    touched: Option<usize>,
+    /// The control that the last touch began on, with the id of its level.
+    touched: Option<(usize, Stop)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -805,11 +805,11 @@ impl ContextMenu {
         }
     }
 
-    /// Whether a click began in the level it ends in, with the left button. GPUI sends the press of
-    /// a tap only once the touch ends, when other entries may be under it.
-    fn takes_click(&self, level: usize, click: &ClickEvent, window: &Window) -> bool {
+    /// Whether a click began on the control it ends on, with the left button. GPUI sends the press
+    /// of a tap only once the touch ends, when another control may be under it.
+    fn takes_click(&self, level: usize, stop: Stop, click: &ClickEvent, window: &Window) -> bool {
         let tapped = window.last_input_was_touch() && !matches!(click, ClickEvent::Keyboard(_));
-        click.standard_click() && (!tapped || self.touched == Some(level))
+        click.standard_click() && (!tapped || self.touched == Some((level, stop)))
     }
 
     fn activate(
@@ -892,6 +892,7 @@ fn row_base(
 ) -> Stateful<gpui::Div> {
     div()
         .id(id)
+        .relative()
         .flex()
         .items_center()
         .gap_2()
@@ -908,6 +909,17 @@ fn row_base(
         })
 }
 
+/// Notes touches that begin on the control around it.
+fn note_touch(menu: WeakEntity<ContextMenu>, level: usize, stop: Stop) -> impl IntoElement {
+    watch_touch(move |inside, _, cx| {
+        menu.update(cx, |menu, _| {
+            let level = menu.levels.get(level).filter(|_| inside);
+            menu.touched = level.map(|level| (level.id, stop));
+        })
+        .ok();
+    })
+}
+
 fn submenu_trigger(
     menu: WeakEntity<ContextMenu>,
     level: usize,
@@ -918,8 +930,8 @@ fn submenu_trigger(
     palette: GlassMenuPalette,
 ) -> Stateful<gpui::Div> {
     let measured = menu.clone();
+    let stop = (row, 0);
     row_base(("submenu", row), palette, submenu.disabled)
-        .relative()
         .role(Role::MenuItem)
         .aria_label(submenu.label.clone())
         .aria_expanded(open)
@@ -927,13 +939,14 @@ fn submenu_trigger(
         .when(!submenu.disabled, |trigger| {
             trigger
                 .track_focus(focus)
+                .child(note_touch(menu.clone(), level, stop))
                 .on_click(move |event: &ClickEvent, window, cx| {
                     // Opening a submenu is not a click on the host row around it.
                     cx.stop_propagation();
                     let keyboard = matches!(event, ClickEvent::Keyboard(_));
                     menu.update(cx, |menu, cx| {
                         let id = menu.levels.get(level).map(|level| level.id);
-                        if !id.is_some_and(|id| menu.takes_click(id, event, window)) {
+                        if !id.is_some_and(|id| menu.takes_click(id, stop, event, window)) {
                             return;
                         }
                         menu.open_submenu(level, row, keyboard, window, cx);
@@ -1014,8 +1027,9 @@ impl ContextMenu {
                     .when(item.danger, |item| item.text_color(danger))
                     .when(!item.disabled, |item| {
                         item.when_some(focus, |item, focus| item.track_focus(&focus))
+                            .child(note_touch(this.downgrade(), level, (row, 0)))
                             .on_click(move |click: &ClickEvent, window, cx| {
-                                if !this.read(cx).takes_click(id, click, window) {
+                                if !this.read(cx).takes_click(id, (row, 0), click, window) {
                                     return;
                                 }
                                 Self::activate(&this, &action, keep, window, cx);
@@ -1145,8 +1159,10 @@ impl ContextMenu {
                             .border_color(palette.border)
                             .when(!button.disabled, |item| {
                                 item.when_some(focus, |item, focus| item.track_focus(&focus))
+                                    .child(note_touch(this.downgrade(), level, (row, index)))
                                     .on_click(move |click: &ClickEvent, window, cx| {
-                                        if !this.read(cx).takes_click(id, click, window) {
+                                        let menu = this.read(cx);
+                                        if !menu.takes_click(id, (row, index), click, window) {
                                             return;
                                         }
                                         Self::activate(&this, &action, false, window, cx);
@@ -1251,18 +1267,6 @@ impl ContextMenu {
             .child(list);
 
         let position_at = self.position;
-        let (menu, id) = (cx.weak_entity(), level.id);
-        let panel = panel.relative().child(watch_touch(move |inside, _, cx| {
-            menu.update(cx, |menu, _| {
-                // Every level reports, so clear only what this one noted.
-                if inside {
-                    menu.touched = Some(id);
-                } else if menu.touched == Some(id) {
-                    menu.touched = None;
-                }
-            })
-            .ok();
-        }));
         let level_panel = floating(&self.layer, panel, move |measured, window, cx| {
             let bounds = rect(floating_bounds(window, cx));
             let size = extent(measured);

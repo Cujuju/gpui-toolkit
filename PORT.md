@@ -35,11 +35,11 @@ Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolki
 - [x] `anchored-popover`: nested ownership, Escape in opening order, children closing with their parent, dismissal veto, focus return, one shown callback per opening, and hiding while the anchor is clipped or removed. [Popover](crates/cujuju-ui/src/popover.rs), [layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/popover.rs)
 - [x] `alert-dialog`: Cancel focus, focus containment and return, stacked dialogs, accessible name and description. [Dialog](crates/cujuju-ui/src/alert_dialog.rs) and [tests](crates/cujuju-ui/tests/overlays/dialog.rs)
 - [x] `alert-dialog`: page key bindings, key and pointer listeners and running drags, by mouse or touch, stop while it is open. Page keys also stay off while a popover without focus lies over the dialog. Window shortcuts such as Alt+F4 still work. [Dialog](crates/cujuju-ui/src/alert_dialog.rs), [tests](crates/cujuju-ui/tests/overlays/dialog.rs), [key tests](crates/cujuju-ui/tests/overlays/keys.rs) and [touch tests](crates/cujuju-ui/tests/overlays/touch.rs)
-- [x] `alert-dialog`: Enter and Space act once per physical press. A key held since an earlier dialog, a covering surface or a failed attempt does nothing until it is released. [Dialog](crates/cujuju-ui/src/alert_dialog.rs) and [key tests](crates/cujuju-ui/tests/overlays/keys.rs)
+- [x] `alert-dialog`: Enter and Space act once per physical press. Each key is followed on its own ([#57](https://github.com/Cujuju/gpui-toolkit/issues/57)), so one held since an earlier opening, another dialog, a covering surface or a failed attempt does nothing until it is released. [Held keys](crates/cujuju-core/src/overlay/keys.rs), [dialog](crates/cujuju-ui/src/alert_dialog.rs) and [key tests](crates/cujuju-ui/tests/overlays/keys.rs)
 - [x] `alert-dialog` by touch ([#52](https://github.com/Cujuju/gpui-toolkit/issues/52)): a tap counts only if the touch began on that button in the same opening, while the button could act. Dialog text still scrolls by touch. [Touch start](crates/cujuju-ui/src/layer.rs) and [touch tests](crates/cujuju-ui/tests/overlays/touch.rs)
 - [x] `alert-dialog`: pending, failed and retried confirmation, and results that arrive after closing. [Dialog](crates/cujuju-ui/src/alert_dialog.rs) and [tests](crates/cujuju-ui/tests/overlays/dialog.rs)
 - [x] `context-menu`: cursor placement, reserved edges, checks, disabled reasons, button rows, sliders, headers and custom rows. [Menu](crates/cujuju-ui/src/context_menu.rs) and [tests](crates/cujuju-ui/tests/overlays/menu.rs)
-- [x] `context-menu`: nested hover timing, diagonal travel, flipped submenus, search, keyboard navigation, and focus as submenus open and close. A submenu closes when its row is filtered out. An entry runs only for a press or tap that began on it, not on one it replaced. [Menu](crates/cujuju-ui/src/context_menu.rs), [touch tests](crates/cujuju-ui/tests/overlays/touch.rs), [hover model](crates/cujuju-core/src/overlay/submenu.rs) and [tests](crates/cujuju-ui/tests/overlays/menu.rs)
+- [x] `context-menu`: nested hover timing, diagonal travel, flipped submenus, search, keyboard navigation, and focus as submenus open and close. A submenu closes when its row is filtered out. An entry runs only for a press or tap that began on it, not on a neighbor or on one it replaced. [Menu](crates/cujuju-ui/src/context_menu.rs), [touch tests](crates/cujuju-ui/tests/overlays/touch.rs), [hover model](crates/cujuju-core/src/overlay/submenu.rs) and [tests](crates/cujuju-ui/tests/overlays/menu.rs)
 - [x] `kv-tooltip`: key/value rows, hover intent, delayed dismissal, keyboard focus, frozen values, anchored placement, stable edge clamping, and Escape only while a panel is on screen. Extra content may be empty, and a tooltip with neither rows nor content stays closed. [Tooltip](crates/cujuju-ui/src/tooltip.rs), [intent model](crates/cujuju-core/src/overlay/hover.rs) and [tests](crates/cujuju-ui/tests/overlays/tooltip.rs)
 - [x] Overlays with a dock: dialogs cover floating panels and end running drags, a held Space leaves no pan behind, popovers and tooltips keep the floating panel they came from, and popovers work in detached panels. [Layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/dock.rs)
 - [x] Hints beside dialogs ([#25](https://github.com/Cujuju/gpui-toolkit/issues/25)): a dialog covers pending and visible hints of the page, including dock hints, disabled menu reasons, key and value tooltips and any GPUI tooltip built with `native_tooltip`. The pattern workshop counts as a dialog. Hints above the dialog and in other windows still show. [Wrapper](crates/cujuju-ui/src/tooltip.rs) and [tests](crates/cujuju-ui/tests/overlays/hint.rs). Editable rows and X11 are checked with phase 4.
@@ -83,13 +83,14 @@ is on screen lets nothing through.
 A tooltip trigger takes keyboard focus only with `.focusable()`, because GPUI does not report
 whether its content already has a tab stop. For the same reason the rows are described on the
 trigger group, not the control inside it. Hosts add `describe_entries` to the control's own
-`aria_description`. What screen readers say is checked in
-[phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
+`aria_description`. Both gaps are tracked in [#58](https://github.com/Cujuju/gpui-toolkit/issues/58),
+and what screen readers say is checked in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
 
-If the window is left while Enter or Space is held in a dialog, the next key-down counts as a new
-press, because the release is never reported. X11 does not mark repeats, so a key still held on
-return can act there. If a release reaches no surface while the window stays active, the next press
-of that key in the same opening may be ignored once. GPUI 0.3.0 sends no touch events on
+Wrap the window's root in `track_held_space`, so that dialogs also see Enter and Space released on
+the page. Without it, or after the window was left with the key down, a dialog cannot know whether
+that key was released. It then relies on the platform to mark repeats. X11 does not, and a page
+binding for the key would run first, so in those two cases the dialog ignores the key once, until
+it sees a release. GPUI 0.3.0 sends no touch events on
 desktop, so touch is tested through its test platform only.
 
 GPUI does not report whether the system accepted a blur request, so hosts should let users

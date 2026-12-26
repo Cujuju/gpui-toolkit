@@ -2,16 +2,18 @@
 
 use crate::{
     layer::{
-        Layer, LayerKind, Overlay, Page, floating, is_activation, key_releases, mark_page,
-        overlay_probe, watch_escape, watch_release, watch_touch,
+        Layer, LayerKind, Overlay, Page, current_press, floating, is_activation, is_bound,
+        lose_sight_of_keys, mark_page, marks_repeats, overlay_probe, watch_escape, watch_keys,
+        watch_release, watch_touch,
     },
     theme::theme,
 };
+use cujuju_core::overlay::KeyPress;
 use gpui::{
     Animation, AnimationExt, AnyWindowHandle, App, ClickEvent, Context, Entity, FocusHandle,
-    Focusable, FontWeight, Keystroke, KeystrokeEvent, MouseButton, Point, Rgba, Role, ScrollHandle,
-    SharedString, Subscription, Task, WeakEntity, Window, black, div, prelude::*, px, rems, rgb,
-    white,
+    Focusable, FontWeight, KeyDownEvent, Keystroke, KeystrokeEvent, MouseButton, Point, Rgba, Role,
+    ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, black, div, prelude::*, px,
+    rems, rgb, white,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -121,13 +123,6 @@ enum Button {
     Confirm,
 }
 
-/// A key that is down, as long as no release of Enter or Space has been seen since.
-#[derive(PartialEq, Eq)]
-struct SpentKey {
-    key: String,
-    releases: usize,
-}
-
 /// Shortcuts the system handles, such as Alt+F4. A dialog lets them through.
 fn is_system_shortcut(keystroke: &Keystroke) -> bool {
     let (key, modifiers) = (keystroke.key.as_str(), keystroke.modifiers);
@@ -167,8 +162,8 @@ pub struct AlertDialog {
     pressed: Option<Button>,
     /// The same for a touch. GPUI sends its press only once it ends.
     touched: Option<Button>,
-    /// The last Enter or Space to go down here. Its repeats do nothing.
-    spent: Option<SpentKey>,
+    /// The button that the key being handled presses, unless its listener finds that it repeats.
+    unsure: Option<Button>,
     /// Keeps focus inside, in the window that shows the dialog.
     _containment: Subscription,
     _subscriptions: Vec<Subscription>,
@@ -177,6 +172,7 @@ pub struct AlertDialog {
 impl AlertDialog {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let scope = cx.focus_handle();
+        watch_keys(cx);
         let mut subscriptions = Vec::from(watch_escape(cx));
         let this = cx.weak_entity();
         subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
@@ -203,7 +199,7 @@ impl AlertDialog {
             session: 0,
             pressed: None,
             touched: None,
-            spent: None,
+            unsure: None,
             _containment: Self::contain_focus(&scope, window, cx),
             _subscriptions: subscriptions,
         }
@@ -216,8 +212,7 @@ impl AlertDialog {
     ) -> Subscription {
         cx.on_focus_out(scope, window, |this, event, window, cx| {
             if !window.is_window_active() {
-                // The key is released where this window cannot see it.
-                this.spent = None;
+                lose_sight_of_keys(cx);
             }
             // Focus may move to a surface opened later. Focus events also fire when the window
             // itself is deactivated.
@@ -302,7 +297,6 @@ impl AlertDialog {
         self.options = options;
         self.error = None;
         self.forget_presses();
-        self.spent = None;
         self.scroll.set_offset(Point::default());
         self.follow_window(window, cx);
         self.layer.open(window, cx);
@@ -435,20 +429,30 @@ impl AlertDialog {
         }
     }
 
-    /// The button that this key presses. GPUI does not say here whether a key repeats, so one that
-    /// was not seen to be released does nothing.
-    fn key_press(&mut self, keystroke: &Keystroke, window: &Window, cx: &App) -> Option<Button> {
-        if !is_activation(&keystroke.key) {
-            return None;
-        }
-        let key = SpentKey {
-            key: keystroke.key.clone(),
-            releases: key_releases(cx),
-        };
-        let repeats = self.spent.as_ref() == Some(&key);
-        self.spent = Some(key);
+    /// The button that this key would press.
+    fn key_target(&self, keystroke: &Keystroke, window: &Window) -> Option<Button> {
         self.focused_button(window)
-            .filter(|button| !repeats && !keystroke.modifiers.modified() && self.can_act(*button))
+            .filter(|_| is_activation(&keystroke.key) && !keystroke.modifiers.modified())
+            .filter(|button| self.can_act(*button))
+    }
+
+    fn act(this: &Entity<Self>, button: Button, window: &mut Window, cx: &mut App) {
+        match button {
+            Button::Cancel => this.update(cx, |dialog, cx| dialog.request_close(window, cx)),
+            Button::Confirm => Self::run_confirm(this, window, cx),
+        }
+    }
+
+    /// Settles a key that `contain_key` let through, because only this event says if it repeats.
+    fn settle_key(this: &Entity<Self>, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+        let Some(button) = this.update(cx, |dialog, _| dialog.unsure.take()) else {
+            return;
+        };
+        window.prevent_default();
+        cx.stop_propagation();
+        if !current_press(cx).is_repeat(Some(event.is_held)) {
+            Self::act(this, button, window, cx);
+        }
     }
 
     /// Handles every key itself while the dialog is in front. This runs before key bindings, so
@@ -457,21 +461,22 @@ impl AlertDialog {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         let handled = window.default_prevented();
-        let (in_front, contains, pressed) = this.update(cx, |dialog, cx| {
+        let (in_front, contains, target) = this.update(cx, |dialog, cx| {
+            dialog.unsure = None;
             if !dialog.layer.is_in(window) || !dialog.is_shown() {
                 return (false, false, None);
             }
-            let pressed = dialog.key_press(keystroke, window, cx);
+            let target = dialog.key_target(keystroke, window);
             // Beneath a surface that did not take focus, keys still belong to the dialog.
             let contains = dialog.layer.holds_focus(window, cx);
-            (dialog.is_in_front(window), contains, pressed)
+            (dialog.is_in_front(window), contains, target)
         });
         if handled || is_system_shortcut(keystroke) || !(in_front || contains) {
             return;
         }
         if !in_front {
             // Escape is for the surface above.
-            if keystroke.key != "escape" {
+            if keystroke.key != "escape" || modifiers.modified() {
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -494,11 +499,20 @@ impl AlertDialog {
                 };
                 window.focus(&next, cx);
             }
-            _ if pressed == Some(Button::Cancel) => {
-                this.update(cx, |dialog, cx| dialog.request_close(window, cx));
+            _ => {
+                if let Some(button) = target {
+                    let press = current_press(cx);
+                    let asks = press == KeyPress::Unsure && marks_repeats(cx);
+                    // A binding would run before the listener, so such a press does nothing.
+                    if asks && !is_bound(event, window, cx) {
+                        this.update(cx, |dialog, _| dialog.unsure = Some(button));
+                        return;
+                    }
+                    if !press.is_repeat(None) {
+                        Self::act(this, button, window, cx);
+                    }
+                }
             }
-            _ if pressed == Some(Button::Confirm) => Self::run_confirm(this, window, cx),
-            _ => {}
         }
         window.prevent_default();
         cx.stop_propagation();
@@ -608,6 +622,7 @@ impl Render for AlertDialog {
                 .focus(move |style| style.border_color(palette.text))
         };
         let this = cx.entity();
+        let settling = this.clone();
         let visible = self.confirm_visible.clone();
         let touch = |button| {
             let dialog = this.clone();
@@ -709,6 +724,9 @@ impl Render for AlertDialog {
             .id("alert-dialog")
             .debug_selector(|| "alert-dialog".into())
             .track_focus(&self.scope)
+            .capture_key_down(move |event, window, cx| {
+                Self::settle_key(&settling, event, window, cx);
+            })
             // Keys never reach the page beneath a modal.
             .on_key_down(|event, _, cx| {
                 if !is_system_shortcut(&event.keystroke) {

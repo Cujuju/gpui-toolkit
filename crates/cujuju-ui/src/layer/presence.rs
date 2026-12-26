@@ -3,7 +3,9 @@
 //! A surface stays open inside a hidden parent, or while its anchor is clipped. Until it is drawn
 //! again it takes no keys, blocks nothing and holds no focus.
 
-use super::{Layer, LayerKind, Layers, ModalOpened, Record, focus::ReturnFocus};
+use super::{
+    Layer, LayerKind, Layers, ModalOpened, Record, focus::ReturnFocus, lose_sight_of_keys,
+};
 use gpui::{App, AsyncWindowContext, FocusHandle, GlobalElementId, WeakFocusHandle, Window};
 use std::rc::{Rc, Weak};
 
@@ -106,6 +108,8 @@ impl Record {
             if let Some(newer) = redirected.record.upgrade()
                 && newer.session.get() == redirected.session
                 && newer.order > self.order
+                // It has its own target back already.
+                && !newer.return_focus.borrow().is_above(self)
             {
                 newer
                     .return_focus
@@ -164,6 +168,7 @@ pub(super) fn release_focus(window: &mut Window, cx: &mut App) {
     if hidden.is_empty() {
         return;
     }
+    lose_sight_of_keys(cx);
     // A field that has just taken focus may first be drawn in the next frame.
     let ahead = window
         .focused(cx)
