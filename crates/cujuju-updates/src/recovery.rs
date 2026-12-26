@@ -146,6 +146,35 @@ pub(crate) fn write_record(record_path: &Path, record: &SwapRecord) -> Result<()
     }
 }
 
+#[cfg(unix)]
+pub(crate) fn lock_held(file: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `file` is an open file descriptor owned by the caller.
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn unlock_held(file: &File) {
+    use std::os::fd::AsRawFd;
+    // SAFETY: `file` is an open file descriptor owned by the caller.
+    unsafe {
+        let _ = libc::flock(file.as_raw_fd(), libc::LOCK_UN);
+    }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn lock_held(_file: &File) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn unlock_held(_file: &File) {}
+
 pub(crate) fn remove_record(record_path: &Path) {
     let _ = fs::remove_file(record_path);
 }
@@ -384,10 +413,79 @@ mod unix {
         ))
     }
 
+    fn is_flock_held(path: &Path) -> bool {
+        use std::os::fd::AsRawFd;
+        let Ok(file) = File::open(path) else {
+            return false;
+        };
+        // SAFETY: `file` is a valid open descriptor; non-blocking flock probes without waiting.
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if rc == 0 {
+            unsafe {
+                let _ = libc::flock(file.as_raw_fd(), libc::LOCK_UN);
+            }
+            false
+        } else {
+            io::Error::last_os_error().kind() == ErrorKind::WouldBlock
+        }
+    }
+
+    /// True if the swap helper still holds the target open via its inherited `stdin` flock.
+    fn held_lock_active(record: &SwapRecord) -> bool {
+        if is_flock_held(&record.target) {
+            return true;
+        }
+        let old = record.aside.join("app");
+        if is_flock_held(&old) {
+            return true;
+        }
+        if let Some(link) = &record.link {
+            let referent = if link.is_absolute() {
+                link.clone()
+            } else {
+                record.target.parent().unwrap_or(Path::new("/")).join(link)
+            };
+            if is_flock_held(&referent) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Removes `record_path` only if it still holds the same `swap_id`.
+    fn retire_owned_record(record_path: &Path, expected_swap_id: &str) {
+        let Ok(bytes) = fs::read(record_path) else {
+            return;
+        };
+        let Ok(current) = serde_json::from_slice::<SwapRecord>(&bytes) else {
+            return;
+        };
+        if current.swap_id == expected_swap_id {
+            remove_record(record_path);
+        }
+    }
+
     pub(super) fn recover(record_path: &Path, record: SwapRecord) -> Result<SwapRecovery> {
+        // Hold an exclusive lock on the journal file for the entire recovery decision so
+        // concurrent recovery calls serialize and verify identity before retiring the record.
+        let journal = match File::open(record_path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok(SwapRecovery::NothingPending);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if let Err(error) = lock_held(&journal) {
+            if error.kind() == ErrorKind::WouldBlock {
+                return Ok(SwapRecovery::InProgress);
+            }
+            return Err(error.into());
+        }
+
         let me = std::process::id();
         if (record.app_pid != 0 && record.app_pid != me && pid_alive_owned(record.app_pid))
             || helper_alive(&record.aside)
+            || held_lock_active(&record)
         {
             return Ok(SwapRecovery::InProgress);
         }
@@ -395,7 +493,7 @@ mod unix {
             Ok(_) => {
                 // Swap is no longer running and the target already exists; retire the inactive
                 // journal so future updates are not blocked while preserving both target and aside.
-                remove_record(record_path);
+                retire_owned_record(record_path, &record.swap_id);
                 return Ok(SwapRecovery::TargetExists {
                     target: record.target,
                 });
@@ -428,6 +526,7 @@ mod unix {
         match rename_noreplace(&old, &record.target) {
             Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                retire_owned_record(record_path, &record.swap_id);
                 return Ok(SwapRecovery::TargetExists {
                     target: record.target,
                 });
@@ -448,7 +547,7 @@ mod unix {
             let _ = rename_noreplace(&new_path, &record.staged);
         }
         let _ = fs::remove_dir(&record.aside);
-        remove_record(record_path);
+        retire_owned_record(record_path, &record.swap_id);
         Ok(SwapRecovery::Restored {
             target: record.target,
         })

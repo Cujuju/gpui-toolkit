@@ -770,6 +770,36 @@ esac
         );
         sleeper.kill().unwrap();
         sleeper.wait().unwrap();
+
+        // Even after app_pid exits and before the helper writes `$aside/pid`, the inherited
+        // `stdin` flock on the target keeps recovery reporting `InProgress` and preserves the
+        // active journal.
+        let held = File::open(&target).unwrap();
+        lock_held(&held).unwrap();
+        let mut helper: Child = Command::new("sleep")
+            .arg("60")
+            .stdin(Stdio::from(held))
+            .spawn()
+            .unwrap();
+        let record_path = update_dir.join(SWAP_RECORD_NAME);
+        remove_record(&record_path);
+        let after_app_exit = SwapRecord {
+            app_pid: exited_pid(),
+            ..record
+        };
+        write_record(&record_path, &after_app_exit).unwrap();
+        assert_eq!(
+            recover_interrupted_swap(&update_dir).unwrap(),
+            SwapRecovery::InProgress
+        );
+        assert!(record_path.is_file(), "active journal must not be retired");
+        helper.kill().unwrap();
+        helper.wait().unwrap();
+        assert_eq!(
+            recover_interrupted_swap(&update_dir).unwrap(),
+            SwapRecovery::TargetExists { target }
+        );
+        assert!(!record_path.exists());
     }
 
     #[cfg(target_os = "linux")]

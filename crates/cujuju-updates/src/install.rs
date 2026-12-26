@@ -8,7 +8,10 @@ use crate::{
     launch::Launcher,
     manifest::UpdatePlatform,
     options::Host,
-    recovery::{SWAP_RECORD_NAME, SwapRecord, aside_path, remove_record, write_record},
+    recovery::{
+        SWAP_RECORD_NAME, SwapRecord, aside_path, lock_held, remove_record, unlock_held,
+        write_record,
+    },
     swap::{RELAUNCH, SWAP_SCRIPT},
     sync::{RebuiltUpdate, set_mode},
     verify::verify_staged,
@@ -207,7 +210,16 @@ pub(crate) fn apply(
                 staged.clone(),
                 contents.clone(),
             )?;
-            write_record(&record_path, &record)?;
+            let held = installed.hold()?;
+            if let Some(file) = held.as_ref() {
+                lock_held(file).map_err(Error::Io)?;
+            }
+            if let Err(error) = write_record(&record_path, &record) {
+                if let Some(file) = held.as_ref() {
+                    unlock_held(file);
+                }
+                return Err(error);
+            }
             let mut args: Vec<OsString> = vec!["-c".into(), SWAP_SCRIPT.into(), SHELL.into()];
             args.extend([pid.to_string().into(), path.into(), staged.into()]);
             args.push(installed.platform.as_str().into());
@@ -221,8 +233,11 @@ pub(crate) fn apply(
             ]);
             args.push(relaunch.map_or("", |_| RELAUNCH).into());
             args.extend_from_slice(relaunch.unwrap_or_default());
-            let started = launcher.start(Path::new(SHELL), &args, installed.hold()?);
+            let started = launcher.start(Path::new(SHELL), &args, held);
             if started.is_err() {
+                if let Ok(Some(file)) = installed.hold() {
+                    unlock_held(&file);
+                }
                 remove_record(&record_path);
             }
             started
