@@ -52,9 +52,19 @@ appearances. A panel kept its click count through its own native window, that wi
 button and redocking. The dock layout returned after a restart. Input was posted to the window.
 Holding Space and dragging panned the rail from one of its buttons. The focused button outside
 the dock ignored that release and still answered the next Space. This needs the root element
-wrapped in `track_held_space` and keyboard focus somewhere in the window. Touch drags have no native path yet and are tracked in
-[#12](https://github.com/Cujuju/gpui-toolkit/issues/12). Hosts draw peeking content from the
-tile's `peek` box. macOS and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
+wrapped in `track_held_space` and keyboard focus somewhere in the window. Touch drags have no
+native desktop source in pinned GPUI 0.3.0 (`gpui_platform_linux`, `gpui_platform_windows`,
+`gpui_platform_macos`, `gpui_platform_apple` emit no `PlatformInput::Touch`; only iOS and web do),
+so workspace touch drags remain tracked in [#12](https://github.com/Cujuju/gpui-toolkit/issues/12)
+and physical touch is unverified. Public `TouchEvent` dispatch tests in
+[tiling_view](crates/cujuju-ui/tests/tiling_view.rs) and
+[dock_view](crates/cujuju-ui/tests/dock_view.rs) confirm start, move, release, cancellation and
+second contacts on tiles, dividers, rails and splitters leave mouse drags and click suppression
+intact. A Debian X11 (`Xvfb`) probe and [dock_view](crates/cujuju-ui/tests/dock_view.rs) confirmed
+GPUI 0.3.0 X11 repeats report `is_held: false`: without reactivation a spent Space stays spent,
+while a repeat after deactivation and reactivation re-arms panning and lets release click the
+focused control. Hosts draw peeking content from the tile's `peek` box. Full macOS and Linux
+desktop runs remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
 
 ## [4. Controls and flyouts](https://github.com/Cujuju/gpui-toolkit/issues/5)
 

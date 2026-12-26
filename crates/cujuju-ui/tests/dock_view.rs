@@ -1,8 +1,9 @@
 use cujuju_ui::dock::*;
 use cujuju_workspace::dock::*;
 use gpui::{
-    AnyWindowHandle, Bounds, Context, Entity, FocusHandle, Modifiers, MouseButton, Pixels, Render,
-    Subscription, TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
+    AnyWindowHandle, Bounds, Context, Entity, FocusHandle, Modifiers, MouseButton, Pixels, Point,
+    Render, Subscription, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext,
+    Window, div, point, prelude::*, px, size,
 };
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -1182,4 +1183,100 @@ fn a_repeat_that_looks_like_a_press_keeps_space_spent(cx: &mut TestAppContext) {
     space_up(cx);
     let clicks = host.read_with(cx, |host, _| host.outside_clicks.get());
     assert_eq!(clicks, 0);
+}
+
+#[gpui::test]
+fn an_x11_repeat_after_reactivation_rearms_space_and_clicks_on_release(cx: &mut TestAppContext) {
+    let (host, cx) = panning(cx);
+    let clicks = |cx: &mut VisualTestContext| host.read_with(cx, |h, _| h.outside_clicks.get());
+
+    // After deactivation disarms the hold, an X11 repeat (is_held = false) looks like a fresh press.
+    space_down(cx);
+    assert_eq!(drag_rail(&host, cx), px(-40.));
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    space_down(cx);
+    space_up(cx);
+    assert_eq!(clicks(cx), 1);
+
+    // That repeat also re-arms Space panning without a new physical press.
+    space_down(cx);
+    assert_eq!(drag_rail(&host, cx), px(-40.));
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    space_down(cx);
+    assert_eq!(drag_rail(&host, cx), px(-40.));
+    space_up(cx);
+    assert_eq!(clicks(cx), 1);
+}
+
+fn send_touch(id: u64, phase: TouchPhase, position: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_event(TouchEvent {
+        id: TouchId(id),
+        phase,
+        position,
+        force: None,
+        predicted_position: None,
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn touch_dispatch_on_rails_and_splitters_leaves_mouse_drags_intact(cx: &mut TestAppContext) {
+    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b", "c"]), cx);
+
+    // Rail button: touch start, move, second contact, release and cancel do not reorder or open.
+    let from = bounds("activator-a", cx).center();
+    let to = bounds("activator-b", cx);
+    let below = point(to.center().x, to.bottom() - px(2.));
+    send_touch(1, TouchPhase::Started, from, cx);
+    send_touch(2, TouchPhase::Started, below, cx);
+    send_touch(1, TouchPhase::Moved, below, cx);
+    send_touch(2, TouchPhase::Ended, below, cx);
+    send_touch(1, TouchPhase::Ended, below, cx);
+    send_touch(3, TouchPhase::Started, from, cx);
+    send_touch(3, TouchPhase::Moved, below, cx);
+    send_touch(3, TouchPhase::Cancelled, below, cx);
+    assert_eq!(order(&host, cx), ["a", "b", "c"]);
+    assert!(!is_open(&host, "a", cx));
+
+    // Mouse rail drag back onto A suppresses its trailing click; the next plain click opens A.
+    drag(from, below, cx);
+    cx.simulate_mouse_move(from, LEFT, Modifiers::none());
+    release(from, cx);
+    assert!(!is_open(&host, "a", cx));
+    click("activator-a", cx);
+    assert!(is_open(&host, "a", cx));
+    edit(&host, cx, |state| state.set_open("a", false));
+
+    // Mouse rail reorder still works after touch dispatch.
+    drag(from, below, cx);
+    release(below, cx);
+    assert_eq!(order(&host, cx), ["b", "a", "c"]);
+
+    // Splitter: touch start, move, second contact, release and cancel do not resize.
+    edit(&host, cx, DockState::expand_all);
+    let before = bounds("panel-a", cx).size.width;
+    let grip = bounds("splitter-a", cx).center();
+    let wider = grip + point(px(60.), px(0.));
+    send_touch(4, TouchPhase::Started, grip, cx);
+    send_touch(5, TouchPhase::Started, wider, cx);
+    send_touch(4, TouchPhase::Moved, wider, cx);
+    send_touch(5, TouchPhase::Ended, wider, cx);
+    send_touch(4, TouchPhase::Ended, wider, cx);
+    send_touch(6, TouchPhase::Started, grip, cx);
+    send_touch(6, TouchPhase::Moved, wider, cx);
+    send_touch(6, TouchPhase::Cancelled, wider, cx);
+    assert_eq!(bounds("panel-a", cx).size.width, before);
+
+    drag(grip, wider, cx);
+    cx.simulate_keystrokes("escape");
+    release(wider, cx);
+    assert_eq!(bounds("panel-a", cx).size.width, before);
+
+    drag(grip, wider, cx);
+    release(wider, cx);
+    assert!(bounds("panel-a", cx).size.width > before);
 }
