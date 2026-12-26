@@ -2,12 +2,15 @@
 mod drag;
 mod escape;
 mod events;
+mod space;
 mod timing;
 mod tracking;
 
 pub use drag::*;
 pub use escape::*;
 pub use events::*;
+pub use space::track_held_space;
+pub(crate) use space::{space_held, use_held_space, watch_held_space};
 pub use timing::*;
 pub use tracking::*;
 

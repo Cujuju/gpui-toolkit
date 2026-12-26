@@ -11,6 +11,7 @@ cujuju-core = { path = "../crates/cujuju-core" }
 serde.workspace = true
 serde_json.workspace = true
 cujuju-ui = { path = "../crates/cujuju-ui" }
+cujuju-workspace = { path = "../crates/cujuju-workspace" }
 gpui.workspace = true
 gpui_platform.workspace = true
 

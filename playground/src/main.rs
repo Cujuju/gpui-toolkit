@@ -4,6 +4,7 @@ mod foundation;
 mod log;
 mod notices;
 mod virtual_log;
+mod workspace;
 
 use cujuju_core::settings::Setting;
 use cujuju_ui::theme::{Theme, theme};
@@ -42,6 +43,7 @@ const PAGES: &[Page] = &[
     Page::new("tri-state-chip", "Tri-state filters", filters::demo),
     Page::new("virtual-log", "Virtual log", virtual_log::demo),
     Page::new("electron-notices", "Notices", notices::demo),
+    Page::new("workspace", "Workspace", workspace::demo),
 ];
 
 struct Playground {
@@ -174,7 +176,7 @@ impl Render for Playground {
                 cx.notify();
             }))
         });
-        div()
+        cujuju_ui::hooks::track_held_space(div())
             .track_focus(&self.focus)
             .size_full()
             .flex()

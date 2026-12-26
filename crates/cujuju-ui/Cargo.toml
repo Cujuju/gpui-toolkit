@@ -8,7 +8,9 @@ publish = false
 
 [dependencies]
 cujuju-core = { path = "../cujuju-core" }
+cujuju-workspace = { path = "../cujuju-workspace" }
 gpui.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true

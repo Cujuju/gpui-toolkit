@@ -37,13 +37,24 @@ Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolki
 ## [3. Workspace](https://github.com/Cujuju/gpui-toolkit/issues/4)
 
 - [x] `tiling-window-manager` — fold inactive labels first, reserve overflow controls and delay unfolding at the boundary. [Model and tests](crates/cujuju-workspace/src/tab_strip.rs)
-- [ ] `tiling-window-manager` — normalize saved trees, enforce minimums, preserve or reflow neighbors and explain invalid placement.
-- [ ] `tiling-window-manager` — resize, snap, align across layouts, show measurements, grow, push, scroll and restore after cancellation.
-- [ ] `tiling-window-manager` — dock, swap, group, reorder, fold and overflow tabs. Support host actions, outside drops and overlay reporting.
-- [ ] `tiling-window-manager` — collapse, peek, expand siblings, keyboard placement and keyboard divider edits.
-- [ ] `accordion-dock` — vertical disclosure, horizontal rails, overflow, reordering, card layouts, content sizing and splitters.
-- [ ] `accordion-dock` — pinning, auto-hide timing, detail chains, breadcrumbs, panel menus, keyboard commands and saved layouts.
-- [ ] `accordion-dock` — preserve panel state through detach, window closure and redocking. Validate restored window bounds.
+- [x] `tiling-window-manager` — normalize saved trees, enforce minimums, preserve or reflow neighbors and explain invalid placement. [Layout model](crates/cujuju-workspace/src/tiling/layout.rs), [saved trees](crates/cujuju-workspace/src/tiling/saved.rs), [tree tests](crates/cujuju-workspace/tests/tiling_tree.rs) and [layout tests](crates/cujuju-workspace/tests/tiling_layout.rs)
+- [x] `tiling-window-manager` — resize, snap, align across layouts, show measurements, grow, push, scroll and restore after cancellation. [Resize](crates/cujuju-workspace/src/tiling/resize.rs) and [push](crates/cujuju-workspace/src/tiling/push.rs) models, [push tests](crates/cujuju-workspace/tests/tiling_push.rs), [drag view](crates/cujuju-ui/src/tiling/resize_drag.rs) and [GPUI tests](crates/cujuju-ui/tests/tiling_view.rs)
+- [x] `tiling-window-manager` — dock, swap, group, reorder, fold and overflow tabs. Support host actions, outside drops and overlay reporting. [Edits](crates/cujuju-workspace/src/tiling/edits.rs), [tab strip](crates/cujuju-ui/src/tiling/tab_strip.rs) and [GPUI tests](crates/cujuju-ui/tests/tiling_view.rs)
+- [x] `tiling-window-manager` — collapse, peek, expand siblings, keyboard placement and keyboard divider edits. [Collapse model](crates/cujuju-workspace/src/tiling/collapse.rs), [tree tests](crates/cujuju-workspace/tests/tiling_tree.rs), [placement layer](crates/cujuju-ui/src/tiling/placement.rs) and [GPUI tests](crates/cujuju-ui/tests/tiling_view.rs)
+- [x] `accordion-dock` — vertical disclosure, horizontal rails, overflow, reordering, card layouts, content sizing and splitters. [Geometry tests](crates/cujuju-workspace/tests/dock_geometry.rs), [view](crates/cujuju-ui/src/dock/render.rs) and [GPUI tests](crates/cujuju-ui/tests/dock_view.rs)
+- [x] `accordion-dock` — pinning, auto-hide timing, detail chains, breadcrumbs, panel menus, keyboard commands and saved layouts. [State](crates/cujuju-workspace/src/dock/state.rs), [state tests](crates/cujuju-workspace/tests/dock_state.rs) and [GPUI tests](crates/cujuju-ui/tests/dock_view.rs)
+- [x] `accordion-dock` — preserve panel state through detach, window closure and redocking. Validate restored window bounds. [Windows](crates/cujuju-ui/src/dock/detach.rs), [saved bounds](crates/cujuju-workspace/src/dock/windows.rs) and [GPUI tests](crates/cujuju-ui/tests/dock_view.rs)
+
+A Windows run of the [workspace page](playground/src/workspace.rs) with isolated settings
+confirmed docking by drag, the resize readout, placement, tab icons, folding, both rail sides,
+the overflow and panel menus, hover flyouts, pinning, vertical cards, path columns and both
+appearances. A panel kept its click count through its own native window, that window's close
+button and redocking. The dock layout returned after a restart. Input was posted to the window.
+Holding Space and dragging panned the rail from one of its buttons. The focused button outside
+the dock ignored that release and still answered the next Space. This needs the root element
+wrapped in `track_held_space` and keyboard focus somewhere in the window. Touch drags have no native path yet and are tracked in
+[#12](https://github.com/Cujuju/gpui-toolkit/issues/12). Hosts draw peeking content from the
+tile's `peek` box. macOS and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
 
 ## [4. Controls and flyouts](https://github.com/Cujuju/gpui-toolkit/issues/5)
 

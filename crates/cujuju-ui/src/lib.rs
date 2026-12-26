@@ -1,9 +1,13 @@
 //! Cujuju controls rendered directly with GPUI.
 
+pub mod dock;
+mod gestures;
 pub mod hooks;
 pub mod input;
 pub mod notices;
+mod popup_menu;
 pub mod theme;
+pub mod tiling;
 pub mod virtual_log;
 pub use cujuju_core::{TriState, TriStateSelection};
 use gpui::{App, Div, ElementId, Role, SharedString, Stateful, Window, div, prelude::*, rgb};
