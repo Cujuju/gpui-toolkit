@@ -8,6 +8,7 @@ register's one-line summaries leave out, and what is still unproven.
 **Status: in progress.** Phases 1, 3, 5 and 6 are on main at 6242590. Phases 2, 4 and 7
 are not. No parity claim is made until all of them have landed and the integrated revision
 has been checked on each platform.
+[#9](https://github.com/Cujuju/gpui-toolkit/issues/9) stays open until then.
 
 ## Packages
 
@@ -120,6 +121,15 @@ A second review found more, also reproduced first:
 - **A pointer that left while no notice was shown still paused the next one.**
 - **A panel with the id `hidden` clashed with the breadcrumb ellipsis.** GPUI drops one of two
   accessibility nodes that share an id, and stops debug builds.
+
+A third review found four more:
+
+- **A row that captured the release kept the log in scrolling mode.** The log now listens first.
+- **A tap, or another mouse button, released a mouse held on a log.**
+- **Notices stayed paused after the notice center was removed under the pointer.** An inline
+  center that returns now waits for the pointer to move before it pauses.
+- **On Windows, a pointer that left before the first notice still paused it.** A unit test covers
+  the decision. The Windows hover report itself has no automated test.
 
 The dock audit found these:
 
