@@ -1,13 +1,16 @@
 //! Reads a release back from GitHub and checks it as an installed app would.
-use super::publish::{ReleaseView, failed};
+use super::{
+    publish::{ReleaseView, failed},
+    uploads::check_asset_name,
+};
 use crate::{
     Result, UpdatePlatform,
     error::bail,
     index::listed_index,
-    manifest::{UpdateManifest, manifest_for, read_metadata},
+    manifest::{manifest_for, read_metadata},
 };
 use cujuju_core::process::CommandRunner;
-use std::fs::File;
+use std::{fs::File, path::Path};
 
 pub(super) struct Published<'a> {
     pub commands: &'a dyn CommandRunner,
@@ -19,53 +22,57 @@ pub(super) struct Published<'a> {
 }
 
 impl Published<'_> {
-    /// Requires a signed, complete update for every architecture. Packs are checked by size only,
-    /// because `nightly` compared their contents before it added the manifest.
-    pub fn check(&self, platform: UpdatePlatform, archs: &[String]) -> Result<()> {
+    /// Requires a complete update for every `required` architecture and any other the manifest
+    /// lists. Packs are checked by size, as `nightly` compared their contents earlier.
+    pub fn check(&self, platform: UpdatePlatform, required: &[String]) -> Result<()> {
         let tag = &self.release.tag_name;
-        let manifest_name = platform.manifest_name();
-        let mut names = vec![manifest_name.clone()];
-        names.extend(archs.iter().map(|arch| platform.index_name(arch)));
         let dir = tempfile::tempdir()?;
-        let Some(folder) = dir.path().to_str() else {
-            bail!("{} is not UTF-8", dir.path().display());
-        };
-        let mut args = vec!["release", "download", tag, "--repo", self.repo];
-        args.extend(["--dir", folder]);
-        for name in &names {
-            args.extend(["--pattern", name]);
+        let name = platform.manifest_name();
+        self.download(&[&name], dir.path())?;
+        let manifest = manifest_for(&self.read(dir.path(), &name)?, self.version, platform)?;
+        for arch in required {
+            if !manifest.files.iter().any(|file| file.arch == *arch) {
+                bail!("{name} in {tag} doesn't list {arch}");
+            }
         }
-        self.commands.run("gh", &args).map_err(failed)?;
-        let read = |name: &str| match File::open(dir.path().join(name)) {
-            Ok(file) => read_metadata(file),
-            Err(error) => bail!("{tag} has no readable {name}: {error}"),
-        };
-
-        let manifest = manifest_for(&read(&manifest_name)?, self.version, platform)?;
-        for (arch, name) in archs.iter().zip(&names[1..]) {
-            self.check_arch(&manifest, arch, name, &read(name)?)?;
+        let mut indexes = Vec::new();
+        for file in &manifest.files {
+            file.verify(&manifest, self.context, self.public_key)?;
+            check_asset_name(&file.name)?;
+            indexes.push(file.name.as_str());
+        }
+        self.download(&indexes, dir.path())?;
+        for file in &manifest.files {
+            let index = listed_index(&self.read(dir.path(), &file.name)?, file)?;
+            let pack = self.release.asset(&index.pack);
+            if !pack.is_some_and(|pack| pack.finished() && pack.size == index.pack_size()) {
+                bail!("{tag} lacks a complete {}", index.pack);
+            }
         }
         Ok(())
     }
 
-    fn check_arch(
-        &self,
-        manifest: &UpdateManifest,
-        arch: &str,
-        name: &str,
-        index: &[u8],
-    ) -> Result<()> {
-        let tag = &self.release.tag_name;
-        let listed = manifest.files.iter().find(|file| file.arch == arch);
-        let Some(file) = listed.filter(|file| file.name == name) else {
-            bail!("the manifest in {tag} doesn't list {name}");
-        };
-        file.verify(manifest, self.context, self.public_key)?;
-        let index = listed_index(index, file)?;
-        let pack = self.release.asset(&index.pack);
-        if !pack.is_some_and(|pack| pack.finished() && pack.size == index.pack_size()) {
-            bail!("{tag} lacks a complete {}", index.pack);
+    fn download(&self, names: &[&str], dir: &Path) -> Result<()> {
+        // Without a pattern, gh downloads the whole release.
+        if names.is_empty() {
+            return Ok(());
         }
+        let Some(folder) = dir.to_str() else {
+            bail!("{} is not UTF-8", dir.display());
+        };
+        let mut args = vec!["release", "download", &self.release.tag_name];
+        args.extend(["--repo", self.repo, "--dir", folder]);
+        for name in names {
+            args.extend(["--pattern", name]);
+        }
+        self.commands.run("gh", &args).map_err(failed)?;
         Ok(())
+    }
+
+    fn read(&self, dir: &Path, name: &str) -> Result<Vec<u8>> {
+        match File::open(dir.join(name)) {
+            Ok(file) => read_metadata(file),
+            Err(error) => bail!("{} has no readable {name}: {error}", self.release.tag_name),
+        }
     }
 }

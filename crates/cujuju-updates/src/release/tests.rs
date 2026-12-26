@@ -582,6 +582,34 @@ fn promotion_needs_a_complete_newer_nightly() {
     assert!(message(attempt(VERSION)).contains("already stable"));
 }
 
+#[test]
+fn builds_missing_from_the_config_are_checked_before_promotion() {
+    let (mac, windows) = (UpdatePlatform::Darwin, UpdatePlatform::Win32);
+    for archs in [
+        vec![(mac, vec!["arm64".into()])],
+        vec![(windows, vec!["x64".into()])],
+    ] {
+        for damaged in [true, false] {
+            let (_dir, mut config, gh) = fixture(mac, false);
+            nightly(&config, mac, &gh, false).unwrap();
+            config.archs = vec![(windows, vec!["x64".into()])];
+            write_sources(&config, windows, b"initial build");
+            nightly(&config, windows, &gh, false).unwrap();
+            config.archs = archs.clone();
+            if damaged {
+                gh.assets.borrow_mut().remove("update-darwin-x64.index");
+                let error = message(promote(&config, VERSION, &gh, false));
+                assert!(
+                    error.contains("no readable update-darwin-x64.index"),
+                    "{error}"
+                );
+            } else {
+                promote(&config, VERSION, &gh, false).unwrap();
+            }
+        }
+    }
+}
+
 /// Changes one asset of a finished nightly.
 type Damage = fn(&mut BTreeMap<String, Vec<u8>>);
 

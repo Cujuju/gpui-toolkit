@@ -205,6 +205,14 @@ fn problem(index: &UpdateIndex) -> Option<String> {
             return Some(format!("chunk {i}"));
         }
     }
+    let mut spans: Vec<_> = index.chunks.iter().map(|c| (c.offset, c.size)).collect();
+    spans.sort_unstable();
+    if spans
+        .windows(2)
+        .any(|pair| pair[1].0 < pair[0].0 + pair[0].1)
+    {
+        return Some("pack chunks overlap".into());
+    }
     let root = root_of(first.path());
     let mut paths = HashMap::new();
     for entry in &index.entries {
@@ -298,7 +306,7 @@ mod tests {
                 other => panic!("expected a file, got {other:?}"),
             }
         }
-        let changes: [(&str, Change); 15] = [
+        let changes: [(&str, Change); 16] = [
             ("reference", |i| *file(i).1 = vec![9]),
             ("size", |i| *file(i).0 = 5),
             ("traversal", |i| i.entries.push(link("App/../x", "a"))),
@@ -313,6 +321,7 @@ mod tests {
             ("absolute", |i| i.entries.push(link("App/x", "/etc"))),
             ("pack path", |i| i.pack = "a/b".into()),
             ("raw size", |i| i.chunks[0].size = 3),
+            ("overlap", |i| i.chunks.push(i.chunks[0].clone())),
             ("no entries", |i| i.entries.clear()),
         ];
         for (name, change) in changes {

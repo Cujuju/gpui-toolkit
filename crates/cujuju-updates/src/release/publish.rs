@@ -299,8 +299,13 @@ pub fn promote(
         context: &config.signature_context,
         public_key: &read_key(&config.public_key_file)?,
     };
-    for (platform, archs) in &config.archs {
-        published.check(*platform, archs)?;
+    // Installed apps also use builds that this config no longer lists.
+    for platform in UPDATE_PLATFORMS {
+        let configured = config.archs.iter().find(|(p, _)| *p == platform);
+        if configured.is_some() || release.completed(platform) {
+            let required = configured.map_or(&[][..], |(_, archs)| archs);
+            published.check(platform, required)?;
+        }
     }
     let notes = format!("{} {}", config.app_name, version.as_str());
     let mut args = vec!["release", "edit", &tag, "--repo", repo];
