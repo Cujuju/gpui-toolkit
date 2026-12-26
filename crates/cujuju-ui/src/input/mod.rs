@@ -1,5 +1,6 @@
-//! Focusable single-line text input with native clipboard, selection and composition.
+//! Focusable text input with native clipboard, selection and composition.
 mod ime;
+mod lines;
 mod paint;
 use crate::theme::theme;
 use cujuju_core::editing::Editor;
@@ -71,7 +72,9 @@ pub fn bind_input_keys(cx: &mut App) {
 pub struct TextInput {
     focus: FocusHandle,
     editor: Editor,
-    line: Option<ShapedLine>,
+    rows: usize,
+    lines: Vec<lines::Line>,
+    label: Option<gpui::SharedString>,
     bounds: Option<Bounds<Pixels>>,
     scroll: Pixels,
     selecting: bool,
@@ -82,7 +85,9 @@ impl TextInput {
         Self {
             focus: cx.focus_handle().tab_stop(true),
             editor: Editor::new(&initial.into()),
-            line: None,
+            rows: 1,
+            lines: vec![],
+            label: None,
             bounds: None,
             scroll: Pixels::default(),
             selecting: false,
@@ -102,7 +107,7 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.editor = Editor::new(&value.into());
+        self.editor = Editor::with_lines(&value.into(), self.rows > 1);
         self.changed(window, cx);
     }
 
@@ -126,15 +131,24 @@ impl TextInput {
         }
     }
     fn hit(&self, position: Point<Pixels>) -> Option<usize> {
-        let line = self.line.as_ref()?;
-        if line.text.as_ref() != self.text() {
+        let bounds = self.bounds?;
+        let row = ((position.y - bounds.top()) / gpui::px(paint::FIELD_HEIGHT)).floor() as usize;
+        let line = self.lines.get(row).or_else(|| self.lines.last())?;
+        if !line.current(self.text()) {
             return None;
         }
-        Some(line.closest_index_for_x(position.x - self.bounds?.left() + self.scroll))
+        Some(
+            line.start
+                + line
+                    .shaped
+                    .closest_index_for_x(position.x - bounds.left() + self.scroll),
+        )
     }
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        window.request_virtual_keyboard();
+        if !self.editor.is_read_only() {
+            window.request_virtual_keyboard();
+        }
         self.selecting = true;
         if let Some(i) = self.hit(event.position) {
             self.editor.move_to(i, event.modifiers.shift);
@@ -162,6 +176,10 @@ impl Render for TextInput {
             .track_focus(&self.focus)
             .key_context(INPUT_CONTEXT)
             .role(Role::TextInput)
+            .when_some(self.label.clone(), |field, label| field.aria_label(label))
+            .when(self.rows > 1, |field| {
+                field.on_key_down(cx.listener(Self::line_key))
+            })
             .aria_value(self.text().to_owned())
             .cursor(CursorStyle::IBeam)
             .w_full()
@@ -224,8 +242,16 @@ impl TextInput {
         self.selection_changed(window, cx);
     }
     fn edge(&mut self, end: bool, extend: bool, window: &Window, cx: &mut Context<Self>) {
-        self.editor
-            .move_to(if end { self.text().len() } else { 0 }, extend);
+        let cursor = self.editor.cursor();
+        let offset = if end {
+            cursor
+                + self.text()[cursor..]
+                    .find('\n')
+                    .unwrap_or(self.text().len() - cursor)
+        } else {
+            self.text()[..cursor].rfind('\n').map_or(0, |i| i + 1)
+        };
+        self.editor.move_to(offset, extend);
         self.selection_changed(window, cx);
     }
 }

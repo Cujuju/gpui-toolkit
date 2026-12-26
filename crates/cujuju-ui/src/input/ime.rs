@@ -1,8 +1,11 @@
 use super::TextInput;
-use gpui::{Bounds, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window, point};
+use gpui::{Bounds, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window};
 use std::ops::Range;
 
 impl EntityInputHandler for TextInput {
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        !self.editor.is_read_only()
+    }
     fn text_for_range(
         &mut self,
         range: Range<usize>,
@@ -72,27 +75,16 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let line = self.line.as_ref()?;
-        if line.text.as_ref() != self.text() {
-            return None;
-        }
-        let bytes = self.editor.bytes(range);
-        let x = |i| bounds.left() + line.x_for_index(i) - self.scroll;
-        Some(Bounds::from_corners(
-            point(x(bytes.start), bounds.top()),
-            point(x(bytes.end), bounds.bottom()),
-        ))
+        self.rectangles(range, bounds).into_iter().next()
     }
     fn selection_bounds_for_range(
         &mut self,
         range: Range<usize>,
         bounds: Bounds<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        _: &mut Window,
+        _: &mut Context<Self>,
     ) -> Vec<Bounds<Pixels>> {
-        self.bounds_for_range(range, bounds, window, cx)
-            .into_iter()
-            .collect()
+        self.rectangles(range, bounds)
     }
     fn character_index_for_point(
         &mut self,

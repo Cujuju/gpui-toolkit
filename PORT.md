@@ -98,8 +98,18 @@ remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
 
 ## [6. Pattern matching](https://github.com/Cujuju/gpui-toolkit/issues/7)
 
-- [ ] `pattern-workshop` — keyword, guided and manual expressions. Compare JavaScript lookarounds, backreferences, flags, Unicode and captures.
-- [ ] `pattern-workshop` — filters, validation, interpolation, presets, live tests, editing and saved rule compatibility.
+- [x] [Standalone engine](crates/cujuju-patterns/src/lib.rs) — keywords, any/all/none lists, wildcard captures, guided blocks, connections and manual expressions. [Node oracle](crates/cujuju-patterns/tests/oracle.mjs) and [comparison](crates/cujuju-patterns/tests/compatibility.rs) cover 103 saved patterns and 550 checks, including every catalog type, scoped modifiers, Unicode sets, UTF-16 ranges, lookarounds, backreferences, captures, alerts and filters.
+- [x] [Guided editing and session tests](crates/cujuju-patterns/tests/workshop.rs) — selections, preserved blocks, grouping, splitting, detection, reordering, validation, independent manual drafts, custom examples, reset and bounded undo.
+- [x] [Workshop](crates/cujuju-ui/src/patterns/mod.rs), [controlled builder](crates/cujuju-ui/src/patterns/builder.rs) and [playground](playground/src/patterns.rs) — [GPUI dispatch tests](playground/src/patterns/tests.rs) apply all six presets, test saved values, reopen and cancel, edit lists and captures, split multiline text at UTF-16 offsets, reload cleared filter fields, check host preview and meaning blocking. [Input tests](crates/cujuju-ui/src/input/tests.rs) cover multiline selection and geometry.
+
+Node 26.13 ran the pinned TypeScript engine directly. The comparison checks expression text, flags,
+capture keys, raw UTF-16 groups, nonempty highlights, rejection reasons, meaning requests and alerts.
+The macOS playground ran with temporary settings. Window-scoped captures confirmed dark and light,
+narrow layout, block and regex lanes, fixed footer, alert preview, saved match and editor dialog.
+The native flow pairs blocks with syntax in scrollable columns. The host supplies meaning checks
+and alert delivery. Matching is synchronous as upstream, so use trusted expressions and bounded input.
+Native strings replace isolated surrogate halves for display. Raw groups preserve their code units.
+Other platforms and physical IME testing remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
 
 ## [7. Desktop infrastructure](https://github.com/Cujuju/gpui-toolkit/issues/8)
 

@@ -17,6 +17,7 @@ cargo run --locked -p playground
   and a restartable async action. Ctrl+K selects the query.
 - **Clipping & gestures** puts a floating panel inside narrow and scrolling
   parents. Try Escape during a drag and check that only the cancellation is logged.
+- **Pattern workshop** builds rules from message selections, word lists or regex. Try a preset, edit the examples, apply the rule and reopen it from the compact builder.
 - **Tri-state filters** starts with one neutral, one included and one excluded value.
 - **Workspace** has three sections. **Tiles** docks, swaps, tabs, folds and resizes tiles.
   **Dock** floats, pins and reorders panels, and opens them in their own windows.
@@ -55,6 +56,21 @@ floating, pinning and separate windows. Change it with `edit` and `configure`. S
 on `DockViewEvent` and hand it back to `restore`. A lazy panel's builder runs inside the dock's
 update, so it must not read the dock. Wrap the window's root element in `track_held_space` so
 holding Space pans a scrolling rail.
+
+### Pattern workshop
+
+[cujuju-patterns](crates/cujuju-patterns/src/lib.rs) runs independently of GPUI.
+Persist the complete `TextMatch` as JSON. Call `prepare_text` once per change, then
+`check` for each message. A reason rejects the message. A local match with an
+intent still requires the host's meaning check. The host owns alert delivery.
+Use trusted expressions and bounded messages. Manual regex can backtrack.
+
+[PatternBuilder](crates/cujuju-ui/src/patterns/builder.rs) emits `PatternChanged`,
+including incomplete drafts. Echo accepted values with `set_value` synchronously.
+[PatternWorkshop](crates/cujuju-ui/src/patterns/mod.rs) edits a snapshot and emits
+`WorkshopEvent::Apply` or `Cancel`. Mount a fresh entity per session. Both accept
+a `PatternHost` with an optional preview and meaning guidance. See the
+[playground host](playground/src/patterns.rs) for event wiring.
 
 ## Workspace
 

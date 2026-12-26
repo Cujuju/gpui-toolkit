@@ -1,0 +1,120 @@
+use super::*;
+use gpui::{HighlightStyle, Rgba};
+use std::ops::Range;
+
+pub(super) fn row() -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_1()
+        .items_center()
+        .min_w_0()
+        .flex_shrink_0()
+}
+pub(super) fn stack() -> Div {
+    div().flex().flex_col().gap_2().min_w_0().flex_shrink_0()
+}
+pub(super) fn title(text: impl Into<SharedString>) -> Div {
+    div()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_sm()
+        .child(text.into())
+}
+pub(super) fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
+    div().text_color(theme(cx).muted).child(text.into())
+}
+pub(super) fn error_text(text: &str, t: Theme) -> Stateful<Div> {
+    div()
+        .id(text.to_owned())
+        .role(Role::Alert)
+        .text_color(t.red)
+        .child(text.to_owned())
+}
+pub(super) fn code(text: String, t: Theme) -> impl IntoElement {
+    div()
+        .id("full-source")
+        .bg(t.surface)
+        .rounded_md()
+        .p_2()
+        .overflow_x_scroll()
+        .whitespace_nowrap()
+        .child(text)
+}
+
+pub(super) fn button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    active: bool,
+    enabled: bool,
+    t: Theme,
+) -> Stateful<Div> {
+    let id = id.into();
+    let label = label.into();
+    div()
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .aria_selected(active)
+        .min_w_0()
+        .max_w_full()
+        .rounded_md()
+        .border_1()
+        .border_color(if active { t.accent } else { t.border })
+        .bg(if active { t.surface_2 } else { t.surface })
+        .text_color(if active { t.accent } else { t.text })
+        .px_2()
+        .py_1()
+        .text_xs()
+        .when(enabled, |b| {
+            b.focusable()
+                .tab_stop(true)
+                .cursor_pointer()
+                .hover(move |style| style.bg(t.surface_2).text_color(t.text))
+                .focus_visible(move |style| style.underline().border_color(t.accent))
+        })
+        .when(!enabled, |b| b.opacity(0.5))
+        .child(div().truncate().child(label))
+}
+pub(super) fn action(
+    label: impl Into<SharedString>,
+    active: bool,
+    enabled: bool,
+    cx: &mut Context<PatternWorkshop>,
+    apply: impl Fn(&mut PatternWorkshop, &mut Window, &mut Context<PatternWorkshop>) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    button(label.clone(), label, active, enabled, theme(cx)).when(enabled, |b| {
+        b.on_click(cx.listener(move |s, _, w, cx| {
+            s.notice.clear();
+            apply(s, w, cx);
+            s.refresh(cx);
+        }))
+    })
+}
+pub(super) fn edit(
+    label: impl Into<SharedString>,
+    active: bool,
+    cx: &mut Context<PatternWorkshop>,
+    apply: impl Fn(&mut PatternWorkshop) + 'static,
+) -> Stateful<Div> {
+    action(label, active, true, cx, move |s, _, _| apply(s))
+}
+
+pub(super) fn marked(
+    text: &str,
+    ranges: impl IntoIterator<Item = (Range<usize>, Rgba)>,
+) -> StyledText {
+    let highlights = ranges.into_iter().filter_map(|(r, color)| {
+        let range = byte_offset(text, r.start)?..byte_offset(text, r.end)?;
+        (!range.is_empty()).then_some((
+            range,
+            HighlightStyle {
+                color: Some(color.into()),
+                background_color: Some(color.opacity(0.15).into()),
+                ..Default::default()
+            },
+        ))
+    });
+    StyledText::new(text.to_owned()).with_highlights(highlights)
+}
