@@ -372,3 +372,41 @@ fn a_host_controlled_panel_leaves_escape_alone(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert!(!state.read_with(cx, |state, _| state.is_open()));
 }
+
+#[gpui::test]
+fn a_keyboard_tooltip_hides_while_its_trigger_is_clipped(cx: &mut TestAppContext) {
+    let top = Rc::new(std::cell::Cell::new(0.));
+    let drawn = top.clone();
+    let ((target, state), _, cx) = host(
+        cx,
+        |window, cx| {
+            let state = cx.new(|cx| PopoverState::new(window, cx));
+            (cx.focus_handle(), state)
+        },
+        move |(target, state), _, _| {
+            let trigger = div().size(px(20.)).track_focus(target);
+            let tooltip = kv_tooltip("tip", [("Key", "Value")], trigger);
+            let clip = place(80., 100., 100., 40.).overflow_hidden();
+            div()
+                .size_full()
+                .child(popover_anchor(state, div().size(px(20.))))
+                .child(anchored_popover(state, div().size(px(20.))))
+                .child(clip.child(place(0., drawn.get(), 50., 20.).child(tooltip)))
+        },
+    );
+    cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
+    cx.run_until_parked();
+    cx.move_focus(&target);
+    assert!(cx.shows(PANEL));
+    top.set(100.);
+    cx.redraw();
+    assert!(!cx.shows(PANEL));
+    top.set(0.);
+    cx.redraw();
+    assert!(cx.shows(PANEL));
+    top.set(100.);
+    cx.redraw();
+    // Escape goes to the popover, since the tooltip is out of view.
+    cx.press("escape");
+    assert!(!state.read_with(cx, |state, _| state.is_open()));
+}

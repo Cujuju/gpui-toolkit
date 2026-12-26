@@ -1,21 +1,23 @@
 //! Shared ordering, ownership and dismissal for floating surfaces.
 //!
-//! `rounds` decides when each surface is placed, and `presence` follows what is on screen.
+//! `rounds` decides when each surface is placed, `presence` follows what is on screen, and `focus`
+//! returns focus.
 
+mod focus;
 mod presence;
 mod rounds;
 
 use crate::hooks::EscapeOwner;
 use cujuju_core::overlay::Rect;
+use focus::ReturnFocus;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AvailableSpace, Bounds, Context, DispatchPhase, Element,
     ElementId, Entity, FocusHandle, Global, GlobalElementId, HitboxBehavior, InspectorElementId,
     KeystrokeEvent, LayoutId, LongPressEvent, MouseDownEvent, MouseMoveEvent, Pixels, Point,
-    Position, Size, Style, Subscription, WeakFocusHandle, Window, WindowId, canvas, point,
-    prelude::*, px, size,
+    Position, Size, Style, Subscription, Window, WindowId, canvas, point, prelude::*, px, size,
 };
-use presence::{Released, Stage, end_gestures, release_focus, take_back_focus};
-pub(crate) use rounds::mark_page;
+use presence::{Released, Stage, end_gestures, release_focus};
+pub(crate) use rounds::{Page, mark_page};
 use rounds::{Placement, Rounds, Turn};
 use std::{
     cell::{Cell, RefCell},
@@ -59,7 +61,7 @@ struct Record {
     /// Cloned by each part that GPUI has queued and not yet placed.
     pending: Rc<()>,
     bounds: RefCell<Vec<Bounds<Pixels>>>,
-    return_focus: RefCell<Option<WeakFocusHandle>>,
+    return_focus: RefCell<ReturnFocus>,
     /// Whether the pointer has moved since this surface was drawn.
     pointer_moved: Cell<bool>,
     /// True while a long press is being handled. A touch shows a tooltip without moving first.
@@ -71,9 +73,9 @@ struct Record {
     released: RefCell<Option<Released>>,
     /// Takes focus each time a dialog appears.
     first_focus: RefCell<Option<FocusHandle>>,
-    /// The part that may hold focus.
-    scope: RefCell<Option<FocusHandle>>,
-    /// Whether focus was in `scope` when the hint was last drawn.
+    /// The parts that may hold focus.
+    scopes: RefCell<Vec<FocusHandle>>,
+    /// Whether focus was in `scopes` when the hint was last drawn.
     holds_focus: Cell<bool>,
 }
 
@@ -231,7 +233,7 @@ impl Layer {
             presence: RefCell::default(),
             released: RefCell::default(),
             first_focus: RefCell::default(),
-            scope: RefCell::default(),
+            scopes: RefCell::default(),
             holds_focus: Cell::default(),
         });
         let layers = cx.default_global::<Layers>();
@@ -262,7 +264,7 @@ impl Layer {
         self.record.placement.reset();
         self.record.pointer_moved.set(false);
         self.record.holds_focus.set(false);
-        let focused = window.focused(cx).map(|focus| focus.downgrade());
+        let focused = ReturnFocus::current(&self.record, window, cx);
         *self.record.return_focus.borrow_mut() = focused;
         // Older layers inside cached views must report how many rounds they need.
         window.refresh();
@@ -302,7 +304,7 @@ impl Layer {
         self.register(cx);
         // An open dialog takes focus in its new window as well.
         if let Some(first) = self.record.first_focus.borrow().clone() {
-            let focused = window.focused(cx).map(|focus| focus.downgrade());
+            let focused = ReturnFocus::current(&self.record, window, cx);
             *self.record.return_focus.borrow_mut() = focused;
             window.defer(cx, move |window, cx| window.focus(&first, cx));
         }
@@ -312,16 +314,15 @@ impl Layer {
     fn leave_window(&self, cx: &mut App) {
         let source = self.record.window.get();
         let previous = self.record.return_focus.take();
-        let scope = self.record.scope.borrow().clone();
-        let Some(scope) = scope.filter(|_| self.is_open()) else {
+        if !self.is_open() || self.record.scopes.borrow().is_empty() {
             return;
-        };
+        }
+        let record = self.record.clone();
         // Another window is being drawn now.
         cx.defer(move |cx| {
-            let previous = previous.and_then(|focus| focus.upgrade());
             source
                 .update(cx, |_, window, cx| {
-                    take_back_focus(&scope, previous.as_ref(), window, cx);
+                    record.take_back_focus(&previous, window, cx);
                 })
                 .ok();
         });
@@ -393,18 +394,6 @@ impl Layer {
         if self.is_open() && self.record.stage.get() == Stage::Opened {
             let layer = self.clone();
             window.defer(cx, move |window, cx| layer.check_drawn(window, cx));
-        }
-    }
-
-    /// Returns focus to where it was before opening, unless the user has moved it elsewhere.
-    pub fn restore_focus(&self, scope: &FocusHandle, window: &mut Window, cx: &mut App) {
-        let previous = self.record.return_focus.take();
-        let Some(previous) = previous.and_then(|focus| focus.upgrade()) else {
-            return;
-        };
-        redirect_into(scope, &previous, window, cx);
-        if window.focused(cx).is_none() || scope.contains_focused(window, cx) {
-            window.focus(&previous, cx);
         }
     }
 
@@ -493,18 +482,6 @@ impl Layer {
     }
 }
 
-/// Surfaces of this window can no longer return focus into `scope`.
-fn redirect_into(scope: &FocusHandle, to: &FocusHandle, window: &Window, cx: &App) {
-    let id = window.window_handle().window_id();
-    for (_, record) in cx.global::<Layers>().all_in(id) {
-        let mut inherited = record.return_focus.borrow_mut();
-        let target = inherited.as_ref().and_then(|focus| focus.upgrade());
-        if target.is_some_and(|target| scope.contains(&target, window)) {
-            *inherited = Some(to.downgrade());
-        }
-    }
-}
-
 /// True while a popover, menu or dialog is open in this window.
 pub(crate) fn any_surface_open(window: &Window, cx: &App) -> bool {
     let window = window.window_handle().window_id();
@@ -526,16 +503,16 @@ pub(crate) fn watch_release<T: Overlay>(cx: &mut Context<T>) -> Subscription {
     cx.on_release(|this, cx| {
         let layer = this.layer().clone();
         let scopes = this.focus_scopes();
-        let Some(scope) = scopes.first().filter(|_| layer.is_open()) else {
+        if !layer.is_open() {
             return;
-        };
+        }
         layer.update_window(cx, |window, cx| {
             // The surface has left the page, so its scope no longer counts as containing focus.
             if scopes.iter().any(|scope| scope.is_focused(window)) {
                 window.blur(cx);
             }
             layer.close(window, cx);
-            layer.restore_focus(scope, window, cx);
+            layer.restore_focus(window, cx);
         });
     })
 }
@@ -585,7 +562,7 @@ pub(crate) struct Floating {
     /// The round it is queued for.
     round: usize,
     /// Held while queued.
-    pending: Option<[Rc<()>; 2]>,
+    pending: Option<Rc<()>>,
     presses: bool,
     part: usize,
     content: Option<AnyElement>,
@@ -639,7 +616,8 @@ impl Floating {
     fn queue(mut self, round: usize, window: &mut Window, cx: &mut App) {
         let priority = rounds::priority(&self.layer.record, round);
         self.round = round;
-        self.pending = Some([self.layer.record.pending.clone(), rounds::queue(window, cx)]);
+        self.pending = Some(self.layer.record.pending.clone());
+        rounds::mark_next(window, cx);
         let mut element = FloatingElement(self).into_any_element();
         element.layout_as_root(AvailableSpace::min_size(), window, cx);
         window.defer_draw(element, Point::default(), priority, None);
@@ -711,7 +689,7 @@ impl Element for Declared {
             if let Some(id) = id {
                 floating.layer.track(id, window, cx);
             }
-            match rounds::declare(&floating.layer.record, cx) {
+            match rounds::declare(&floating.layer.record, window, cx) {
                 Some(round) => floating.queue(round, window, cx),
                 None => floating.layer.suspend(floating.part, window, cx),
             }

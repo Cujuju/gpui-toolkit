@@ -69,7 +69,7 @@ impl PopoverState {
         subscriptions.push(watch_release(cx));
         let focus = cx.focus_handle();
         Self {
-            layer: Layer::new(LayerKind::Panel, window, cx).with_scope(&focus),
+            layer: Layer::new(LayerKind::Panel, window, cx).with_scopes(&[&focus]),
             focus,
             anchor_focus: cx.focus_handle(),
             anchor: None,
@@ -110,7 +110,7 @@ impl PopoverState {
             // Host callbacks may own this state, so a closed popover must not keep them.
             self.veto = None;
             self.on_dismiss = None;
-            self.layer.restore_focus(&self.focus, window, cx);
+            self.layer.restore_focus(window, cx);
             self.redraw(cx);
         }
     }

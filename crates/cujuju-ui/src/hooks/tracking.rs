@@ -1,5 +1,5 @@
 use super::{DragEnd, DragReason, PointerDrag, escape_pressed};
-use crate::layer::{mark_page, overlay_probe};
+use crate::layer::{Page, mark_page, overlay_probe};
 use gpui::{
     App, Context, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, Pixels, Point, Styled, TouchDragEvent, TouchPhase, Window, canvas,
@@ -207,6 +207,6 @@ pub fn drag_click_guard() -> impl IntoElement {
         .top_0()
         .left_0()
         .size_full()
-        .child(overlay_probe(|_, w, cx| mark_page(w, cx)))
+        .child(overlay_probe(|_, w, cx| mark_page(Page::Root, w, cx)))
         .child(gpui::deferred(guard).with_priority(AFTER_CLICK_TARGETS))
 }

@@ -6,6 +6,7 @@ use crate::{
         Layer, LayerKind, Overlay, any_surface_open, extent, floating, hint_order, modal_above,
         overlay_probe, position, rect, watch_escape,
     },
+    popover::visible_part,
 };
 pub use cujuju_core::overlay::TooltipPlacement;
 use cujuju_core::overlay::{CursorPlacement, HoverIntent, HoverRules, place_beside_anchor};
@@ -116,6 +117,8 @@ struct TooltipState {
     panel_focus: FocusHandle,
     cursor: Point<Pixels>,
     trigger: Bounds<Pixels>,
+    /// False while the trigger is scrolled out of view.
+    trigger_visible: bool,
     /// Trigger position when the panel appeared, to notice content scrolling under it.
     shown_at: Option<Point<Pixels>>,
     panel: Option<Hitbox>,
@@ -163,7 +166,7 @@ impl TooltipState {
         }));
         let panel_focus = cx.focus_handle();
         Self {
-            layer: Layer::new(LayerKind::Hint, window, cx).with_scope(&panel_focus),
+            layer: Layer::new(LayerKind::Hint, window, cx).with_scopes(&[&panel_focus]),
             intent: HoverIntent::default(),
             config,
             placement: CursorPlacement::default(),
@@ -171,6 +174,7 @@ impl TooltipState {
             panel_focus,
             cursor: Point::default(),
             trigger: Bounds::default(),
+            trigger_visible: true,
             shown_at: None,
             panel: None,
             over_trigger: false,
@@ -614,6 +618,11 @@ impl RenderOnce for KvTooltip {
                         Some(frozen) => frozen.anchor,
                         None => anchor_for(requested, state),
                     };
+                    // Beside a trigger, as opposed to the pointer or a place the host chose.
+                    let beside_trigger = anchor.is_some() && requested.flatten().is_none();
+                    if beside_trigger && !state.trigger_visible {
+                        return None;
+                    }
                     let size = extent(measured);
                     let origin = match anchor {
                         Some(anchor) => {
@@ -670,6 +679,7 @@ fn watch_pointer(state: Entity<TooltipState>) -> impl IntoElement {
         move |bounds, window, cx| {
             measured.update(cx, |state, cx| {
                 state.trigger = bounds;
+                state.trigger_visible = visible_part(bounds, window).is_some();
                 let moved = state.shown_at.is_some_and(|shown| shown != bounds.origin);
                 if moved && state.config.hide_on_scroll {
                     state.shown_at = None;

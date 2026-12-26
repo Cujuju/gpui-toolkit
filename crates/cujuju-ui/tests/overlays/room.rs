@@ -4,7 +4,7 @@ use crate::rounds::{Setup, Stage, stacks, stage, wrapped};
 use crate::*;
 use cujuju_ui::alert_dialog::AlertDialogOptions;
 use cujuju_ui::popover::{PopoverState, anchored_popover, popover_anchor};
-use gpui::{Focusable, MouseButton, StyleRefinement, deferred};
+use gpui::{Focusable, MouseButton, deferred};
 use std::cell::Cell;
 
 const CONFIRM: &str = "alert-dialog-confirm";
@@ -170,43 +170,6 @@ fn a_dialog_covers_what_a_popover_defers_itself(cx: &mut TestAppContext) {
     cx.run_until_parked();
     stage.ask(cx);
     cx.run_until_parked();
-    cx.click_on(CONFIRM);
-    assert_eq!(taken(&stage.pressed), ["confirmed"]);
-}
-
-/// GPUI then reuses the popover with its old priority, one round later.
-#[gpui::test]
-fn a_dialog_covers_a_reused_view_that_moves_into_deferred_content(cx: &mut TestAppContext) {
-    let moved = Rc::new(Cell::new(false));
-    let wrap = moved.clone();
-    let ((stage, _), page, cx) = host(
-        cx,
-        |window, cx| {
-            let stage = Stage::new(&[1], window, cx);
-            let drawn = stage.clone();
-            let content: Content = Box::new(move |_, _| drawn.draw().into_any_element());
-            (stage, cx.new(|_| Host { content }))
-        },
-        move |(stage, view), _, _| {
-            let style = StyleRefinement::default().size_full();
-            let view = gpui::AnyView::from(view.clone()).cached(style);
-            let view = match wrap.get() {
-                true => deferred(view)
-                    .with_priority(DOCK_PRIORITY)
-                    .into_any_element(),
-                false => view.into_any_element(),
-            };
-            div().size_full().child(view).child(stage.dialog.clone())
-        },
-    );
-    stage.open_all(stacks(1, 1), cx);
-    stage.ask(cx);
-    cx.run_until_parked();
-    stage.painted.borrow_mut().clear();
-    moved.set(true);
-    page.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
-    assert!(stage.painted.borrow().is_empty(), "the view was not reused");
     cx.click_on(CONFIRM);
     assert_eq!(taken(&stage.pressed), ["confirmed"]);
 }

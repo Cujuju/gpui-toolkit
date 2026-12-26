@@ -2,20 +2,24 @@
 
 use crate::{
     layer::{
-        Layer, LayerKind, Overlay, floating, mark_page, overlay_probe, watch_escape, watch_release,
+        Layer, LayerKind, Overlay, Page, floating, mark_page, overlay_probe, watch_escape,
+        watch_release,
     },
     theme::theme,
 };
 use gpui::{
-    Animation, AnimationExt, AnyWindowHandle, App, Context, Entity, FocusHandle, Focusable,
-    FontWeight, Keystroke, KeystrokeEvent, Point, Rgba, Role, ScrollHandle, SharedString,
-    Subscription, Task, WeakEntity, Window, black, div, prelude::*, px, rgb, white,
+    Animation, AnimationExt, AnyWindowHandle, App, ClickEvent, Context, Entity, FocusHandle,
+    Focusable, FontWeight, Keystroke, KeystrokeEvent, Point, Rgba, Role, ScrollHandle,
+    SharedString, Subscription, Task, WeakEntity, Window, black, div, prelude::*, px, rems, rgb,
+    white,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 const WIDTH: f32 = 420.;
 const WINDOW_MARGIN: f32 = 16.;
 const PADDING: f32 = 20.;
+/// In rems.
+const TITLE_LINE_HEIGHT: f32 = 1.625;
 const BUTTON_PADDING_X: f32 = 14.;
 const BUTTON_PADDING_Y: f32 = 7.;
 const BACKDROP_OPACITY: f32 = 0.45;
@@ -163,14 +167,15 @@ impl AlertDialog {
         }));
         subscriptions.push(watch_release(cx));
         let cancel = cx.focus_handle().tab_stop(true);
+        let confirm = cx.focus_handle().tab_stop(true);
         Self {
             layer: Layer::new(LayerKind::Modal, window, cx)
                 .with_first_focus(&cancel)
-                .with_scope(&scope),
+                .with_scopes(&[&scope, &cancel, &confirm]),
             options: AlertDialogOptions::new(""),
             scope: scope.clone(),
             cancel,
-            confirm: cx.focus_handle().tab_stop(true),
+            confirm,
             confirm_visible: Rc::default(),
             scroll: ScrollHandle::new(),
             pending: false,
@@ -227,6 +232,12 @@ impl AlertDialog {
         self.layer.is_in(window) && self.layer.owner().is_top()
     }
 
+    /// GPUI turns a key into a click on the focused button. A newer surface may cover the button,
+    /// which stops only the pointer.
+    fn takes_click(&self, click: &ClickEvent, window: &Window) -> bool {
+        !matches!(click, ClickEvent::Keyboard(_)) || self.is_in_front(window)
+    }
+
     /// Opens with focus on Cancel. Does nothing while already open.
     pub fn open(
         &mut self,
@@ -254,7 +265,7 @@ impl AlertDialog {
         self.session += 1;
         self.pending = false;
         self.layer.close(window, cx);
-        self.layer.restore_focus(&self.scope, window, cx);
+        self.layer.restore_focus(window, cx);
         // Host callbacks may own this dialog, so a closed one must not keep them.
         let options = std::mem::replace(&mut self.options, AlertDialogOptions::new(""));
         if let Some(on_close) = options.on_close {
@@ -479,7 +490,8 @@ impl Render for AlertDialog {
         self.follow_window(window, cx);
         self.layer.place_in_tree(None, window, cx);
         if !self.is_open() {
-            return overlay_probe(|_, window, cx| mark_page(window, cx)).into_any_element();
+            return overlay_probe(|_, window, cx| mark_page(Page::Dialog, window, cx))
+                .into_any_element();
         }
         let palette = theme(cx);
         let options = &self.options;
@@ -527,8 +539,10 @@ impl Render for AlertDialog {
                     .border_color(palette.border)
                     .bg(palette.surface_2)
                     .child(options.cancel_label.clone())
-                    .on_click(cx.listener(|dialog, _, window, cx| {
-                        dialog.request_close(window, cx);
+                    .on_click(cx.listener(|dialog, click, window, cx| {
+                        if dialog.takes_click(click, window) {
+                            dialog.request_close(window, cx);
+                        }
                     })),
             )
             .child(
@@ -540,13 +554,18 @@ impl Render for AlertDialog {
                     .child(probe)
                     .when(pending, |button| button.child(spinner(cx)))
                     .child(options.confirm_label.clone())
-                    .on_click(move |_, window, cx| Self::run_confirm(&this, window, cx)),
+                    .on_click(move |click, window, cx| {
+                        if this.read(cx).takes_click(click, window) {
+                            Self::run_confirm(&this, window, cx);
+                        }
+                    }),
             );
 
-        // Only the text scrolls, so the buttons stay in view.
+        // Only the text scrolls, so the buttons stay in view. In a window too low for both, the
+        // text keeps one line and the buttons are clipped, which disables Confirm.
         let text = div()
             .id("text")
-            .min_h_0()
+            .min_h(rems(TITLE_LINE_HEIGHT))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .flex()
@@ -556,6 +575,7 @@ impl Render for AlertDialog {
                 div()
                     .flex_none()
                     .text_base()
+                    .line_height(rems(TITLE_LINE_HEIGHT))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(options.title.clone()),
             )

@@ -476,7 +476,7 @@ impl ContextMenu {
         subscriptions.push(watch_release(cx));
         let focus = cx.focus_handle();
         Self {
-            layer: Layer::new(LayerKind::Panel, window, cx).with_scope(&focus),
+            layer: Layer::new(LayerKind::Panel, window, cx).with_scopes(&[&focus]),
             focus,
             options: ContextMenuOptions::new([]),
             position: Point::default(),
@@ -530,7 +530,7 @@ impl ContextMenu {
         self.levels.clear();
         self.timer = None;
         self.layer.close(window, cx);
-        self.layer.restore_focus(&self.focus, window, cx);
+        self.layer.restore_focus(window, cx);
         // Host callbacks may own this menu, so a closed one must not keep them.
         let options = std::mem::replace(&mut self.options, ContextMenuOptions::new([]));
         if let Some(on_close) = options.on_close {

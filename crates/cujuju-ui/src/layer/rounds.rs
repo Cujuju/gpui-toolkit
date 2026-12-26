@@ -7,6 +7,7 @@
 //! Newer surfaces wait for older ones, so that they land on top. Rounds are limited, so each
 //! surface has a deadline that leaves enough for what is nested in it and for newer dialogs. A
 //! dialog always waits until its deadline, so that it also lands on top of what other code queues.
+//! It waits one round more if a surface beneath it was placed just then, for what that one queues.
 //!
 //! What cannot be placed beneath a newer dialog, or in any round, is suspended: it stays open but
 //! hidden until there is room.
@@ -29,6 +30,25 @@ const GPUI_ROUNDS: usize = 10;
 const SPARE_ROUNDS: usize = 2;
 const LAST_ROUND: usize = GPUI_ROUNDS - SPARE_ROUNDS;
 
+/// Where counting from the page begins, which decides how far it can go on.
+#[derive(Clone, Copy)]
+pub(crate) enum Page {
+    /// In the root element of the window, so the count is exact.
+    Root,
+    /// Wherever a host renders a dialog. Other code may defer that place itself.
+    Dialog,
+}
+
+impl Page {
+    /// The last round to count while no surface is queued.
+    fn search(self) -> usize {
+        match self {
+            Page::Root => GPUI_ROUNDS,
+            Page::Dialog => LAST_ROUND,
+        }
+    }
+}
+
 /// More than the surfaces that one run opens, so a later round always has the higher priority.
 const ROUND_STRIDE: usize = 1 << (usize::BITS / 2);
 
@@ -39,12 +59,14 @@ const MARKER_PRIORITY: usize = 0;
 pub(super) struct Rounds {
     /// The round being placed, or 0 for the page itself.
     current: usize,
-    /// Held by the marker of the next round while it is queued.
+    /// Held by the marker of the next round while it is queued. Any other marker is void.
     next: Weak<()>,
-    /// Cloned by each queued part of a surface.
-    queued: Rc<()>,
-    /// Counting began on the page, so it is exact and goes on until surfaces are reached.
-    from_page: bool,
+    /// Counting began on the page and goes on until this round, or 0.
+    search: usize,
+    /// Counting has stopped, so the round of what comes now is unknown.
+    ended: bool,
+    /// Windows whose frame is to be checked for reused surfaces.
+    checks: Vec<WindowId>,
 }
 
 /// Where a surface is placed, as far as known from the last frame that placed it.
@@ -61,6 +83,8 @@ pub(super) struct Placement {
     rank: Cell<usize>,
     /// Hidden for want of a round. It still takes part, so that it returns when there is room.
     pub suspended: Cell<bool>,
+    /// Declared in this frame. GPUI may instead reuse the view around it.
+    declared_now: Cell<bool>,
 }
 
 impl Default for Placement {
@@ -72,6 +96,7 @@ impl Default for Placement {
             deadline: Cell::new(LAST_ROUND),
             rank: Cell::new(0),
             suspended: Cell::new(false),
+            declared_now: Cell::new(false),
         }
     }
 }
@@ -96,21 +121,67 @@ pub(super) fn priority(record: &Record, round: usize) -> usize {
 }
 
 /// Starts counting rounds from the page. Call while placing an element that no other code defers.
-pub(crate) fn mark_page(window: &mut Window, cx: &mut App) {
+pub(crate) fn mark_page(page: Page, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
-    let layers = cx.default_global::<Layers>();
-    if layers.rounds.current == 0 && layers.taking_part(id).next().is_some() {
-        layers.rounds.from_page = true;
-        mark_next(window, cx);
+    if cx
+        .default_global::<Layers>()
+        .taking_part(id)
+        .next()
+        .is_none()
+    {
+        return;
     }
+    check_reuse(window, cx);
+    let rounds = &mut cx.global_mut::<Layers>().rounds;
+    if rounds.current > 0 || rounds.search >= page.search() {
+        return;
+    }
+    rounds.search = page.search();
+    if let Page::Root = page {
+        // A count that began in a cached view would be reused along with it, and be lost.
+        rounds.next = Weak::new();
+    }
+    mark_next(window, cx);
+}
+
+/// Draws again without reuse if GPUI reused a surface in this frame. Its view may have moved to
+/// other rounds, but it keeps the priorities it had. This needs an element of ours in the frame.
+fn check_reuse(window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let checks = &mut cx.global_mut::<Layers>().rounds.checks;
+    if checks.contains(&id) {
+        return;
+    }
+    checks.push(id);
+    window.defer(cx, move |window, cx| {
+        let layers = cx.global_mut::<Layers>();
+        layers.rounds.checks.retain(|window| *window != id);
+        let (mut drawn, mut reused) = (0, false);
+        for (_, record) in layers.all_in(id) {
+            let declared = record.placement.declared_now.replace(false);
+            if record.drawn.get() {
+                drawn += 1;
+                reused |= !declared;
+            }
+        }
+        // A single surface has no other to be ordered against.
+        if reused && drawn > 1 {
+            window.refresh();
+        }
+    });
 }
 
 /// Called where a surface is declared. Returns the first round that can place it, if any is left.
-pub(super) fn declare(record: &Record, cx: &mut App) -> Option<usize> {
+pub(super) fn declare(record: &Record, window: &Window, cx: &mut App) -> Option<usize> {
+    record.placement.declared_now.set(true);
+    check_reuse(window, cx);
     let rounds = &mut cx.global_mut::<Layers>().rounds;
     let known = record.placement.declared.get();
     let marked = rounds.next.strong_count() > 0;
-    if rounds.current == 0 && !marked && !rounds.from_page {
+    if rounds.ended && !marked {
+        return None;
+    }
+    if rounds.current == 0 && !marked && rounds.search == 0 {
         // The first surface of this frame. Others count from the same round.
         rounds.current = known;
     }
@@ -128,12 +199,6 @@ pub(super) fn declare(record: &Record, cx: &mut App) -> Option<usize> {
         .step
         .set(first.saturating_sub(around).max(1));
     (first + usize::from(unsure) <= GPUI_ROUNDS).then_some(first)
-}
-
-/// Held by a queued part of a surface.
-pub(super) fn queue(window: &mut Window, cx: &mut App) -> Rc<()> {
-    mark_next(window, cx);
-    cx.global::<Layers>().rounds.queued.clone()
 }
 
 /// What to do with a surface whose turn has come in the round it was queued for.
@@ -156,22 +221,21 @@ pub(super) fn take_turn(
         return Turn::Suspend;
     }
     let placement = &record.placement;
+    let mut last = placement.deadline.get();
+    last += usize::from(cx.global::<Layers>().may_wait_longer(record, now));
     let miscounted = now != queued_for;
     if miscounted {
-        placement.declared.set(now - 1);
+        placement.declared.set(now.saturating_sub(1));
         refresh(window, cx);
     }
     let waits = miscounted
         || record.kind == LayerKind::Modal
         || cx.global::<Layers>().has_older_to_place(record, now);
-    if waits && now < placement.deadline.get() {
+    if waits && now < last {
         return Turn::Wait(now + 1);
     }
     placement.rank.set(priority(record, queued_for));
-    if placement.round.replace(now) != now && cx.global::<Layers>().has_nested(record) {
-        // Views inside it that GPUI reused still have the priorities of the old round.
-        refresh(window, cx);
-    }
+    placement.round.set(now);
     Turn::Place
 }
 
@@ -210,17 +274,40 @@ impl Layers {
             })
     }
 
-    /// Whether a newer dialog went into an earlier round. Placed now, this surface would take
-    /// its presses.
+    /// Whether a surface gets one of the spare rounds. What a surface queues itself lands one
+    /// round after it, so the front dialog avoids the round in which one beneath it was placed.
+    fn may_wait_longer(&self, record: &Record, now: usize) -> bool {
+        let order = record.order.get().unwrap_or_default();
+        let mut others = self.taking_part(record.window.get().window_id());
+        if record.kind != LayerKind::Modal {
+            // Newer than the dialog, so it follows.
+            return others.any(|(other, dialog)| {
+                other < order && dialog.kind == LayerKind::Modal && dialog.is_pending()
+            });
+        }
+        let (newer, older): (Vec<_>, Vec<_>) = others
+            .filter(|(other, _)| *other != order)
+            .partition(|(other, _)| *other > order);
+        let is_front = newer
+            .iter()
+            .all(|(_, other)| other.kind != LayerKind::Modal);
+        let placed_now = |older: &Record| older.placement.round.get() == now && !older.is_pending();
+        is_front && older.iter().any(|(_, older)| placed_now(older))
+    }
+
+    /// Whether a newer dialog went into an earlier round, or waits only for what surfaces beneath
+    /// it queue. Placed now, this surface would take its presses.
     fn is_dialog_placed_above(&self, record: &Rc<Record>, now: usize) -> bool {
         let order = record.order.get().unwrap_or_default();
         self.open_in(record.window.get().window_id())
             .any(|(other, dialog)| {
-                let round = dialog.placement.round.get();
+                let is_above = match dialog.is_pending() {
+                    true => now > dialog.placement.deadline.get(),
+                    false => (1..now).contains(&dialog.placement.round.get()),
+                };
                 dialog.kind == LayerKind::Modal
                     && other > order
-                    && !dialog.is_pending()
-                    && (1..now).contains(&round)
+                    && is_above
                     && !record.is_inside(&dialog)
             })
     }
@@ -231,9 +318,26 @@ impl Layers {
             .filter(|(_, record)| !record.is_hidden() || record.placement.suspended.get())
     }
 
-    fn has_nested(&self, record: &Rc<Record>) -> bool {
-        self.open_in(record.window.get().window_id())
-            .any(|(_, other)| other.is_inside(record))
+    /// Whether to count the round after this one.
+    fn goes_on(&self, window: WindowId) -> bool {
+        let now = self.rounds.current;
+        // Surfaces inside content that other code defers come in later rounds.
+        if now < self.rounds.search {
+            return true;
+        }
+        if now < LAST_ROUND {
+            // A dialog queues each marker it waits for. This one may be in a cached view, where
+            // GPUI would reuse all that follow it, also after the view has moved.
+            return self
+                .all_in(window)
+                .any(|(_, record)| record.is_pending() && record.kind != LayerKind::Modal);
+        }
+        // The last rounds are counted only for what is known to need them.
+        let waiting =
+            |record: &Rc<Record>| record.is_pending() && !self.is_dialog_placed_above(record, now);
+        self.taking_part(window)
+            .filter_map(|(_, record)| record.outer.borrow().upgrade())
+            .any(|outer| waiting(&outer))
     }
 
     /// Gives each open surface the last round that leaves enough for what must follow it.
@@ -278,7 +382,7 @@ impl Layers {
 }
 
 /// Queues the marker that counts the next round, unless it is queued already.
-fn mark_next(window: &mut Window, cx: &mut App) {
+pub(super) fn mark_next(window: &mut Window, cx: &mut App) {
     let rounds = &mut cx.global_mut::<Layers>().rounds;
     if rounds.next.strong_count() > 0 || rounds.current >= GPUI_ROUNDS {
         return;
@@ -323,15 +427,24 @@ impl Element for Marker {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.0 = None;
+        let id = window.window_handle().window_id();
+        let token = self.0.take();
         let layers = cx.global_mut::<Layers>();
+        let next = layers.rounds.next.upgrade();
+        if !token
+            .zip(next)
+            .is_some_and(|(token, next)| Rc::ptr_eq(&token, &next))
+        {
+            return;
+        }
+        layers.rounds.next = Weak::new();
         layers.rounds.current += 1;
-        layers.set_deadlines(window.window_handle().window_id());
-        // Other code may have declared surfaces before this ran, which the next marker finds.
-        let queued = Rc::strong_count(&layers.rounds.queued) > 1;
-        // Surfaces inside content that other code defers come in later rounds.
-        let searching = layers.rounds.from_page && layers.rounds.current < LAST_ROUND;
-        if queued || searching {
+        layers.set_deadlines(id);
+        let goes_on = layers.goes_on(id);
+        let waiting = layers.all_in(id).any(|(_, record)| record.is_pending());
+        let rounds = &mut layers.rounds;
+        rounds.ended = !goes_on && (rounds.current >= LAST_ROUND || rounds.search > 0 && !waiting);
+        if goes_on {
             mark_next(window, cx);
         }
     }
@@ -349,6 +462,7 @@ impl Element for Marker {
         // Every element is placed before the first is painted, so the next frame starts here.
         let rounds = &mut cx.global_mut::<Layers>().rounds;
         rounds.current = 0;
-        rounds.from_page = false;
+        rounds.search = 0;
+        rounds.ended = false;
     }
 }
