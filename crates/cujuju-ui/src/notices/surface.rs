@@ -81,8 +81,8 @@ impl NoticeCenter {
         }
     }
 
-    /// Forgets the window once its painted listeners are gone. An inline center then waits for the
-    /// pointer to move. A popup is new, so the pointer position it starts with is current.
+    /// Forgets the window once its painted listeners are gone. An inline center then waits for
+    /// the pointer to move. A new popup trusts the pointer position it starts with.
     fn mount(&mut self, id: WindowId, native: bool, cx: &mut Context<Self>) -> Entity<()> {
         if let Some(painted) = self.mounts.get(&id).and_then(|m| m.painted.upgrade()) {
             return painted;
@@ -163,7 +163,7 @@ impl NoticeCenter {
 
     /// Reads the hit test instead of `on_hover`, which misses the pointer leaving the window.
     fn track_hover(
-        &mut self,
+        &self,
         panel: Panel,
         hitbox: Hitbox,
         native: bool,
@@ -172,21 +172,19 @@ impl NoticeCenter {
     ) {
         let handle = w.window_handle();
         let hover = (panel, handle, native);
-        let over = self.pointer_over(w) && hitbox.should_handle_scroll(w);
-        if over != self.hovered.contains(&hover) {
-            let weak = cx.weak_entity();
-            cx.defer(move |cx| {
-                weak.update(cx, |s, cx| s.hover(hover, over, cx)).ok();
-            });
-        }
         let weak = cx.weak_entity();
+        let read = move |w: &mut Window, cx: &mut App| {
+            weak.update(cx, |s, cx| {
+                let over = s.pointer_over(w) && hitbox.is_hovered_at(w.mouse_position(), w);
+                s.hover(hover, over, cx);
+            })
+            .ok();
+        };
+        // The hit test covers this panel only once the frame is drawn.
+        w.defer(cx, read.clone());
         w.on_mouse_event(move |_: &MouseMoveEvent, phase, w, cx| {
             if phase.capture() {
-                weak.update(cx, |s, cx| {
-                    let over = s.pointer_over(w) && hitbox.should_handle_scroll(w);
-                    s.hover(hover, over, cx);
-                })
-                .ok();
+                read(w, cx);
             }
         });
     }

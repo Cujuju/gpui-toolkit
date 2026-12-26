@@ -642,3 +642,37 @@ fn a_fade_cut_short_is_not_painted_again(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(paints.get(), before);
 }
+
+struct Covered(Entity<NoticeCenter>, bool);
+
+impl Render for Covered {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // Notices are deferred at priority 1.
+        let cover =
+            gpui::deferred(div().absolute().inset_0().block_mouse_except_scroll()).with_priority(2);
+        div()
+            .relative()
+            .size_full()
+            .child(self.0.clone())
+            .when(self.1, |d| d.child(cover))
+    }
+}
+
+#[gpui::test]
+fn a_card_under_an_overlay_does_not_pause(cx: &mut TestAppContext) {
+    let (host, cx) = cx.add_window_view(|_, cx| Covered(cx.new(NoticeCenter::new), false));
+    let center = host.read_with(cx, |h, _| h.0.clone());
+    let card = hover_card(&center, cx);
+    let paused = |cx: &mut VisualTestContext| center.read_with(cx, |s, _| s.queue.paused());
+    assert!(paused(cx));
+    for (covered, expected) in [(true, false), (false, true)] {
+        host.update(cx, |h, cx| {
+            h.1 = covered;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(paused(cx), expected, "after the overlay changed");
+        cx.simulate_mouse_move(card, None, Modifiers::none());
+        assert_eq!(paused(cx), expected, "after the pointer moved");
+    }
+}
