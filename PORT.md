@@ -156,7 +156,9 @@ folder, so existing files stay untouched.
 Known limits: a process running as the user can change files between the last check and the rename or
 launch. A crash between the two renames leaves the old app in its `.old.*` folder. On Windows a
 manual reinstall that closes the app can be followed by an older staged installer. Run one promotion
-at a time. A rebuilt file with an uploaded name needs a new version or a manual delete.
+at a time. A rebuilt file with an uploaded name needs a new version or a manual delete. On macOS the
+helper always starts a new copy, because LaunchServices can still pick the one that just quit. An app
+that allows only one copy must check for another when it starts.
 
 GPUI has no Windows headless renderer, so capture draws with GPUI's D3D11 renderer into a hidden
 window.

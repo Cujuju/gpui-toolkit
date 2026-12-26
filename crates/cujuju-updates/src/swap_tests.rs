@@ -54,12 +54,12 @@ fn quit(mut app: Child) {
 const LINUX: [&str; 2] = ["linux", ""];
 const DARWIN: [&str; 2] = ["darwin", "Contents/MacOS/App"];
 
-/// Relaunches with a flag. A stand-in for macOS `open` records its target, so nothing really opens.
+/// Relaunches without flags. A stand-in for macOS `open` records its arguments and opens nothing.
 fn script(pid: u32, target: &Path, staged: &Path, kind: [&str; 2]) -> Command {
     let tools = target.parent().unwrap().join("tools");
     fs::create_dir_all(&tools).unwrap();
     let open = tools.join("open");
-    let record = "#!/bin/sh\necho \"opened $1\" > \"$(dirname \"$0\")/launched\"\n";
+    let record = "#!/bin/sh\necho \"$(printf '[%s]' \"$@\")\" > \"$(dirname \"$0\")/launched\"\n";
     fs::write(&open, record).unwrap();
     set_mode(&open, EXECUTABLE_MODE).unwrap();
     let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
@@ -76,16 +76,21 @@ fn script(pid: u32, target: &Path, staged: &Path, kind: [&str; 2]) -> Command {
         .args(["-c", SWAP_SCRIPT, SHELL, &pid.to_string()])
         .args([target, staged])
         .args(kind)
-        .args([&inode.to_string(), &contents, RELAUNCH, "flag"])
+        .args([&inode.to_string(), &contents, RELAUNCH])
         .stdin(held.map_or_else(Stdio::null, Stdio::from))
         .env("PATH", path);
     command
 }
 
 fn run_script(target: &Path, staged: &Path, kind: [&str; 2]) -> ExitStatus {
+    run_with_flags(target, staged, kind, &[])
+}
+
+fn run_with_flags(target: &Path, staged: &Path, kind: [&str; 2], flags: &[&str]) -> ExitStatus {
     let mut exited = Command::new("true").spawn().unwrap();
     exited.wait().unwrap();
-    script(exited.id(), target, staged, kind).status().unwrap()
+    let mut script = script(exited.id(), target, staged, kind);
+    script.args(flags).status().unwrap()
 }
 
 /// A program that leaves `launched` in the tools folder when it runs.
@@ -138,7 +143,13 @@ fn files_next_to_the_app_survive_the_swap() {
 
 #[test]
 fn bundles_and_links_to_them_are_replaced_and_relaunched() {
-    for linked in [false, true] {
+    let flags = ["--profile", "an owner's"];
+    let cases = [
+        (false, &[][..], ""),
+        (false, &flags, "[--args][--profile][an owner's]"),
+        (true, &[], ""),
+    ];
+    for (linked, flags, passed) in cases {
         let dir = tempfile::tempdir().unwrap();
         let path = |name: &str| dir.path().join(name);
         mac_bundle(&path("Real.app"), dir.path(), "1");
@@ -148,13 +159,13 @@ fn bundles_and_links_to_them_are_replaced_and_relaunched() {
         } else {
             fs::rename(path("Real.app"), path("App.app")).unwrap();
         }
-        assert!(run_script(&path("App.app"), &path("New.app"), DARWIN).success());
+        assert!(run_with_flags(&path("App.app"), &path("New.app"), DARWIN, flags).success());
         let version = |app: &str| fs::read_to_string(path(app).join("Contents/Info.plist"));
         assert_eq!(version("App.app").unwrap(), "2");
         assert!(!path("App.app").is_symlink());
         assert_eq!(version("Real.app").ok().as_deref(), linked.then_some("1"));
         assert_nothing_set_aside(dir.path());
-        let opened = format!("opened {}\n", path("App.app").display());
+        let opened = format!("[-n][{}]{passed}\n", path("App.app").display());
         assert_eq!(wait_for(&path("tools/launched")), opened);
     }
 }

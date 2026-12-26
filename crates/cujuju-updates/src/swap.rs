@@ -75,7 +75,11 @@ fi
 [ -n "$relaunch" ] || exit 0
 exec </dev/null
 case $platform in
-darwin) if [ $# -gt 0 ]; then open "$target" --args "$@"; else open "$target"; fi ;;
+darwin)
+    # Without -n, open may activate the app that just quit and start nothing.
+    [ $# -eq 0 ] || set -- --args "$@"
+    open -n "$target" "$@"
+    ;;
 linux) nohup "$target" "$@" >/dev/null 2>&1 & ;;
 esac
 "#;
