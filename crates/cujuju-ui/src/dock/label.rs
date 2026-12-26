@@ -108,6 +108,7 @@ fn paint(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Glyph {
+    ChevronLeft,
     ChevronRight,
     ChevronDown,
     Close,
@@ -123,6 +124,7 @@ impl Glyph {
         const FILL: &str = r#"fill="black" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round""#;
         const PIN: &str = "M5.5 2h5M6.5 2v5L4 9.5v1h8v-1L9.5 7V2M8 10.5V14.5";
         match self {
+            Self::ChevronLeft => ("M10 3.5 5.5 8 10 12.5", STROKE),
             Self::ChevronRight => ("M6 3.5 10.5 8 6 12.5", STROKE),
             Self::ChevronDown => ("M3.5 6 8 10.5 12.5 6", STROKE),
             Self::Close => ("M4 4l8 8M12 4l-8 8", STROKE),

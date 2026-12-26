@@ -5,6 +5,7 @@ use super::metrics::{OPEN_DURATION, RADIUS, Surfaces};
 use super::parts::{Bar, bar_group};
 use super::pointer::Lane;
 use super::view::{Dock, Spot};
+use crate::controls::{TextDirection, row};
 use crate::theme::theme;
 use cujuju_workspace::dock::{DockMode, FlexBasis, MemberFlex};
 use gpui::{
@@ -150,16 +151,17 @@ impl Dock {
         let open = self.state.is_open(id);
         let chevron = if open {
             Glyph::ChevronDown
+        } else if TextDirection::is_rtl(cx) {
+            Glyph::ChevronLeft
         } else {
             Glyph::ChevronRight
         };
         let selector = format!("activator-{id}");
-        let activator = div()
+        let activator = row(TextDirection::is_rtl(cx))
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector)
             .role(Role::Button)
             .aria_expanded(open)
-            .flex()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -173,12 +175,11 @@ impl Dock {
             .children(self.badge(id, cx));
         let activator = self.activate_with(activator, id, Click::Toggle, Lane::Activators, cx);
         let name = SharedString::from(format!("header-{id}"));
-        let header = div()
+        let header = row(TextDirection::is_rtl(cx))
             .id(name.clone())
             .debug_selector(move || name.to_string())
             .relative()
             .group(bar_group(id))
-            .flex()
             .flex_none()
             .items_center()
             .w_full()
@@ -201,10 +202,9 @@ impl Dock {
     pub(super) fn leaf_bar(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (theme, metrics) = (theme(cx), self.metrics());
         let selector = format!("bar-{id}");
-        div()
+        row(TextDirection::is_rtl(cx))
             .debug_selector(move || selector)
             .group(bar_group(id))
-            .flex()
             .flex_none()
             .items_center()
             .w(relative(1.))

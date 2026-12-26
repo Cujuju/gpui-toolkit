@@ -2,6 +2,7 @@
 use super::metrics::{CRUMB_MAX_WIDTH, RADIUS, Surfaces};
 use super::parts::hint;
 use super::view::Dock;
+use crate::controls::{TextDirection, row};
 use crate::theme::theme;
 use cujuju_workspace::dock::{CrumbRun, elide_crumbs};
 use gpui::{
@@ -29,7 +30,8 @@ enum Stop {
     Hidden,
 }
 
-/// Shows where the user is and closes the columns after a chosen step.
+/// Shows where the user is and closes the columns after a chosen step. The path runs in the
+/// host's [`TextDirection`], left to right by default. A directional separator is the host's to flip.
 pub struct DockBreadcrumbs {
     dock: Entity<Dock>,
     path: Vec<String>,
@@ -136,9 +138,14 @@ impl DockBreadcrumbs {
         };
         // A path has real ends, so movement stops there.
         let last = stops.len() - 1;
+        let (forward, back) = if TextDirection::is_rtl(cx) {
+            ("left", "right")
+        } else {
+            ("right", "left")
+        };
         let to = match event.keystroke.key.as_str() {
-            "right" => (at + 1).min(last),
-            "left" => at.saturating_sub(1),
+            key if key == forward => (at + 1).min(last),
+            key if key == back => at.saturating_sub(1),
             "home" => 0,
             "end" => last,
             _ => return,
@@ -291,12 +298,11 @@ impl Render for DockBreadcrumbs {
                 }
             });
         }
-        div()
+        row(TextDirection::is_rtl(cx))
             .id("breadcrumbs")
             .debug_selector(|| "breadcrumbs".into())
             .role(Role::Navigation)
             .aria_label(self.label.clone())
-            .flex()
             .flex_none()
             .items_center()
             .w_full()

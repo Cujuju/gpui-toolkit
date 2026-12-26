@@ -1,10 +1,11 @@
 //! A horizontal dock: open panels as columns beside the rail.
 use super::activator::Click;
 use super::metrics::{COLUMN_WIDTH, RADIUS, Surfaces};
-use super::parts::{Bar, bar_group};
+use super::parts::{Bar, bar_group, reading_pad};
 use super::pointer::Lane;
 use super::stack::flexed;
 use super::view::{Dock, Spot};
+use crate::controls::{TextDirection, row};
 use crate::theme::theme;
 use cujuju_workspace::dock::{DockMode, FlexBasis, RailSide};
 use gpui::{
@@ -117,13 +118,12 @@ impl Dock {
     ) -> Stateful<Div> {
         let (theme, metrics) = (theme(cx), self.metrics());
         let selector = format!("title-{id}");
-        let title = div()
+        let title = row(TextDirection::is_rtl(cx))
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector)
             .role(Role::Button)
             .aria_expanded(true)
             .aria_label(self.spoken_label(id))
-            .flex()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -151,18 +151,16 @@ impl Dock {
                 }))
         };
         let name = SharedString::from(format!("bar-{id}"));
-        let bar = div()
+        let bar = row(TextDirection::is_rtl(cx));
+        let bar = reading_pad(bar, metrics.header_pad, metrics.small_gap, cx)
             .id(name.clone())
             .debug_selector(move || name.to_string())
             .relative()
             .group(bar_group(id))
-            .flex()
             .flex_none()
             .items_center()
             .w_full()
             .h(metrics.header)
-            .pl(metrics.header_pad)
-            .pr(metrics.small_gap)
             .gap(metrics.gap)
             .bg(Surfaces::of(theme).open)
             .border_b_1()
