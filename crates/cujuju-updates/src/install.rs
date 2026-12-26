@@ -2,6 +2,7 @@
 use crate::{
     Error, Result,
     error::bail,
+    index::IndexEntry,
     launch::Launcher,
     manifest::UpdatePlatform,
     options::Host,
@@ -20,6 +21,7 @@ pub const WINDOWS_SEED_NAME: &str = "update-seed.bin";
 /// macOS runs a downloaded app it hasn't moved from here: a read-only copy that can't be replaced.
 const TRANSLOCATED: &str = "/AppTranslocation/";
 const BUNDLE_EXECUTABLES: &str = ".app/Contents/MacOS/";
+const BUNDLE_VERSION_KEY: &str = "<key>CFBundleShortVersionString</key>";
 /// `--updated` keeps the install folder.
 const NSIS_SILENT: [&str; 2] = ["--updated", "/S"];
 /// Starts the app after a silent install.
@@ -29,16 +31,15 @@ const ELEVATION_REQUIRED: i32 = 740;
 /// Owner rwx, others rx: an AppImage must be executable.
 const EXECUTABLE_MODE: u32 = 0o755;
 const SHELL: &str = "/bin/sh";
-/// Waits for the app to exit, then swaps. The old app is set aside first and restored on failure.
+/// Waits for the app to exit, then swaps. The old app is set aside in a new folder next to it,
+/// which can't collide with the user's files, and restored on failure.
 /// Arguments: pid, target, staged, relaunch platform or empty, then relaunch flags.
 const SWAP_SCRIPT: &str = r#"pid=$1 target=$2 staged=$3 relaunch=$4
 shift 4
-old=$target.old
 while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
-rm -rf "$old"
-if [ -e "$old" ]; then exit 1; fi
-mv "$target" "$old" || exit 1
-if mv "$staged" "$target"; then rm -rf "$old"; else mv "$old" "$target"; fi
+aside=$(mktemp -d "$target.old.XXXXXX") || exit 1
+if ! mv "$target" "$aside/app"; then rmdir "$aside"; exit 1; fi
+if mv "$staged" "$target"; then rm -rf "$aside"; else mv "$aside/app" "$target" && rmdir "$aside"; fi
 case $relaunch in
 darwin) if [ $# -gt 0 ]; then open "$target" --args "$@"; else open "$target"; fi ;;
 linux) nohup "$target" "$@" >/dev/null 2>&1 & ;;
@@ -126,13 +127,19 @@ pub(crate) struct StagedUpdate {
 /// Checks a rebuilt bundle, or prepares an executable update file.
 pub(crate) fn stage(
     target: &InstallTarget,
-    rebuilt: RebuiltUpdate,
+    mut rebuilt: RebuiltUpdate,
     version: &str,
     exe: &Path,
 ) -> Result<StagedUpdate> {
     if let InstallTarget::Swap { platform, path } = target {
         if *platform == UpdatePlatform::Linux {
             set_mode(&rebuilt.path, EXECUTABLE_MODE)?;
+            // The recheck before launch expects the mode set here.
+            for entry in &mut rebuilt.entries {
+                if let IndexEntry::File { mode, .. } = entry {
+                    *mode = EXECUTABLE_MODE;
+                }
+            }
         } else {
             check_bundle(&rebuilt.path, path, version, exe)?;
         }
@@ -160,9 +167,14 @@ fn check_bundle(bundle: &Path, installed: &Path, version: &str, exe: &Path) -> R
     Ok(())
 }
 
+/// Reads XML plists, which packagers write. Every mention of the key must agree, so a nested or
+/// commented one can't vouch for another version.
 pub(crate) fn plist_names_version(contents: &Path, version: &str) -> bool {
-    fs::read_to_string(contents.join("Info.plist"))
-        .is_ok_and(|plist| plist.contains(&format!("<string>{version}</string>")))
+    let value = format!("<string>{version}</string>");
+    fs::read_to_string(contents.join("Info.plist")).is_ok_and(|plist| {
+        let mut values = plist.split(BUNDLE_VERSION_KEY).skip(1).peekable();
+        values.peek().is_some() && values.all(|rest| rest.trim_start().starts_with(&value))
+    })
 }
 
 /// Starts applying `update` while the app identified by `pid` is quitting.
@@ -173,15 +185,10 @@ pub(crate) fn apply(
     launcher: &dyn Launcher,
 ) -> Result<()> {
     let staged = &update.rebuilt.path;
-    let bundle = matches!(
-        update.target,
-        InstallTarget::Swap {
-            platform: UpdatePlatform::Darwin,
-            ..
-        }
-    );
+    // Installers run through the OS loader. Swapped apps must keep their permissions.
+    let check_modes = matches!(update.target, InstallTarget::Swap { .. });
     // Every launch rechecks, including the elevated retry after a prompt-sized delay.
-    let verify = || verify_staged(staged, &update.rebuilt.entries, bundle);
+    let verify = || verify_staged(staged, &update.rebuilt.entries, check_modes);
     verify()?;
     match &update.target {
         InstallTarget::Installer => {

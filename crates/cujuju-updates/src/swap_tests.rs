@@ -28,6 +28,20 @@ fn wait_for(marker: &Path) -> String {
     }
 }
 
+fn names(dir: &Path) -> Vec<String> {
+    let entries = fs::read_dir(dir).unwrap();
+    let mut names: Vec<_> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn assert_nothing_set_aside(dir: &Path) {
+    assert!(!names(dir).iter().any(|name| name.contains(".old")));
+}
+
 /// Stands in for the quitting app.
 fn running_app() -> Child {
     Command::new("sleep").arg("60").spawn().unwrap()
@@ -57,19 +71,21 @@ fn an_app_that_cannot_be_set_aside_stays_untouched() {
     let missing = dir.path().join("missing");
     assert!(!run_script(&missing, &staged).success());
     assert_eq!(fs::read_to_string(&staged).unwrap(), "new");
+    assert_eq!(names(dir.path()), ["staged"]);
 }
 
 #[test]
-fn a_leftover_old_copy_is_cleared_before_the_swap() {
+fn files_next_to_the_app_survive_the_swap() {
     let dir = tempfile::tempdir().unwrap();
     let path = |name: &str| dir.path().join(name);
     fs::write(path("App"), "1").unwrap();
     fs::write(path("New"), "2").unwrap();
     fs::create_dir(path("App.old")).unwrap();
-    fs::write(path("App.old").join("stale"), "0").unwrap();
+    fs::write(path("App.old").join("theirs"), "0").unwrap();
     assert!(run_script(&path("App"), &path("New")).success());
     assert_eq!(fs::read_to_string(path("App")).unwrap(), "2");
-    assert!(!path("App.old").exists());
+    assert!(path("App.old").join("theirs").exists());
+    assert_eq!(names(dir.path()), ["App", "App.old"]);
 }
 
 #[cfg(target_os = "linux")]
@@ -114,7 +130,7 @@ fn swap_app_image(lose_staged: bool, expected: &str) {
     assert_eq!(wait_for(&marker), format!("{expected} {flag}\n"));
     assert_eq!(fs::read_to_string(&installed).unwrap(), app_image(expected));
     assert!(!path.exists());
-    assert!(!dir.path().join("App.AppImage.old").exists());
+    assert_nothing_set_aside(dir.path());
 }
 
 #[cfg(target_os = "linux")]
@@ -191,7 +207,7 @@ fn swap_bundle(lose_staged: bool, expected: &str) {
     assert_eq!(wait_for(&marker), launched);
     assert!(plist_names_version(&contents, expected));
     assert!(!path.exists());
-    assert!(!root.join("Applications/App.app.old").exists());
+    assert_nothing_set_aside(&root.join("Applications"));
 }
 
 #[cfg(target_os = "macos")]

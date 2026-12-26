@@ -1,5 +1,5 @@
 use super::*;
-use crate::{hash, index::IndexEntry, release::build_index};
+use crate::{fixtures::plist, hash, index::IndexEntry, release::build_index};
 use std::{io, sync::Mutex};
 use tempfile::TempDir;
 
@@ -234,11 +234,7 @@ fn bundle(version: &str) -> (TempDir, RebuiltUpdate) {
     let contents = path.join("Contents");
     fs::create_dir_all(contents.join("MacOS")).unwrap();
     fs::write(contents.join("MacOS").join("App"), "#!/bin/sh\n").unwrap();
-    fs::write(
-        contents.join("Info.plist"),
-        format!("<string>{version}</string>"),
-    )
-    .unwrap();
+    fs::write(contents.join("Info.plist"), plist(version)).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink("MacOS/App", contents.join("current")).unwrap();
     let index = build_index(&path, UpdatePlatform::Darwin, "arm64", dir.path()).unwrap();
@@ -275,6 +271,42 @@ fn bundles_must_match_the_installed_name_executable_and_version() {
         let error = check(target, exe, version).unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
+}
+
+#[test]
+fn only_the_bundle_version_key_names_the_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let names = |text: &str| {
+        fs::write(dir.path().join("Info.plist"), text).unwrap();
+        plist_names_version(dir.path(), "1.2")
+    };
+    assert!(names(&plist("1.2")));
+    assert!(!names("<string>1.2</string>"));
+    let minimum = "<key>LSMinimumSystemVersion</key><string>1.2</string>";
+    assert!(!names(&(plist("1.1") + minimum)));
+    assert!(!names(&(plist("1.2") + &plist("1.1"))));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_app_image_that_lost_its_permission_never_replaces_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("New.AppImage");
+    fs::write(&path, "image").unwrap();
+    set_mode(&path, 0o644).unwrap();
+    let index = build_index(&path, UpdatePlatform::Linux, "x64", dir.path()).unwrap();
+    let entries = index.entries;
+    let target = InstallTarget::Swap {
+        platform: UpdatePlatform::Linux,
+        path: dir.path().join("App.AppImage"),
+    };
+    let rebuilt = RebuiltUpdate { path, entries };
+    let update = stage(&target, rebuilt, "1.2.3", Path::new("/app")).unwrap();
+    let launcher = FakeLauncher::default();
+    apply(&update, None, PID, &launcher).unwrap();
+    set_mode(&update.rebuilt.path, 0o644).unwrap();
+    apply(&update, None, PID, &launcher).unwrap_err();
+    assert_eq!(launcher.count(), 1);
 }
 
 #[test]

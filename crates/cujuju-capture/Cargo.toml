@@ -13,6 +13,9 @@ gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 image.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform_apple.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 gpui_renderer_d3d11 = { workspace = true, features = ["test-support"] }
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

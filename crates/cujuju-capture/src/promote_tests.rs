@@ -83,6 +83,10 @@ fn only_a_real_promotion_runs_and_bad_arguments_are_refused() {
         &["promote", "--dry-run"],
         &["promote", "1.2.3", "--dryrun"],
         &["promote", "1.2.3", "1.2.4"],
+        &["promote", "v"],
+        &["promote", "1..2"],
+        &["promote", "1.2.3-beta"],
+        &["promote", "v", "--dry-run"],
     ] {
         let error = fake.run(args).unwrap_err().to_string();
         assert!(error.contains("usage"), "{error}");

@@ -14,6 +14,7 @@ ed25519-dalek = { version = "3", features = ["pem"] }
 getrandom = "0.4"
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
+gpui_platform_apple = { version = "0.3.0", features = ["font-kit"] }
 gpui_renderer_d3d11 = "0.3.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }

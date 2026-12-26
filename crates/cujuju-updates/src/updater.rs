@@ -81,11 +81,21 @@ impl Staged {
     }
 }
 
+/// What follows one channel's check.
+enum Next {
+    Done,
+    /// The channel changed, which makes the answer stale.
+    CheckAgain,
+    /// `busy` stays set for the download.
+    Download(Box<FoundUpdate>, UpdateChannel),
+}
+
 struct State {
     status: UpdateStatus,
     listeners: Vec<Sender<UpdaterEvent>>,
     found: Option<FoundUpdate>,
     staged: Option<Staged>,
+    /// Claimed by one check or download, from its first request through its cleanup.
     busy: bool,
     quitting: bool,
     /// Whether to relaunch, once an install at quit was requested.
@@ -101,6 +111,20 @@ impl State {
     fn set(&mut self, status: UpdateStatus) {
         self.status = status.clone();
         self.emit(UpdaterEvent::Status(status));
+    }
+    /// Shows a found update, unless an automatic download quietly replaces a ready one.
+    fn offer(&mut self, found: &FoundUpdate, scheduled: bool, automatic: bool) {
+        let version = found.release.version.as_str().to_owned();
+        if self.staged.is_none() || !automatic {
+            self.set(UpdateStatus::Available {
+                version: version.clone(),
+                nightly: found.release.prerelease,
+            });
+        }
+        if scheduled && self.announced.as_ref() != Some(&version) {
+            self.announced = Some(version.clone());
+            self.emit(UpdaterEvent::Found { version });
+        }
     }
     /// Falls back to the staged update when there is one.
     fn settle(&mut self, otherwise: UpdateStatus) {
@@ -208,23 +232,23 @@ impl Updater {
 
     fn run_check(&self, scheduled: bool) {
         let Some(ready) = &self.0.ready else { return };
-        // A channel switched during a check makes its answer stale.
-        while let Some(current) = self.check_channel(ready) {
-            if current {
-                self.finish_check(scheduled);
-                return;
+        loop {
+            match self.check_channel(ready, scheduled) {
+                Next::Done => return,
+                Next::CheckAgain => {}
+                Next::Download(found, channel) => return self.fetch(ready, *found, channel),
             }
         }
     }
 
-    /// Records the current channel's result. False when the channel changed meanwhile, None when
-    /// another operation or a quit takes precedence.
-    fn check_channel(&self, ready: &Ready) -> Option<bool> {
+    /// Records the current channel's result. An automatic download inherits this check's claim,
+    /// so no other operation can replace what it found.
+    fn check_channel(&self, ready: &Ready, scheduled: bool) -> Next {
         let channel = self.channel();
         let current = {
             let mut state = self.state();
             if state.busy || state.quitting {
-                return None;
+                return Next::Done;
             }
             if state
                 .staged
@@ -253,50 +277,38 @@ impl Updater {
             context: &options.signature_context,
         }
         .find(&current);
+        let automatic = matches!(found, Ok(Some(_))) && (options.auto_download)();
         let same_channel = self.channel() == channel;
         let mut state = self.state();
         state.busy = false;
         if state.quitting {
-            return None;
+            return Next::Done;
         }
-        if same_channel {
-            match found {
-                Ok(Some(found)) => state.found = Some(found),
-                Ok(None) => state.settle(UpdateStatus::UpToDate {
-                    checked_at: SystemTime::now(),
-                }),
-                Err(error) => state.settle(failure(&error)),
+        if !same_channel {
+            return Next::CheckAgain;
+        }
+        match found {
+            Ok(Some(found)) => {
+                state.offer(&found, scheduled, automatic);
+                if automatic {
+                    state.busy = true;
+                    return Next::Download(Box::new(found), channel);
+                }
+                state.found = Some(found);
             }
+            Ok(None) => state.settle(UpdateStatus::UpToDate {
+                checked_at: SystemTime::now(),
+            }),
+            Err(error) => state.settle(failure(&error)),
         }
-        Some(same_channel)
-    }
-
-    fn finish_check(&self, scheduled: bool) {
-        let automatic = (self.0.options.auto_download)();
-        {
-            let mut state = self.state();
-            let Some(found) = &state.found else { return };
-            let version = found.release.version.as_str().to_owned();
-            let nightly = found.release.prerelease;
-            if state.staged.is_none() || !automatic {
-                let version = version.clone();
-                state.set(UpdateStatus::Available { version, nightly });
-            }
-            if scheduled && state.announced.as_ref() != Some(&version) {
-                state.announced = Some(version.clone());
-                state.emit(UpdaterEvent::Found { version });
-            }
-        }
-        if automatic {
-            self.download();
-        }
+        Next::Done
     }
 
     /// Downloads, verifies and stages the update that the last check found.
     pub fn download(&self) {
         let Some(ready) = &self.0.ready else { return };
         let channel = self.channel();
-        let (found, previous, background) = {
+        let found = {
             let mut state = self.state();
             if state.busy || state.quitting {
                 return;
@@ -304,14 +316,23 @@ impl Updater {
             let Some(found) = state.found.take() else {
                 return;
             };
-            if channel == UpdateChannel::Stable && found.release.prerelease {
-                drop(state);
-                return self.check();
-            }
-            state.busy = true;
+            state.busy = channel == UpdateChannel::Nightly || !found.release.prerelease;
+            state.busy.then_some(found)
+        };
+        match found {
+            Some(found) => self.fetch(ready, found, channel),
+            // A nightly found before the switch to stable.
+            None => self.check(),
+        }
+    }
+
+    /// Runs with `busy` claimed by the caller, and releases it.
+    fn fetch(&self, ready: &Ready, found: FoundUpdate, channel: UpdateChannel) {
+        let (previous, background) = {
+            let state = self.state();
             // The old ready status and install stay live throughout an automatic replacement.
             let background = matches!(state.status, UpdateStatus::Ready { .. });
-            (found, state.staged.as_ref().map(|s| s.slot), background)
+            (state.staged.as_ref().map(|s| s.slot), background)
         };
         let nightly = found.release.prerelease;
         let mut progress = |percent| {
@@ -329,30 +350,31 @@ impl Updater {
             .clear_stale(previous)
             .and_then(|()| self.stage_update(ready, &found, slot, &mut progress));
         let same_channel = self.channel() == channel;
-        let mut replaced = false;
-        {
-            let mut state = self.state();
-            state.busy = false;
-            match result {
-                Ok(update) if same_channel && !state.quitting => {
-                    let staged = Staged {
-                        update,
-                        version: found.release.version.clone(),
-                        nightly,
-                        slot,
-                    };
-                    state.set(staged.ready());
-                    state.staged = Some(staged);
-                    replaced = true;
+        let mut state = self.state();
+        match result {
+            Ok(update) if same_channel && !state.quitting => {
+                let staged = Staged {
+                    update,
+                    version: found.release.version.clone(),
+                    nightly,
+                    slot,
+                };
+                let ready = staged.ready();
+                state.staged = Some(staged);
+                drop(state);
+                // Before the claim ends: the next download uses the old slot. A locked one is
+                // retried then.
+                let _ = self.clear_stale(Some(slot));
+                state = self.state();
+                if !state.quitting {
+                    state.set(ready);
                 }
-                Err(error) if same_channel => state.settle(failure(&error)),
-                _ => {}
             }
+            Err(error) if same_channel => state.settle(failure(&error)),
+            _ => {}
         }
-        if replaced {
-            // A locked old directory is retried before the slot is reused.
-            let _ = self.clear_stale(Some(slot));
-        }
+        state.busy = false;
+        drop(state);
         if !same_channel {
             self.check();
         }
@@ -413,13 +435,16 @@ impl Updater {
     }
 
     /// Call while the app quits, after its last chance to cancel. Starts the armed update.
+    /// Only the first call acts, since apps can report one quit several times.
     pub fn handle_quit(&self) {
         let options = &self.0.options;
         let channel = self.channel();
         let automatic = (options.install_on_quit)();
         let (staged, relaunch) = {
             let mut state = self.state();
-            state.quitting = true;
+            if std::mem::replace(&mut state.quitting, true) {
+                return;
+            }
             let Some(relaunch) = state.armed.or(automatic.then_some(false)) else {
                 return;
             };

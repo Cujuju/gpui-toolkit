@@ -1227,6 +1227,7 @@ dependencies = [
  "cujuju-core",
  "gpui",
  "gpui_platform",
+ "gpui_platform_apple",
  "gpui_renderer_d3d11",
  "image",
  "tempfile",

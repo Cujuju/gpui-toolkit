@@ -2,6 +2,13 @@
 use gpui::{PlatformHeadlessRenderer, PlatformTextSystem};
 use std::sync::Arc;
 
+/// Built directly: GPUI's Mac platform needs the main thread, which tests don't run on.
+#[cfg(target_os = "macos")]
+pub(crate) fn text_system() -> Arc<dyn PlatformTextSystem> {
+    Arc::new(gpui_platform_apple::AppleTextSystem::new())
+}
+
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn text_system() -> Arc<dyn PlatformTextSystem> {
     // GPUI's headless Windows platform has no fonts. The regular one opens no window by itself.
     const HEADLESS: bool = !cfg!(windows);

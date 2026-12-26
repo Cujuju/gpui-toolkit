@@ -325,6 +325,70 @@ fn a_channel_switch_during_work_restarts_on_the_new_channel() {
 }
 
 #[test]
+fn a_check_owns_what_it_found_until_its_download_ends() {
+    // The host setting is read between the check and its download. A switch there checks again.
+    let slot = Arc::new(Mutex::new(None::<(Updater, Arc<World>)>));
+    let (reader, reads) = (slot.clone(), AtomicBool::new(false));
+    let f = Fixture::with(&releases(), |options| {
+        options.auto_download = Box::new(move || {
+            if reads.swap(true, Ordering::Relaxed) {
+                return false;
+            }
+            let (updater, world) = reader.lock().unwrap().clone().unwrap();
+            *world.channel.lock().unwrap() = NIGHTLY;
+            updater.check();
+            updater.download();
+            true
+        });
+    });
+    *slot.lock().unwrap() = Some((f.updater.clone(), f.world.clone()));
+    f.updater.check();
+    assert_eq!(f.updater.status(), available("0.3.0", true));
+    let seen = [UpdateStatus::Checking, UpdateStatus::Checking];
+    assert_eq!(
+        f.statuses(),
+        [&seen[..], &[available("0.3.0", true)]].concat()
+    );
+}
+
+#[test]
+fn a_ready_event_means_cleanup_is_over_and_a_new_check_can_start() {
+    let f = Fixture::new().automatic();
+    f.set_channel(NIGHTLY);
+    let versions = ["0.4.0", "0.5.0", "0.6.0", "0.7.0"];
+    let events = f.updater.subscribe();
+    let updates = f.dir.path().join("updates");
+    let (updater, github) = (f.updater.clone(), f.world.clone());
+    let follower = thread::spawn(move || {
+        for (i, version) in versions.iter().enumerate() {
+            let ready = UpdaterEvent::Status(ready(version, true));
+            while events.recv_timeout(Duration::from_secs(10)).unwrap() != ready {}
+            assert_eq!(fs::read_dir(&updates).unwrap().count(), 1);
+            if let Some(next) = versions.get(i + 1) {
+                let releases = [FakeRelease::nightly(next, next)];
+                *github.github.lock().unwrap() = Arc::new(FakeGitHub::new(&releases));
+                updater.check();
+            }
+        }
+    });
+    f.publish(&[FakeRelease::nightly(versions[0], versions[0])]);
+    f.updater.check();
+    follower.join().unwrap();
+    f.updater.quit_and_install();
+    assert_eq!(fs::read(&f.launches()[0].0).unwrap(), b"0.7.0");
+}
+
+#[test]
+fn repeated_quit_notices_start_one_install() {
+    let f = Fixture::new().automatic();
+    f.updater.check();
+    f.updater.quit_and_install();
+    f.updater.handle_quit();
+    f.updater.quit_and_install();
+    assert_eq!(f.launches().len(), 1);
+}
+
+#[test]
 fn unchanged_and_replaced_builds_never_interrupt_readiness() {
     let f = Fixture::new().automatic();
     f.set_channel(NIGHTLY);

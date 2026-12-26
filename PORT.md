@@ -128,22 +128,24 @@ Other platforms and physical IME testing remain in [phase 8](https://github.com/
 - [x] `electron-updates` — automatic and manual downloads, scheduled checks after sleep, channel switches mid-operation, two staging slots, a ready update kept through failed refreshes and one-line errors. [Updater](crates/cujuju-updates/src/updater.rs), [schedule](crates/cujuju-updates/src/schedule.rs) and [lifecycle tests](crates/cujuju-updates/src/updater_tests.rs)
 - [x] `electron-updates` — staged contents rechecked before each launch, elevated retry on Windows, refusal of translocated, unbundled and unwritable installs, AppImage swap, rollback and relaunch. [Install](crates/cujuju-updates/src/install.rs), [install tests](crates/cujuju-updates/src/install_tests.rs) and [swap tests](crates/cujuju-updates/src/swap_tests.rs)
 - [x] `electron-updates` — key generation, signing, per-OS nightly uploads with the manifest last, retry, promotion and dry runs. [Release tool](crates/cujuju-updates/src/release/mod.rs) and [release tests](crates/cujuju-updates/src/release/tests.rs)
-- [ ] `electron-updates` — bundle swap and relaunch on macOS, a real UAC prompt, and a real NSIS, AppImage and app bundle update between published versions.
+- [ ] `electron-updates` — a real UAC prompt, and an NSIS, AppImage and signed app bundle update between packaged versions.
 - [x] `electron-demo-screenshots` — seeded scenes, one launch or one per scheme, readiness and exit reasons, layout settling, growth, restored viewport and cleanup after failure. [Capture](crates/cujuju-capture/src/capture.rs), [stage](crates/cujuju-capture/src/stage.rs) and [pixel tests](crates/cujuju-capture/src/capture_tests.rs)
 - [x] `electron-demo-screenshots` — release promotion from an up-to-date main, unchanged images, generated branch, reused pull request and merge fallback. [Promotion](crates/cujuju-capture/src/promote.rs) and [command tests](crates/cujuju-capture/src/promote_tests.rs)
 - [x] [Updates page](playground/src/updates.rs) and [capture command](playground/src/capture.rs) — every playground page in both themes. Tests cover recovery from a damaged download, a dry-run install and identical repeat captures.
 
 All update tests use temporary folders, keys made for the test and a recording launcher. Nothing was
 published or installed. Upstream's unmodified Node 24 client found, verified and rebuilt a macOS and a
-Windows release made by the Rust tool, fetching 64 KB of a 4 MB app. Linux tests under WSL replaced
-and relaunched disposable apps through the real swap script. Linux capture used software Vulkan.
+Windows release made by the Rust tool, fetching 64 KB of a 4 MB app. Tests on macOS and on Linux under
+WSL replaced, restored and relaunched disposable apps through the real swap script. macOS capture used
+Metal and Linux capture used software Vulkan.
 On Windows the native page rejected a damaged download, recovered and showed its installer command.
 Two capture runs in separate processes wrote identical files without showing a window.
 
 The host supplies HTTPS, so proxies and certificates follow the app. `ShellExecuteEx` replaces
 Electron's elevate.exe and reports a declined prompt. The swap script takes paths as arguments
 instead of quoted text. A process running as the user can still change staged files between the
-recheck and the launch. A crash between the two renames leaves the app at its `.old` path. GPUI has no
+recheck and the launch. The old app waits in a new
+`<name>.old.*` folder, so existing files stay untouched. A crash between the two renames leaves it there. GPUI has no
 Windows headless renderer, so capture draws with GPUI's D3D11 renderer into a hidden window.
 The unchecked update paths need packaged apps and are tracked in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
 

@@ -67,6 +67,11 @@ impl FakeRelease {
     }
 }
 
+/// The part of a bundle's Info.plist that names its version.
+pub fn plist(version: &str) -> String {
+    format!("<key>CFBundleShortVersionString</key>\n<string>{version}</string>")
+}
+
 pub fn pack_name(version: &str) -> String {
     format!("App-{version}-win32-x64.exe")
 }

@@ -13,6 +13,12 @@ pub enum UpdatePlatform {
     Linux,
 }
 
+pub(crate) const UPDATE_PLATFORMS: [UpdatePlatform; 3] = [
+    UpdatePlatform::Win32,
+    UpdatePlatform::Darwin,
+    UpdatePlatform::Linux,
+];
+
 impl UpdatePlatform {
     pub fn current() -> Option<Self> {
         match std::env::consts::OS {
@@ -32,8 +38,12 @@ impl UpdatePlatform {
     pub(crate) fn manifest_name(self) -> String {
         format!("update-{}.json", self.as_str())
     }
+    /// Indexes and bundle packs share this prefix.
+    pub(crate) fn asset_prefix(self) -> String {
+        format!("update-{}-", self.as_str())
+    }
     pub(crate) fn index_name(self, arch: &str) -> String {
-        format!("update-{}-{arch}.index", self.as_str())
+        format!("{}{arch}.index", self.asset_prefix())
     }
 }
 

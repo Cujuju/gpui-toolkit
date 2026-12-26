@@ -22,18 +22,26 @@ enum Request<'a> {
     Promote(&'a str),
 }
 
+/// The form release versions take, such as `1.2.3`.
+fn is_version(text: &str) -> bool {
+    text.split('.')
+        .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 fn parse(args: &[String]) -> Result<Request<'_>> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    // Anything unexpected is an error: a mistyped --dry-run must not push.
-    match args[..] {
-        [PROMOTE, DRY_RUN, version] | [PROMOTE, version, DRY_RUN] if !version.starts_with('-') => {
-            Ok(Request::Skip)
-        }
-        [PROMOTE, version] if !version.starts_with('-') => Ok(Request::Promote(
-            version.strip_prefix('v').unwrap_or(version),
-        )),
-        [PROMOTE, ..] => Err(USAGE.into()),
-        _ => Ok(Request::Skip),
+    // Anything unexpected is an error: a mistyped --dry-run or version must not push.
+    let (version, dry_run) = match args[..] {
+        [PROMOTE, DRY_RUN, version] | [PROMOTE, version, DRY_RUN] => (version, true),
+        [PROMOTE, version] => (version, false),
+        [PROMOTE, ..] => return Err(USAGE.into()),
+        _ => return Ok(Request::Skip),
+    };
+    let version = version.strip_prefix('v').unwrap_or(version);
+    match (is_version(version), dry_run) {
+        (false, _) => Err(USAGE.into()),
+        (true, true) => Ok(Request::Skip),
+        (true, false) => Ok(Request::Promote(version)),
     }
 }
 

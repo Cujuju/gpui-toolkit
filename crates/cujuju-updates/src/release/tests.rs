@@ -1,8 +1,9 @@
 use super::*;
 use crate::{
-    fixtures::{CONTEXT, pseudo_random_bytes},
+    fixtures::{CONTEXT, plist, pseudo_random_bytes},
     hash,
     index::{decompress_chunk, parse_index},
+    manifest::UPDATE_PLATFORMS as PLATFORMS,
 };
 use cujuju_core::process::{CommandError, CommandRunner};
 use serde_json::json;
@@ -55,8 +56,7 @@ fn write_sources(config: &ReleaseConfig, platform: UpdatePlatform, bytes: &[u8])
         if platform == UpdatePlatform::Darwin {
             let contents = source.join("Contents");
             fs::create_dir_all(&contents).unwrap();
-            let plist = format!("<string>{VERSION}</string>");
-            fs::write(contents.join("Info.plist"), plist).unwrap();
+            fs::write(contents.join("Info.plist"), plist(VERSION)).unwrap();
             fs::write(contents.join("App"), bytes).unwrap();
         } else {
             fs::write(source, bytes).unwrap();
@@ -211,12 +211,6 @@ impl CommandRunner for FakeGitHubCli {
     }
 }
 
-const PLATFORMS: [UpdatePlatform; 3] = [
-    UpdatePlatform::Win32,
-    UpdatePlatform::Darwin,
-    UpdatePlatform::Linux,
-];
-
 fn fixture(platform: UpdatePlatform, exists: bool) -> (TempDir, ReleaseConfig, FakeGitHubCli) {
     let dir = tempfile::tempdir().unwrap();
     let config = config(dir.path(), platform);
@@ -280,6 +274,31 @@ fn published_updates_and_stable_releases_never_change() {
     gh.prerelease.set(false);
     assert!(message(nightly(&config, platform, &gh, false)).contains("already stable"));
     assert_eq!(*gh.assets.borrow(), published);
+}
+
+#[test]
+fn assets_that_would_replace_each_other_are_never_uploaded() {
+    let platform = UpdatePlatform::Win32;
+    let (_dir, mut config, gh) = fixture(platform, false);
+    let refusal = |config: &ReleaseConfig| message(nightly(config, platform, &gh, false));
+    for name in [
+        "update-win32.json",
+        "update-darwin.json",
+        "update-darwin-x64.pack",
+    ] {
+        fs::write(config.dist.join(name), "extra").unwrap();
+        config.extra_files = Box::new(move |_, _| vec![name.into()]);
+        assert!(refusal(&config).contains("reserved"), "{name}");
+    }
+    config.extra_files = Box::new(|_, _| Vec::new());
+    config.archs[0].1 = vec!["arm64".into(), "x64".into()];
+    config.update_source = Box::new(|_, arch, _| Path::new(arch).join("setup.exe"));
+    for arch in ["arm64", "x64"] {
+        fs::create_dir(config.dist.join(arch)).unwrap();
+        fs::write(config.dist.join(arch).join("setup.exe"), arch).unwrap();
+    }
+    assert!(refusal(&config).contains("both be uploaded as setup.exe"));
+    assert!(gh.writes.borrow().is_empty());
 }
 
 #[test]
@@ -359,8 +378,8 @@ fn unusable_sources_are_refused() {
     let build = |config: &ReleaseConfig, platform| message(build_manifest(config, platform));
     let darwin = UpdatePlatform::Darwin;
     assert!(build(&config, UpdatePlatform::Linux).contains("builds nothing for linux"));
-    let plist = config.dist.join("x64/App.app/Contents/Info.plist");
-    fs::write(plist, "<string>1.2.2</string>").unwrap();
+    let info = config.dist.join("x64/App.app/Contents/Info.plist");
+    fs::write(info, plist("1.2.2") + "<string>1.2.3</string>").unwrap();
     assert!(build(&config, darwin).contains("is not version 1.2.3"));
     fs::remove_dir_all(config.dist.join("x64")).unwrap();
     assert!(build(&config, darwin).contains("is missing; package darwin x64"));
