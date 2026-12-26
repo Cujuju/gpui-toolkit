@@ -453,8 +453,11 @@ esac
             assert!(!status.success());
             let old = record.aside.join("app");
             if replace_inode {
-                fs::remove_file(&old).unwrap();
-                write_linux_app(&old, "1.0.0");
+                // Create the replacement before replacing `old` so the filesystem cannot reuse
+                // `old`'s inode.
+                let replacement = record.aside.join("replacement");
+                write_linux_app(&replacement, "1.0.0");
+                fs::rename(&replacement, &old).unwrap();
             } else {
                 write_linux_app(&old, "tampered");
             }
@@ -499,6 +502,137 @@ esac
                 "{outcome:?}"
             );
             assert!(fs::symlink_metadata(&target).is_err());
+        }
+
+        // Tampered macOS symlink referent: rewriting or deleting Real.app must be refused
+        // by recovery.
+        for delete_referent in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let update_dir = dir.path().join("updates");
+            let staged_dir = update_dir.join("staged");
+            fs::create_dir_all(&staged_dir).unwrap();
+            let real = dir.path().join("Real.app");
+            let target = dir.path().join("App.app");
+            let staged = staged_dir.join("App.app");
+            write_mac_bundle(&real, "1.0.0");
+            std::os::unix::fs::symlink("Real.app", &target).unwrap();
+            write_mac_bundle(&staged, "1.0.1");
+
+            let (status, _record) = run_swap_with_mv(
+                dir.path(),
+                &update_dir,
+                &target,
+                &staged,
+                UpdatePlatform::Darwin,
+                Path::new("Contents/MacOS/App"),
+                &mv_script,
+            );
+            assert!(!status.success());
+            if delete_referent {
+                fs::remove_dir_all(&real).unwrap();
+            } else {
+                write_mac_bundle(&real, "2.0.0");
+            }
+            let outcome = recover_interrupted_swap(&update_dir).unwrap();
+            assert!(
+                matches!(outcome, SwapRecovery::Refused { .. }),
+                "{outcome:?}"
+            );
+            assert!(fs::symlink_metadata(&target).is_err());
+        }
+
+        // Exclusive journal claim: a second swap never overwrites an existing pending-swap.json.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let record_path = dir.path().join(SWAP_RECORD_NAME);
+            let target = dir.path().join("App.AppImage");
+            let first = SwapRecord {
+                version: SWAP_RECORD_VERSION,
+                app_pid: exited_pid(),
+                target: target.clone(),
+                aside: dir.path().join("App.AppImage.old.111111"),
+                staged: dir.path().join("staged"),
+                platform: UpdatePlatform::Linux,
+                executable: PathBuf::new(),
+                inode: 1,
+                link: None,
+                contents: "0 0".into(),
+            };
+            let second = SwapRecord {
+                aside: dir.path().join("App.AppImage.old.222222"),
+                ..first.clone()
+            };
+            write_record(&record_path, &first).unwrap();
+            let err = write_record(&record_path, &second).unwrap_err().to_string();
+            assert!(err.contains("pending or interrupted"), "{err}");
+            let kept: SwapRecord =
+                serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+            assert_eq!(kept.aside, first.aside);
+        }
+
+        // Swap helper refuses to replace a linked bundle whose referent was rewritten while waiting.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let update_dir = dir.path().join("updates");
+            let staged_dir = update_dir.join("staged");
+            fs::create_dir_all(&staged_dir).unwrap();
+            let real = dir.path().join("Real.app");
+            let target = dir.path().join("App.app");
+            let staged = staged_dir.join("App.app");
+            write_mac_bundle(&real, "1.0.0");
+            std::os::unix::fs::symlink("Real.app", &target).unwrap();
+            write_mac_bundle(&staged, "1.0.1");
+
+            let installed = InstalledApp::open(
+                UpdatePlatform::Darwin,
+                target.clone(),
+                PathBuf::from("Contents/MacOS/App"),
+            )
+            .unwrap();
+            let seen = installed.verified_contents().unwrap();
+            let aside = aside_path(&target).unwrap();
+            let record_path = update_dir.join(SWAP_RECORD_NAME);
+            let mut app = Command::new("sleep").arg("60").spawn().unwrap();
+            let record = SwapRecord::for_install(
+                app.id(),
+                &installed,
+                aside.clone(),
+                staged.clone(),
+                seen.clone(),
+            );
+            write_record(&record_path, &record).unwrap();
+
+            let mut helper = Command::new(SHELL)
+                .args(["-c", SWAP_SCRIPT, SHELL, &app.id().to_string()])
+                .args([&target, &staged])
+                .args(["darwin", "Contents/MacOS/App"])
+                .args([
+                    &installed.inode().to_string(),
+                    &seen,
+                    aside.to_str().unwrap(),
+                    record_path.to_str().unwrap(),
+                    "",
+                ])
+                .stdin(
+                    installed
+                        .hold()
+                        .unwrap()
+                        .map_or_else(Stdio::null, Stdio::from),
+                )
+                .spawn()
+                .unwrap();
+            sleep(Duration::from_millis(300));
+            write_mac_bundle(&real, "2.0.0");
+            app.kill().unwrap();
+            app.wait().unwrap();
+            assert!(!helper.wait().unwrap().success());
+            assert!(target.is_symlink(), "link to newer bundle must stay intact");
+            assert!(
+                fs::read_to_string(real.join("Contents/Info.plist"))
+                    .unwrap()
+                    .contains("2.0.0")
+            );
+            assert!(!record_path.exists());
         }
 
         // Tampered record pointing at an unrelated folder outside target's parent.

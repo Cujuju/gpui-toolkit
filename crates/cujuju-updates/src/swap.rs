@@ -38,7 +38,9 @@ matches_seen() {
 }
 is_free() { ! [ -e "$target" ] && ! [ -L "$target" ]; }
 restore() { is_free && mv "$old" "$target"; }
-clear_record() { [ -z "$record" ] || rm -f "$record"; }
+clear_record() {
+    [ -n "$record" ] && grep -Fq "$aside" "$record" 2>/dev/null && rm -f "$record"
+}
 clean() {
     [ -z "$copied" ] || mv "$new" "$staged"
     rm -f "$aside/pid"
@@ -68,7 +70,7 @@ if ! mv "$staged" "$new"; then
     copied=
     rm -rf "$new"
 fi
-if ! matches_seen "$target"; then
+if ! is_same "$target" || [ "$(contents "$target")" != "$seen" ]; then
     clean
     exit 1
 fi

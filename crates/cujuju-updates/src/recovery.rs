@@ -100,7 +100,8 @@ pub(crate) fn aside_path(target: &Path) -> Result<PathBuf> {
     )
 }
 
-/// Atomically writes the swap journal into the updater's owned directory.
+/// Atomically claims and writes the swap journal into the updater's owned directory.
+/// Refuses to overwrite an existing journal so another swap's recovery state is never lost.
 pub(crate) fn write_record(record_path: &Path, record: &SwapRecord) -> Result<()> {
     if let Some(parent) = record_path.parent() {
         fs::create_dir_all(parent)?;
@@ -128,12 +129,17 @@ pub(crate) fn write_record(record_path: &Path, record: &SwapRecord) -> Result<()
         let mut file = options.open(&tmp)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
-        fs::rename(&tmp, record_path)
+        fs::hard_link(&tmp, record_path)
     })();
-    if write_result.is_err() {
-        let _ = fs::remove_file(&tmp);
+    let _ = fs::remove_file(&tmp);
+    match write_result {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => bail!(
+            "another update swap is pending or interrupted at {}; recover it before retrying",
+            record_path.display()
+        ),
+        Err(error) => Err(error.into()),
     }
-    Ok(write_result?)
 }
 
 pub(crate) fn remove_record(record_path: &Path) {
@@ -255,6 +261,26 @@ mod unix {
             if actual != *expected_link {
                 return Err("recorded backup symlink target changed".into());
             }
+            let referent = if expected_link.is_absolute() {
+                expected_link.clone()
+            } else {
+                record
+                    .target
+                    .parent()
+                    .unwrap_or(Path::new("/"))
+                    .join(expected_link)
+            };
+            if !referent.join(INFO_PLIST).is_file() || !referent.join(&record.executable).is_file()
+            {
+                return Err("recorded linked bundle referent is missing or invalid".into());
+            }
+            let actual_contents =
+                installed::contents(record.platform, &referent, &record.executable).map_err(
+                    |error| format!("could not verify linked bundle contents ({error})"),
+                )?;
+            if actual_contents != record.contents {
+                return Err("recorded linked bundle referent changed".into());
+            }
             return Ok(());
         }
         if meta.is_symlink() {
@@ -284,15 +310,6 @@ mod unix {
         Ok(())
     }
 
-    fn rename_if_missing(from: &Path, to: &Path) -> io::Result<()> {
-        match fs::symlink_metadata(to) {
-            Ok(_) => return Err(io::Error::from(ErrorKind::AlreadyExists)),
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        fs::rename(from, to)
-    }
-
     #[cfg(target_os = "linux")]
     fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
         use std::os::unix::ffi::OsStrExt;
@@ -319,7 +336,10 @@ mod unix {
             error.raw_os_error(),
             Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP)
         ) {
-            return rename_if_missing(from, to);
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                "filesystem does not support atomic no-overwrite rename",
+            ));
         }
         Err(error)
     }
@@ -341,14 +361,20 @@ mod unix {
             error.raw_os_error(),
             Some(libc::ENOSYS | libc::EINVAL | libc::ENOTSUP)
         ) {
-            return rename_if_missing(from, to);
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                "filesystem does not support atomic no-overwrite rename",
+            ));
         }
         Err(error)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
-        rename_if_missing(from, to)
+    fn rename_noreplace(_from: &Path, _to: &Path) -> io::Result<()> {
+        Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "atomic no-overwrite rename is not supported on this OS",
+        ))
     }
 
     pub(super) fn recover(record_path: &Path, record: SwapRecord) -> Result<SwapRecovery> {
@@ -419,6 +445,6 @@ mod unix {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "recovery_tests.rs"]
 mod tests;
