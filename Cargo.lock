@@ -1179,6 +1179,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "cujuju-charts"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cujuju-charts-gpui"
+version = "0.1.0"
+dependencies = [
+ "cujuju-charts",
+ "gpui",
+ "gpui_platform",
+]
+
+[[package]]
 name = "cujuju-core"
 version = "0.1.0"
 dependencies = [
@@ -2054,6 +2071,7 @@ dependencies = [
  "gpui_platform_macos",
  "gpui_platform_web",
  "gpui_platform_windows",
+ "gpui_renderer_wgpu",
 ]
 
 [[package]]
@@ -2282,6 +2300,7 @@ dependencies = [
  "find-msvc-tools",
  "gpui",
  "gpui_util",
+ "image",
  "itertools 0.14.0",
  "log",
  "parking_lot",
@@ -2300,6 +2319,7 @@ dependencies = [
  "etagere",
  "gpui",
  "gpui_util",
+ "image",
  "itertools 0.14.0",
  "js-sys",
  "log",

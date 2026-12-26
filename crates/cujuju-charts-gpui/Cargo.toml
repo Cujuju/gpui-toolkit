@@ -1,0 +1,17 @@
+[package]
+name = "cujuju-charts-gpui"
+version = "0.1.0"
+description = "GPUI painter and input handling for cujuju-charts"
+edition.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+
+[dependencies]
+cujuju-charts = { path = "../cujuju-charts" }
+gpui.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+# The example saves pictures of itself, which needs this feature.
+gpui_platform = { workspace = true, features = ["test-support"] }
