@@ -166,7 +166,21 @@ delete.
 
 GPUI has no Windows headless renderer, so capture draws with GPUI's D3D11 renderer into a hidden
 window.
-The unchecked update paths need packaged apps and are tracked in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
+
+On macOS 26.6.2 (arm64), [packaged macOS tests](crates/cujuju-updates/tests/macos_packaged.rs)
+verified disposable ad-hoc signed Mach-O `.app` bundles end-to-end through `release::keygen`,
+`release::build_manifest`, `Updater` delta seeding, `SystemLauncher`, the real swap script and
+LaunchServices `open` relaunch: v1.0.0 updated to v1.0.1 (reusing v1.0.0 chunks), preserved
+`codesign --verify --deep --strict` before and after swap, forwarded relaunch flags, preserved
+and relaunched v1.0.0 on pre-replacement failure when the staged bundle disappeared before swap,
+rejected tampered staged bundles, preserved a manual reinstall while running, rejected mismatched
+bundle versions, bundle identifiers, signature contexts and tampered manifests, and refused live
+`Host::current()` runs from a simulated temp `/AppTranslocation/` path, read-only parent folders
+and unbundled binaries. `spctl --assess --type exec` returned exit code 3 (`rejected`) on the
+ad-hoc signed bundles (`Signature=adhoc`, `TeamIdentifier=not set`), confirming ad-hoc signing
+does not prove Gatekeeper acceptance; Developer ID signing, Apple notarization and OS-triggered
+App Translocation remain open in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24) alongside
+the Windows, Linux and interrupted-swap checks.
 
 ## [8. Verification](https://github.com/Cujuju/gpui-toolkit/issues/9)
 
