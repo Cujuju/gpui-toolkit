@@ -5,6 +5,7 @@ use super::metrics::{
 use super::parts::{Bar, bar_group};
 use super::view::{Dock, Spot};
 use crate::hooks::{EscapeOwner, OutsideEvent, escape_pressed};
+use crate::layer::inside;
 use crate::theme::theme;
 use crate::tiling::length;
 use cujuju_workspace::dock::{FlyoutWidth, HoverTimer, OpenCause, Orientation, RailSide};
@@ -81,8 +82,9 @@ impl Dock {
         }
     }
 
-    /// The Escape owner of an open flyout. Popovers inside it open with this as their parent, so
-    /// a press in them does not dismiss the panel.
+    /// The Escape owner of an open flyout. This crate's popovers and tooltips inside it find it
+    /// themselves. Other surfaces open with it as their parent, so that a press in them does not
+    /// dismiss the panel.
     pub fn flyout_escape(&self, id: &str) -> Option<&EscapeOwner> {
         self.flyouts.get(id).map(|flyout| &flyout.escape)
     }
@@ -181,8 +183,11 @@ impl Dock {
                 let layer = canvas(
                     move |_, window, cx| {
                         let mut surface = place(&dock, &id, window, cx)?;
+                        let escape = dock.read(cx).flyout_escape(&id)?.clone();
                         let space = window.viewport_size().map(AvailableSpace::Definite);
-                        surface.prepaint_as_root(Point::default(), space, window, cx);
+                        inside(&escape, window, cx, |window, cx| {
+                            surface.prepaint_as_root(Point::default(), space, window, cx);
+                        });
                         Some(surface)
                     },
                     |_, surface, window, cx| {

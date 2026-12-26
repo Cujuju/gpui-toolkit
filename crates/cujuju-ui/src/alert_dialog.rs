@@ -393,7 +393,7 @@ fn spinner(cx: &App) -> impl IntoElement {
 
 impl Render for AlertDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.layer.place_in_tree(None, cx);
+        self.layer.place_in_tree(None, window, cx);
         if !self.is_open() {
             return div().absolute().into_any_element();
         }

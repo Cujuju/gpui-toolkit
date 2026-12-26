@@ -567,3 +567,92 @@ fn opens_and_closes_inside_a_cached_view(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!cx.shows("panel"));
 }
+
+#[gpui::test]
+fn hides_when_its_anchor_is_removed(cx: &mut TestAppContext) {
+    let ((state, row), _, cx) = host(
+        cx,
+        |window, cx| (state(window, cx), Rc::new(std::cell::Cell::new(true))),
+        |(state, row), _, _| {
+            div()
+                .when(row.get(), |list| {
+                    list.child(place(100., 100., 100., 30.).child(popover_anchor(state, target())))
+                })
+                .child(anchored_popover(state, panel("panel", 180., 120.)))
+        },
+    );
+    open(&state, cx);
+    assert!(cx.shows("panel"));
+    row.set(false);
+    cx.redraw();
+    assert!(!cx.shows("panel") && !is_shown(&state, cx));
+    row.set(true);
+    cx.redraw();
+    assert!(cx.shows("panel"));
+}
+
+/// Two nested popovers that report presses, drawn by a view of their own.
+struct Nest {
+    outer: State,
+    inner: State,
+    log: Log,
+}
+
+impl Render for Nest {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let log = self.log.clone();
+        let inner = panel("inner", 100., 60.)
+            .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| note(&log, "inner"));
+        div()
+            .child(popover_anchor(&self.outer, target()))
+            .child(anchored_popover(
+                &self.outer,
+                panel("outer", 180., 120.)
+                    .child(popover_anchor(&self.inner, target()))
+                    .child(anchored_popover(&self.inner, inner)),
+            ))
+    }
+}
+
+#[gpui::test]
+fn a_dialog_covers_popovers_in_a_cached_view(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let presses = log.clone();
+    let ((outer, inner, _, dialog), _, cx) = host(
+        cx,
+        |window, cx| {
+            let (outer, inner) = (state(window, cx), state(window, cx));
+            let nest = Nest {
+                outer: outer.clone(),
+                inner: inner.clone(),
+                log: presses,
+            };
+            let dialog = cx.new(|cx| cujuju_ui::alert_dialog::AlertDialog::new(window, cx));
+            (outer, inner, cx.new(|_| nest), dialog)
+        },
+        |(_, _, nest, dialog), _, _| {
+            let size = gpui::StyleRefinement::default().w(px(200.)).h(px(50.));
+            div()
+                .size_full()
+                .child(gpui::AnyView::from(nest.clone()).cached(size))
+                .child(dialog.clone())
+        },
+    );
+    open(&outer, cx);
+    open(&inner, cx);
+    cx.click_on("inner");
+    assert_eq!(taken(&log), ["inner"]);
+    cx.update(|window, cx| {
+        let options = cujuju_ui::alert_dialog::AlertDialogOptions::new("Delete?");
+        dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
+    });
+    cx.run_until_parked();
+    let spot = cx.bounds("inner").center();
+    for _ in 0..3 {
+        cx.click_at(spot.x.into(), spot.y.into());
+        assert!(taken(&log).is_empty());
+        // Only the dialog redraws, so GPUI reuses the other view.
+        dialog.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+}

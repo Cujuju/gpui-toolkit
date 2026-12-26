@@ -309,7 +309,7 @@ impl GlassMenu {
         self
     }
 
-    /// Lets content extend past the shell. The body no longer scrolls.
+    /// Lets the header, pinned content and footer extend past the shell. The body still scrolls.
     pub fn overflow_visible(mut self) -> Self {
         self.overflow_visible = true;
         self
@@ -414,11 +414,8 @@ impl RenderOnce for GlassMenu {
             .flex()
             .flex_col()
             .min_h_0()
-            .map(|body| match (self.overflow_visible, self.scroll) {
-                (true, _) => body,
-                (false, Some(scroll)) => body.overflow_y_scroll().track_scroll(&scroll),
-                (false, None) => body.overflow_y_scroll(),
-            })
+            .overflow_y_scroll()
+            .when_some(self.scroll, |body, scroll| body.track_scroll(&scroll))
             .children(self.children);
 
         surface

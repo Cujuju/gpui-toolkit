@@ -56,6 +56,12 @@ impl EscapeOwner {
         entries.push(Rc::downgrade(&self.entry));
     }
 
+    /// Links an owner that is already open. `open` clears the link.
+    pub(crate) fn set_parent(&self, parent: Option<&Self>) {
+        *self.entry.parent.borrow_mut() =
+            parent.map(|p| Rc::downgrade(&p.entry)).unwrap_or_default();
+    }
+
     pub fn close(&self) {
         self.stack.entries.borrow_mut().retain(|e| !self.is(e));
         self.entry.bounds.borrow_mut().clear();

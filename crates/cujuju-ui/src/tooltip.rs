@@ -505,7 +505,6 @@ impl RenderOnce for KvTooltip {
 
         let config = self.config;
         let shown = state.update(cx, |state, cx| {
-            state.layer.place_in_tree(None, cx);
             state.config = config;
             if state.intent.visible() && state.frozen.is_none() {
                 let interactive = state.config.rules.interactive;
@@ -525,6 +524,7 @@ impl RenderOnce for KvTooltip {
             let on_screen =
                 state.intent.visible() && state.config.rules.can_show && (has_rows || has_extra);
             state.sync_panel(on_screen, window, cx);
+            state.layer.place_in_tree(None, window, cx);
             on_screen.then(|| {
                 (
                     state.layer.clone(),
@@ -589,6 +589,7 @@ impl RenderOnce for KvTooltip {
                     Some(position(origin))
                 })
             })
+            .takes_presses(interactive)
         });
 
         div()
@@ -750,7 +751,7 @@ impl RenderOnce for KvTooltipPanel {
             }
         });
         let layer = state.read(cx).layer.clone();
-        layer.place_in_tree(None, cx);
+        layer.place_in_tree(None, window, cx);
         let content = panel(&entries, None)
             .id(self.id)
             .role(Role::Tooltip)

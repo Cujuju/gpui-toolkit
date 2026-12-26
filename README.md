@@ -65,7 +65,6 @@ holding Space pans a scrolling rail.
 [dialogs](crates/cujuju-ui/src/alert_dialog.rs) and [tooltips](crates/cujuju-ui/src/tooltip.rs)
 draw above clipping parents, close from the front and return focus. Keep each state entity in
 your view. Render dialogs and context menus as children of the root view.
-For a popover inside a floating dock panel, pass `Dock::flyout_escape` to `escape_parent`.
 
 ### App updates
 

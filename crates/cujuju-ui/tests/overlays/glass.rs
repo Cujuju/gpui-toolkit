@@ -175,3 +175,28 @@ fn a_slider_follows_presses_drags_and_keys(cx: &mut TestAppContext) {
     let tree = cx.accessible();
     assert!(tree.contains("slider") && tree.contains("Size"), "{tree}");
 }
+
+#[gpui::test]
+fn an_unclipped_menu_still_scrolls_its_body(cx: &mut TestAppContext) {
+    let (_, _, cx) = host(
+        cx,
+        |_, _| (),
+        |_, _, _| {
+            place(0., 0., 200., 150.).flex().flex_col().child(
+                glass_menu("menu")
+                    .overflow_visible()
+                    .child(
+                        div()
+                            .debug_selector(|| "rows".into())
+                            .h(px(400.))
+                            .flex_none(),
+                    )
+                    .footer(div().debug_selector(|| "footer".into()).h(px(20.))),
+            )
+        },
+    );
+    let top = cx.bounds("rows").top();
+    assert!(cx.bounds("footer").bottom() <= px(150.));
+    cx.wheel(at(50., 50.), -60.);
+    assert_eq!(cx.bounds("rows").top(), top - px(60.));
+}

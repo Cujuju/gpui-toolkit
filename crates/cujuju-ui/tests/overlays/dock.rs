@@ -6,6 +6,7 @@ use cujuju_ui::{
     dock::{Dock, DockLook, DockPanel},
     hooks::track_held_space,
     popover::{PopoverState, anchored_popover, popover_anchor},
+    tooltip::kv_tooltip,
 };
 use cujuju_workspace::dock::{DockOptions, OpenPolicy, Orientation, PanelSpec, RailOverflow};
 use gpui::{EmptyView, MouseButton};
@@ -213,18 +214,44 @@ fn a_release_after_a_dialog_opens_commits_no_reorder(cx: &mut TestAppContext) {
     assert!(order && dialog_is_open(&page, cx));
 }
 
+#[gpui::test]
+fn a_dialog_ends_a_drag_that_never_moves_beneath_it(cx: &mut TestAppContext) {
+    let (page, cx) = page(cx);
+    let from = cx.bounds(BUTTON).center();
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    pull(from, 40., cx);
+    open_dialog(&page, cx);
+    cx.press("escape");
+    let end = from - at(0., 40.);
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    let order = page
+        .dock
+        .read_with(cx, |dock, _| dock.state().order().eq(PANELS));
+    assert!(order && !dialog_is_open(&page, cx));
+}
+
 /// A dock whose panel floats above the page and holds a popover, with a dialog beside it.
 fn floating(cx: &mut TestAppContext) -> (Page, Log, &mut VisualTestContext) {
     struct Panel {
-        dock: gpui::WeakEntity<Dock>,
         popover: Entity<PopoverState>,
         log: Log,
     }
     impl Render for Panel {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let dock = self.dock.upgrade();
-            let flyout = dock.and_then(|dock| dock.read(cx).flyout_escape("a").cloned());
-            let log = self.log.clone();
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (log, in_popover) = (self.log.clone(), self.log.clone());
+            let copied = self.log.clone();
+            let tooltip = kv_tooltip("quote", [("Bid", "101.2")], div().size(px(40.)))
+                .interactive()
+                .extra(move |_, _| {
+                    let copied = copied.clone();
+                    div()
+                        .id("copy")
+                        .debug_selector(|| "copy".into())
+                        .size(px(60.))
+                        .on_click(move |_, _, _| note(&copied, "copied"))
+                        .into_any_element()
+                });
             div()
                 .size(px(120.))
                 .on_mouse_down(MouseButton::Left, move |_, _, _| note(&log, "pressed"))
@@ -232,13 +259,16 @@ fn floating(cx: &mut TestAppContext) -> (Page, Log, &mut VisualTestContext) {
                     &self.popover,
                     div().debug_selector(|| "trigger".into()).size(px(20.)),
                 ))
-                .child(
-                    anchored_popover(
-                        &self.popover,
-                        div().debug_selector(|| PANEL.into()).size(px(200.)),
-                    )
-                    .when_some(flyout, |popover, flyout| popover.escape_parent(&flyout)),
-                )
+                .child(anchored_popover(
+                    &self.popover,
+                    div()
+                        .debug_selector(|| PANEL.into())
+                        .size(px(200.))
+                        .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                            note(&in_popover, "in popover");
+                        })
+                        .child(place(160., 160., 40., 40.).child(tooltip)),
+                ))
         }
     }
     let options = DockOptions {
@@ -254,11 +284,11 @@ fn floating(cx: &mut TestAppContext) -> (Page, Log, &mut VisualTestContext) {
             let dock = cx.new(|cx| Dock::new(options, DockLook::default(), window, cx));
             let popover = cx.new(|cx| PopoverState::new(window, cx));
             let body = cx.new(|_| Panel {
-                dock: dock.downgrade(),
                 popover: popover.clone(),
                 log: presses,
             });
-            let panel = DockPanel::new(PanelSpec::new("a"), "a", body);
+            let panel =
+                DockPanel::new(PanelSpec::new("a"), "a", body).look(|look| look.detachable = true);
             dock.update(cx, |dock, cx| dock.add_panel(panel, cx))
                 .unwrap();
             Page {
@@ -276,6 +306,7 @@ fn floating(cx: &mut TestAppContext) -> (Page, Log, &mut VisualTestContext) {
         },
     );
     cx.click_on("activator-a");
+    cx.run_until_parked();
     assert!(cx.shows(FLYOUT));
     (page, log, cx)
 }
@@ -294,13 +325,107 @@ fn a_dialog_covers_a_floating_panel(cx: &mut TestAppContext) {
     assert!(taken(&log).is_empty() && dialog_is_open(&page, cx));
 }
 
+fn open_popover(page: &Page, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| page.popover.update(cx, |state, cx| state.open(window, cx)));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_dialog_covers_a_popover_in_a_floating_panel(cx: &mut TestAppContext) {
+    let (page, log, cx) = floating(cx);
+    cx.update(|window, cx| window.blur(cx));
+    open_popover(&page, cx);
+    let spot = cx.bounds(PANEL).origin + at(20., 100.);
+    cx.click_at(spot.x.into(), spot.y.into());
+    assert_eq!(taken(&log), ["in popover"]);
+    open_dialog(&page, cx);
+    assert!(cx.shows(PANEL));
+    cx.click_at(spot.x.into(), spot.y.into());
+    assert!(taken(&log).is_empty() && dialog_is_open(&page, cx));
+}
+
+#[gpui::test]
+fn a_tooltip_can_be_pressed_without_closing_what_holds_it(cx: &mut TestAppContext) {
+    let (page, log, cx) = floating(cx);
+    open_popover(&page, cx);
+    let corner = cx.bounds(PANEL).bottom_right();
+    cx.move_to((corner.x - px(10.)).into(), (corner.y - px(10.)).into());
+    let copy = cx.bounds("copy").bottom_right() - at(5., 5.);
+    assert!(!cx.bounds(PANEL).contains(&copy) && !cx.bounds(FLYOUT).contains(&copy));
+    cx.move_to(copy.x.into(), copy.y.into());
+    cx.click_at(copy.x.into(), copy.y.into());
+    assert_eq!(taken(&log), ["copied"]);
+    assert!(cx.shows(PANEL) && cx.shows(FLYOUT));
+}
+
+#[gpui::test]
+fn a_closed_floating_panel_leaves_escape_to_older_surfaces(cx: &mut TestAppContext) {
+    let (page, _, cx) = floating(cx);
+    // The dialog stands for any older surface.
+    cx.press("escape");
+    open_dialog(&page, cx);
+    for open in [true, false] {
+        page.dock.update(cx, |dock, cx| {
+            dock.edit(|state| state.set_open("a", open), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.shows(FLYOUT), open);
+    }
+    cx.press("escape");
+    assert!(!dialog_is_open(&page, cx));
+}
+
+#[gpui::test]
+fn a_popover_closes_with_the_floating_panel_around_it(cx: &mut TestAppContext) {
+    let (page, _, cx) = floating(cx);
+    open_popover(&page, cx);
+    page.dock.update(cx, |dock, cx| {
+        dock.edit(|state| state.set_open("a", false), cx)
+    });
+    cx.run_until_parked();
+    assert!(!cx.shows(FLYOUT) && !page.popover.read_with(cx, |state, _| state.is_open()));
+}
+
+#[gpui::test]
+fn a_popover_works_in_a_detached_panel(cx: &mut TestAppContext) {
+    let (page, _, cx) = floating(cx);
+    let main = cx.window_handle();
+    cx.update(|window, cx| {
+        page.dock
+            .update(cx, |dock, cx| dock.detach("a", window, cx))
+    });
+    cx.run_until_parked();
+    let other = cx.update(|_, cx| cx.windows().into_iter().find(|window| *window != main));
+    let mut torn = VisualTestContext::from_window(other.expect("the panel's window"), cx);
+    let is_open =
+        |cx: &mut VisualTestContext| page.popover.read_with(cx, |state, _| state.is_open());
+    open_popover(&page, &mut torn);
+    assert!(torn.shows(PANEL));
+    cx.press("escape");
+    assert!(is_open(cx), "Escape in the first window is not for it");
+    torn.press("escape");
+    assert!(!is_open(&mut torn));
+
+    // It closes when the panel leaves that window, and works in the first one again.
+    open_popover(&page, &mut torn);
+    page.dock.update(&mut torn, |dock, cx| dock.redock("a", cx));
+    cx.run_until_parked();
+    if !cx.shows(FLYOUT) {
+        cx.click_on("activator-a");
+    }
+    assert!(cx.shows(FLYOUT) && !cx.shows(PANEL));
+    open_popover(&page, cx);
+    assert!(cx.shows(PANEL));
+    cx.press("escape");
+    assert!(!is_open(cx));
+}
+
 #[gpui::test]
 fn a_press_in_a_popover_keeps_the_floating_panel_it_came_from(cx: &mut TestAppContext) {
     let (page, _, cx) = floating(cx);
-    cx.update(|window, cx| page.popover.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    open_popover(&page, cx);
     let (panel, flyout) = (cx.bounds(PANEL), cx.bounds(FLYOUT));
-    let inside = panel.bottom_right() - at(5., 5.);
+    let inside = panel.bottom_left() + at(5., -5.);
     assert!(!flyout.contains(&inside), "outside the floating panel");
     cx.click_at(inside.x.into(), inside.y.into());
     assert!(cx.shows(PANEL) && cx.shows(FLYOUT));

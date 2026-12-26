@@ -8,7 +8,7 @@
 //! ```
 
 use crate::{
-    hooks::{EscapeOwner, floating_bounds},
+    hooks::floating_bounds,
     layer::{
         Layer, LayerKind, Overlay, extent, floating, overlay_probe, position, rect, watch_escape,
         watch_release,
@@ -34,12 +34,14 @@ type OnShown = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Clone, Copy)]
 struct Anchor {
+    mark: EntityId,
     bounds: Bounds<Pixels>,
     /// False once scrolled out of every clipping ancestor.
     visible: bool,
 }
 
-/// Open state for one popover. Closing returns focus to where it was before opening.
+/// Open state for one popover. Closing returns focus to where it was before opening. It also
+/// closes when its `anchored_popover` is no longer rendered.
 pub struct PopoverState {
     layer: Layer,
     focus: FocusHandle,
@@ -48,6 +50,8 @@ pub struct PopoverState {
     side_anchor: Option<Bounds<Pixels>>,
     /// The view that draws the panel. A cached view redraws only when notified itself.
     view: Option<EntityId>,
+    /// The `PanelMark` last drawn.
+    panel: Option<EntityId>,
     shown: bool,
     announced: bool,
     veto: Option<Veto>,
@@ -66,6 +70,7 @@ impl PopoverState {
             anchor: None,
             side_anchor: None,
             view: None,
+            panel: None,
             shown: false,
             announced: false,
             veto: None,
@@ -182,6 +187,27 @@ pub fn popover_anchor(state: &Entity<PopoverState>, trigger: impl IntoElement) -
     }
 }
 
+/// Lives as long as an anchor is drawn. Without one the popover is hidden.
+struct AnchorMark;
+
+impl AnchorMark {
+    fn new(state: &Entity<PopoverState>, cx: &mut Context<Self>) -> Self {
+        let (mark, state) = (cx.entity_id(), state.downgrade());
+        cx.on_release(move |_, cx| {
+            state
+                .update(cx, |state, cx| {
+                    if state.anchor.is_some_and(|anchor| anchor.mark == mark) {
+                        state.anchor = None;
+                        state.redraw(cx);
+                    }
+                })
+                .ok();
+        })
+        .detach();
+        Self
+    }
+}
+
 #[derive(IntoElement)]
 pub struct PopoverAnchor {
     state: Entity<PopoverState>,
@@ -189,9 +215,13 @@ pub struct PopoverAnchor {
 }
 
 impl RenderOnce for PopoverAnchor {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = self.state.read(cx).anchor_focus.clone();
         let state = self.state;
+        let key = ("popover-anchor", state.entity_id());
+        let mark = window
+            .use_keyed_state(key, cx, |_, cx| AnchorMark::new(&state, cx))
+            .entity_id();
         let measure = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
             let mask = window.content_mask().bounds;
             // An anchor without a size, such as an empty wrapper, still marks a place.
@@ -200,7 +230,11 @@ impl RenderOnce for PopoverAnchor {
                 && bounds.top() <= mask.bottom()
                 && bounds.bottom() >= mask.top();
             state.update(cx, |state, _| {
-                state.anchor = Some(Anchor { bounds, visible });
+                state.anchor = Some(Anchor {
+                    mark,
+                    bounds,
+                    visible,
+                });
             });
         };
         div()
@@ -211,6 +245,27 @@ impl RenderOnce for PopoverAnchor {
     }
 }
 
+/// Lives as long as an `AnchoredPopover` is rendered. The popover closes with it, so one that is
+/// off the page holds neither Escape nor its place.
+struct PanelMark;
+
+impl PanelMark {
+    fn new(state: &Entity<PopoverState>, window: &Window, cx: &mut Context<Self>) -> Self {
+        let (mark, state) = (cx.entity_id(), state.downgrade());
+        cx.on_release_in(window, move |_, window, cx| {
+            state
+                .update(cx, |state, cx| {
+                    if state.panel == Some(mark) {
+                        state.close(window, cx);
+                    }
+                })
+                .ok();
+        })
+        .detach();
+        Self
+    }
+}
+
 #[derive(IntoElement)]
 pub struct AnchoredPopover {
     state: Entity<PopoverState>,
@@ -218,7 +273,7 @@ pub struct AnchoredPopover {
     placement: PopoverPlacement,
     side_anchor: Option<Bounds<Pixels>>,
     parent: Option<Entity<PopoverState>>,
-    escape_parent: Option<EscapeOwner>,
+
     role: Role,
     label: Option<SharedString>,
     veto: Option<Veto>,
@@ -238,7 +293,7 @@ pub fn anchored_popover(
         placement: PopoverPlacement::default(),
         side_anchor: None,
         parent: None,
-        escape_parent: None,
+
         role: Role::Group,
         label: None,
         veto: None,
@@ -283,13 +338,6 @@ impl AnchoredPopover {
         self
     }
 
-    /// Names a surface from outside this module that holds this popover, such as
-    /// `Dock::flyout_escape`, so that a press in the popover does not dismiss it.
-    pub fn escape_parent(mut self, owner: &EscapeOwner) -> Self {
-        self.escape_parent = Some(owner.clone());
-        self
-    }
-
     pub fn role(mut self, role: Role) -> Self {
         self.role = role;
         self
@@ -329,11 +377,22 @@ impl AnchoredPopover {
 impl RenderOnce for AnchoredPopover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let view = window.current_view();
+        let key = ("anchored-popover", self.state.entity_id());
+        let mark = window
+            .use_keyed_state(key, cx, |window, cx| {
+                PanelMark::new(&self.state, window, cx)
+            })
+            .entity_id();
         let parent = self.parent.map(|parent| parent.read(cx).layer.clone());
         let (layer, focus) = self.state.update(cx, |state, cx| {
-            state.layer.place_in_tree(parent.as_ref(), cx);
-            state.layer.set_escape_parent(self.escape_parent);
+            // Its old window may have closed without releasing the panel mark.
+            let moved = state.is_open() && !state.layer.is_in(window);
+            state.layer.place_in_tree(parent.as_ref(), window, cx);
+            if moved {
+                state.close(window, cx);
+            }
             state.view = Some(view);
+            state.panel = Some(mark);
             if state.is_open() {
                 state.veto = self.veto;
                 state.on_dismiss = self.on_dismiss;
