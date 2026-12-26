@@ -52,16 +52,18 @@ pub fn make_updater(
     })
 }
 
-/// Runs inside the relaunched `.app` bundle: verifies its own running identity and reports it.
-pub fn run_report(args: &[String]) {
+pub fn run_report(args: &[String], probe: bool) {
     let marker = Path::new(&args[0]);
-    let extra_args = args[1..].to_vec();
     let host = Host::current().unwrap();
-    let bundle = current_bundle_from_host(&host).unwrap();
-    let version = read_bundle_plist_field(&bundle, "CFBundleShortVersionString")
-        .unwrap_or_else(|| "unknown".into());
-    let identifier = read_bundle_plist_field(&bundle, "CFBundleIdentifier");
-
+    let (version, identifier) = if probe {
+        ("1.0.0".into(), None)
+    } else {
+        let bundle = current_bundle_from_host(&host).unwrap();
+        (
+            read_bundle_plist_field(&bundle, "CFBundleShortVersionString").unwrap(),
+            read_bundle_plist_field(&bundle, "CFBundleIdentifier"),
+        )
+    };
     let tmp = tempfile::tempdir().unwrap();
     let (_, _, pub_pem) = generate_throwaway_keys(tmp.path());
     let dist = tmp.path().join("dist");
@@ -87,41 +89,7 @@ pub fn run_report(args: &[String]) {
             range_bytes_fetched: 0,
             staged_codesign_ok: None,
             tampered_codesign_ok: None,
-            extra_args,
-        },
-    );
-}
-
-/// Runs inside a probe binary to verify `Host::current()` + `Updater::new` refusal paths.
-pub fn run_probe_status(args: &[String]) {
-    let marker = Path::new(&args[0]);
-    let host = Host::current().unwrap();
-    let tmp = tempfile::tempdir().unwrap();
-    let (_, _, pub_pem) = generate_throwaway_keys(tmp.path());
-    let dist = tmp.path().join("dist");
-    fs::create_dir_all(&dist).unwrap();
-    fs::write(dist.join("latest-release.json"), br#"{"assets":[]}"#).unwrap();
-    let updater = make_updater(
-        host.clone(),
-        "1.0.0",
-        &pub_pem,
-        CONTEXT,
-        tmp.path().join("updater"),
-        Vec::new(),
-        Arc::new(LocalReleaseTransport::from_dist(&dist)),
-    );
-    write_report_atomic(
-        marker,
-        &ChildStatusReport {
-            exe: host.exe,
-            version: "1.0.0".into(),
-            identifier: None,
-            status: format_status(&updater.status()),
-            pack_size: 0,
-            range_bytes_fetched: 0,
-            staged_codesign_ok: None,
-            tampered_codesign_ok: None,
-            extra_args: Vec::new(),
+            extra_args: args[1..].to_vec(),
         },
     );
 }
@@ -136,11 +104,12 @@ pub fn run_update(config_path: &str) {
     let pack_name = format!("update-darwin-{ARCH}.pack");
     let pack_size = fs::metadata(config.dist_dir.join(pack_name)).unwrap().len();
     let transport = Arc::new(LocalReleaseTransport::from_dist(&config.dist_dir));
-    let relaunch_args: Vec<OsString> = vec![
+    let mut relaunch_args = super::CHILD_ARGS.map(OsString::from).to_vec();
+    relaunch_args.extend([
         "--child-report".into(),
         config.relaunch_marker.clone().into(),
-        config.relaunch_flag.clone().into(),
-    ];
+        OsString::from(&config.relaunch_flag),
+    ]);
     let updater = make_updater(
         host.clone(),
         &version,
@@ -169,11 +138,11 @@ pub fn run_update(config_path: &str) {
     let mut tampered_codesign_ok = None;
 
     match config.scenario.as_str() {
-        "update" => {
+        "update" | "rollback" => {
             updater.install_on_quit(true);
             updater.handle_quit();
         }
-        "rollback_missing_staged" => {
+        "missing" => {
             updater.install_on_quit(true);
             updater.handle_quit();
             fs::remove_dir_all(&staged_bundle).unwrap();
@@ -189,7 +158,7 @@ pub fn run_update(config_path: &str) {
         }
         "replace_running" => {
             let replacement = config.replacement_bundle.as_ref().unwrap();
-            fs::remove_dir_all(&bundle).unwrap();
+            fs::rename(&bundle, config.dist_dir.join("original.app")).unwrap();
             fs::rename(replacement, &bundle).unwrap();
             updater.install_on_quit(true);
             updater.handle_quit();

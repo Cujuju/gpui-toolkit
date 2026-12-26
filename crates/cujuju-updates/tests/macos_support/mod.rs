@@ -3,25 +3,24 @@
 
 pub mod child;
 
-use cujuju_updates::{
-    Host, Request, Response, Transport, UpdatePlatform,
-    release::{ReleaseConfig, UpdateManifest, build_manifest, keygen},
+mod release;
+use cujuju_updates::Host;
+pub use release::{
+    LocalReleaseTransport, generate_throwaway_keys, package_release, release_config,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::{
-    collections::HashMap,
     fs,
-    io::{self, Cursor},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
-    sync::atomic::{AtomicU64, Ordering},
     thread::sleep,
     time::{Duration, Instant},
 };
 use tempfile::TempDir;
 
+// Pass child arguments after libtest's option terminator, selecting only the fixture.
+pub const CHILD_ARGS: [&str; 4] = ["--ignored", "--exact", "--", "fixture_entry"];
 pub const APP_NAME: &str = "App";
 pub const CONTEXT: &str = "cujuju-macos-packaged-test-v1";
 pub const REPO: &str = "test/macos-packaged";
@@ -30,8 +29,6 @@ pub const ARCH: &str = if cfg!(target_arch = "aarch64") {
 } else {
     "x64"
 };
-const BASE_URL: &str = "https://updates.example.test";
-const API_URL: &str = "https://api.github.com/repos/test/macos-packaged/releases";
 const EXECUTABLE_MODE: u32 = 0o755;
 /// 256 KiB payload so content-defined chunking exercises delta reuse across versions.
 const PAYLOAD_BYTES: usize = 256 * 1024;
@@ -98,8 +95,8 @@ impl PackagedFixture {
             fs::create_dir_all(d).unwrap();
         }
         let (key_file, pub_file, pub_pem) = generate_throwaway_keys(&keys);
-        let installed = build_signed_bundle(&apps, "1.0.0", Some(&id), true);
-        let packaged = build_signed_bundle(&dist, "1.0.1", Some(&id), true);
+        let installed = build_signed_bundle(&apps, "1.0.0", &id);
+        let packaged = build_signed_bundle(&dist, "1.0.1", &id);
         package_release(&dist, &key_file, &pub_file, "1.0.1", CONTEXT, None);
         Self {
             _dir: dir,
@@ -132,7 +129,31 @@ impl PackagedFixture {
         };
         let config_path = self.root.join("config.json");
         fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+        let mut open = Command::new("/usr/bin/open");
+        if scenario == "rollback" {
+            let mv = self.root.join("mv");
+            fs::write(
+                &mv,
+                r#"#!/bin/sh
+case "$1" in
+    *.old.*/new)
+        if [ -d "${1%/*}/app" ] && [ ! -e "$2" ]; then
+            touch "${0%/*}/failed-move"
+            exit 1
+        fi ;;
+esac
+exec /bin/mv "$@"
+"#,
+            )
+            .unwrap();
+            fs::set_permissions(&mv, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+            open.arg("--env").arg(format!(
+                "PATH={}:/usr/bin:/bin:/usr/sbin:/sbin",
+                self.root.display()
+            ));
+        }
         open_bundle(
+            open,
             &self.installed,
             &["--child-run-update", config_path.to_str().unwrap()],
         );
@@ -157,12 +178,7 @@ fn payload_bytes(version: &str) -> Vec<u8> {
 }
 
 /// Builds a disposable Mach-O `.app` bundle by copying the test binary and ad-hoc signing it.
-pub fn build_signed_bundle(
-    parent: &Path,
-    version: &str,
-    identifier: Option<&str>,
-    ad_hoc_sign: bool,
-) -> PathBuf {
+pub fn build_signed_bundle(parent: &Path, version: &str, identifier: &str) -> PathBuf {
     let bundle = parent.join(format!("{APP_NAME}.app"));
     let contents = bundle.join("Contents");
     let macos = contents.join("MacOS");
@@ -177,14 +193,12 @@ pub fn build_signed_bundle(
     fs::write(resources.join("payload.bin"), payload_bytes(version)).unwrap();
     std::os::unix::fs::symlink("payload.bin", resources.join("current")).unwrap();
 
-    let id_entry = identifier
-        .map(|id| format!("<key>CFBundleIdentifier</key><string>{id}</string>\n"))
-        .unwrap_or_default();
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-{id_entry}<key>CFBundleExecutable</key><string>{APP_NAME}</string>
+<key>CFBundleIdentifier</key><string>{identifier}</string>
+<key>CFBundleExecutable</key><string>{APP_NAME}</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>{version}</string>
 <key>CFBundleVersion</key><string>{version}</string>
@@ -194,7 +208,7 @@ pub fn build_signed_bundle(
     );
     fs::write(contents.join("Info.plist"), plist).unwrap();
 
-    if ad_hoc_sign {
+    {
         let out = Command::new("codesign")
             .args(["--force", "--deep", "--sign", "-"])
             .arg(&bundle)
@@ -240,137 +254,6 @@ pub fn inspect_signing_and_gatekeeper(bundle: &Path) -> SigningPolicy {
     }
 }
 
-pub fn generate_throwaway_keys(dir: &Path) -> (PathBuf, PathBuf, String) {
-    let key_file = dir.join("throwaway-private.pem");
-    let pub_file = dir.join("throwaway-public.pem");
-    let config = ReleaseConfig {
-        app_name: APP_NAME.into(),
-        repo: REPO.into(),
-        signature_context: CONTEXT.into(),
-        dist: dir.into(),
-        public_key_file: pub_file.clone(),
-        key_file: key_file.clone(),
-        version: "1.0.0".into(),
-        archs: vec![(UpdatePlatform::Darwin, vec![ARCH.into()])],
-        update_source: Box::new(|_, _, _| PathBuf::from(format!("{APP_NAME}.app"))),
-        extra_files: Box::new(|_, _| Vec::new()),
-        tag_source_commit: false,
-    };
-    keygen(&config).unwrap();
-    let public_pem = fs::read_to_string(&pub_file).unwrap();
-    (key_file, pub_file, public_pem)
-}
-
-pub fn package_release(
-    dist: &Path,
-    key_file: &Path,
-    pub_file: &Path,
-    version: &str,
-    signature_context: &str,
-    manifest_override: Option<fn(&mut UpdateManifest)>,
-) -> u64 {
-    let config = ReleaseConfig {
-        app_name: APP_NAME.into(),
-        repo: REPO.into(),
-        signature_context: signature_context.into(),
-        dist: dist.into(),
-        public_key_file: pub_file.into(),
-        key_file: key_file.into(),
-        version: version.into(),
-        archs: vec![(UpdatePlatform::Darwin, vec![ARCH.into()])],
-        update_source: Box::new(|_, _, _| PathBuf::from(format!("{APP_NAME}.app"))),
-        extra_files: Box::new(|_, _| Vec::new()),
-        tag_source_commit: false,
-    };
-    let mut manifest = build_manifest(&config, UpdatePlatform::Darwin).unwrap();
-    if let Some(mutate) = manifest_override {
-        mutate(&mut manifest);
-    }
-    let manifest_name = "update-darwin.json";
-    let index_name = manifest.files[0].name.clone();
-    let pack_name = format!("update-darwin-{ARCH}.pack");
-    fs::write(
-        dist.join(manifest_name),
-        serde_json::to_vec(&manifest).unwrap(),
-    )
-    .unwrap();
-    let release = json!({
-        "tag_name": format!("v{version}"),
-        "draft": false,
-        "prerelease": false,
-        "assets": [
-            { "name": manifest_name, "browser_download_url": format!("{BASE_URL}/{version}/{manifest_name}") },
-            { "name": index_name, "browser_download_url": format!("{BASE_URL}/{version}/{index_name}") },
-            { "name": pack_name, "browser_download_url": format!("{BASE_URL}/{version}/{pack_name}") },
-        ],
-    });
-    fs::write(
-        dist.join("latest-release.json"),
-        serde_json::to_vec(&release).unwrap(),
-    )
-    .unwrap();
-    fs::metadata(dist.join(&pack_name)).unwrap().len()
-}
-
-pub struct LocalReleaseTransport {
-    routes: HashMap<String, PathBuf>,
-    pub range_bytes_fetched: AtomicU64,
-}
-
-impl LocalReleaseTransport {
-    pub fn from_dist(dist: &Path) -> Self {
-        let release: serde_json::Value =
-            serde_json::from_slice(&fs::read(dist.join("latest-release.json")).unwrap()).unwrap();
-        let mut routes = HashMap::new();
-        routes.insert(
-            format!("{API_URL}/latest"),
-            dist.join("latest-release.json"),
-        );
-        for asset in release["assets"].as_array().unwrap() {
-            let name = asset["name"].as_str().unwrap();
-            let url = asset["browser_download_url"].as_str().unwrap();
-            routes.insert(url.into(), dist.join(name));
-        }
-        Self {
-            routes,
-            range_bytes_fetched: AtomicU64::new(0),
-        }
-    }
-}
-
-impl Transport for LocalReleaseTransport {
-    fn get(&self, request: &Request<'_>) -> io::Result<Response> {
-        let Some(path) = self.routes.get(request.url) else {
-            return Ok(Response {
-                status: 404,
-                content_range: None,
-                body: Box::new(Cursor::new(Vec::new())),
-            });
-        };
-        let bytes = fs::read(path)?;
-        if let Some((_, value)) = request.headers.iter().find(|(k, _)| *k == "range") {
-            let (start, end) = value
-                .strip_prefix("bytes=")
-                .and_then(|s| s.split_once('-'))
-                .unwrap();
-            let (start, end): (usize, usize) = (start.parse().unwrap(), end.parse().unwrap());
-            let slice = bytes[start..=end].to_vec();
-            self.range_bytes_fetched
-                .fetch_add(slice.len() as u64, Ordering::Relaxed);
-            return Ok(Response {
-                status: 206,
-                content_range: Some(format!("bytes {start}-{end}/{}", bytes.len())),
-                body: Box::new(Cursor::new(slice)),
-            });
-        }
-        Ok(Response {
-            status: 200,
-            content_range: None,
-            body: Box::new(Cursor::new(bytes)),
-        })
-    }
-}
-
 pub fn read_bundle_plist_field(bundle: &Path, key: &str) -> Option<String> {
     let value = plist::Value::from_file(bundle.join("Contents/Info.plist")).ok()?;
     value
@@ -403,11 +286,12 @@ pub fn wait_for_report(path: &Path) -> ChildStatusReport {
     }
 }
 
-pub fn open_bundle(bundle: &Path, args: &[&str]) {
-    let out = Command::new("open")
+fn open_bundle(mut open: Command, bundle: &Path, args: &[&str]) {
+    let out = open
         .arg("-n")
         .arg(bundle)
         .arg("--args")
+        .args(CHILD_ARGS)
         .args(args)
         .output()
         .unwrap();

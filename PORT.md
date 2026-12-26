@@ -128,7 +128,7 @@ Other platforms and physical IME testing remain in [phase 8](https://github.com/
 - [x] `electron-updates` — automatic and manual downloads, scheduled checks after sleep, channel switches mid-operation, two staging slots, a ready update kept through failed refreshes and one-line errors. [Updater](crates/cujuju-updates/src/updater.rs), [schedule](crates/cujuju-updates/src/schedule.rs) and [lifecycle tests](crates/cujuju-updates/src/updater_tests.rs)
 - [x] `electron-updates` — staged contents rechecked before each launch, elevated retry on Windows, refusal of translocated, unbundled and unwritable installs, swaps that replace only the app that was running, rollback and relaunch. Bundle versions, executables and identifiers come from the top-level XML or binary plist entries. [Install](crates/cujuju-updates/src/install.rs), [identity](crates/cujuju-updates/src/installed.rs), [swap](crates/cujuju-updates/src/swap.rs), [install tests](crates/cujuju-updates/src/install_tests.rs) and [swap tests](crates/cujuju-updates/src/swap_tests.rs)
 - [x] `electron-updates` — key generation, signing, per-OS nightly uploads with the manifest last, retry that skips identical files, uploads that never replace a file even when publishers overlap, one command per output folder, refusal of files repackaged after signing, refused drafts, promotion only after checking the published manifests and indexes as an app would, and dry runs. [Release tool](crates/cujuju-updates/src/release/mod.rs) and [release tests](crates/cujuju-updates/src/release/tests.rs)
-- [ ] `electron-updates` — a real UAC prompt, and an NSIS, AppImage and signed app bundle update between packaged versions.
+- [ ] `electron-updates` — a real UAC prompt, NSIS and AppImage updates, Developer ID and notarized Gatekeeper acceptance, and OS-triggered App Translocation.
 - [x] `electron-demo-screenshots` — seeded scenes, one launch or one per scheme, readiness and exit reasons, layout settling, growth, restored viewport and cleanup after failure. [Capture](crates/cujuju-capture/src/capture.rs), [stage](crates/cujuju-capture/src/stage.rs) and [pixel tests](crates/cujuju-capture/src/capture_tests.rs)
 - [x] `electron-demo-screenshots` — release promotion from an up-to-date main, unchanged images, generated branch, reused pull request and merge fallback. [Promotion](crates/cujuju-capture/src/promote.rs) and [command tests](crates/cujuju-capture/src/promote_tests.rs)
 - [x] [Updates page](playground/src/updates.rs) and [capture command](playground/src/capture.rs) — every playground page in both themes. Tests cover recovery from a damaged download, a dry-run install and identical repeat captures.
@@ -167,20 +167,24 @@ delete.
 GPUI has no Windows headless renderer, so capture draws with GPUI's D3D11 renderer into a hidden
 window.
 
-On macOS 26.6.2 (arm64), [packaged macOS tests](crates/cujuju-updates/tests/macos_packaged.rs)
-verified disposable ad-hoc signed Mach-O `.app` bundles end-to-end through `release::keygen`,
-`release::build_manifest`, `Updater` delta seeding, `SystemLauncher`, the real swap script and
-LaunchServices `open` relaunch: v1.0.0 updated to v1.0.1 (reusing v1.0.0 chunks), preserved
-`codesign --verify --deep --strict` before and after swap, forwarded relaunch flags, preserved
-and relaunched v1.0.0 on pre-replacement failure when the staged bundle disappeared before swap,
-rejected tampered staged bundles, preserved a manual reinstall while running, rejected mismatched
-bundle versions, bundle identifiers, signature contexts and tampered manifests, and refused live
-`Host::current()` runs from a simulated temp `/AppTranslocation/` path, read-only parent folders
-and unbundled binaries. `spctl --assess --type exec` returned exit code 3 (`rejected`) on the
-ad-hoc signed bundles (`Signature=adhoc`, `TeamIdentifier=not set`), confirming ad-hoc signing
-does not prove Gatekeeper acceptance; Developer ID signing, Apple notarization and OS-triggered
-App Translocation remain open in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24) alongside
-the Windows, Linux and interrupted-swap checks.
+On a logged-in macOS desktop with Gatekeeper enabled, run the six
+[packaged checks](crates/cujuju-updates/tests/macos_packaged.rs) for [#38](https://github.com/Cujuju/gpui-toolkit/issues/38)
+with `cargo test --locked -p cujuju-updates --test macos_packaged -- --ignored test_ --nocapture`.
+They use disposable bundles, a throwaway release key and local files for GitHub responses.
+
+On macOS 26.6.2 arm64, the updater reused installed chunks, swapped ad hoc signed Mach-O
+bundles from 1.0.0 to 1.0.1 and relaunched through LaunchServices with the expected path,
+identifier, version and arguments. Plain `open` tried to foreground an exited process
+before LaunchServices finished unregistering it. `open -n` requested a fresh instance,
+including when another copy was still running. Strict codesign verification passed. A missing stage
+left 1.0.0 in place. A fixture-local `mv` forced the final rename to fail after the original
+was set aside. The swap script restored 1.0.0. Both cases relaunched the original signed app.
+
+Checks rejected a modified stage, manual replacement while running, mismatched bundle
+version or identifier, wrong signing context and altered manifest version. Unbundled,
+unwritable and simulated `/AppTranslocation/` paths were refused. Gatekeeper rejected
+the ad hoc bundles (`spctl --assess --type exec` exited 3). Developer ID signing,
+notarized acceptance and actual OS translocation remain open in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
 
 ## [8. Verification](https://github.com/Cujuju/gpui-toolkit/issues/9)
 
