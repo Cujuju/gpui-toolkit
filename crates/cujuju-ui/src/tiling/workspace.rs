@@ -5,7 +5,8 @@ use super::resize_drag::ResizeDrag;
 use super::tab_strip::{StripState, TabDrag};
 use super::tile::TileContext;
 use super::{length, number};
-use crate::hooks::{DragReason, EscapeOwner, PointerDrag};
+use crate::gestures::watch;
+use crate::hooks::{EscapeOwner, PointerDrag};
 use crate::popup_menu::PopupMenu;
 use cujuju_workspace::tiling::{
     PUSH_MIN_TILE_PX, TileLayout, TileLayoutOptions, TileNode, TileSize, WorkspaceGeometry,
@@ -68,32 +69,6 @@ impl TilingWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let blur = cx.observe_window_activation(window, |this, window, cx| {
-            if !window.is_window_active() {
-                this.end_gesture(DragReason::Blur, window, cx);
-                this.cancel_placing(window, cx);
-            }
-        });
-        let id = window.window_handle().window_id();
-        let this = cx.weak_entity();
-        let intercept = cx.intercept_keystrokes(move |event, window, cx| {
-            if event.keystroke.key != "escape" || window.window_handle().window_id() != id {
-                return;
-            }
-            let Ok(escape) = this.read_with(cx, |this, _| this.escape.clone()) else {
-                return;
-            };
-            escape.dismiss(window, cx, |window, cx| {
-                this.update(cx, |this, cx| {
-                    if this.pointer.active() {
-                        this.end_gesture(DragReason::Escape, window, cx);
-                    } else {
-                        this.cancel_placing(window, cx);
-                    }
-                })
-                .ok();
-            });
-        });
         Self {
             layout,
             height_px: None,
@@ -113,7 +88,7 @@ impl TilingWorkspace {
             trail_px: None,
             escape: EscapeOwner::new(window, cx),
             overlay_open: false,
-            _subscriptions: [blur, intercept],
+            _subscriptions: watch(window, cx),
         }
     }
 

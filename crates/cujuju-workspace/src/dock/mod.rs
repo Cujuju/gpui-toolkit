@@ -8,6 +8,7 @@ mod layout;
 mod menu;
 mod order;
 mod rail;
+mod settings;
 mod sizing;
 mod spec;
 mod split;
@@ -22,6 +23,7 @@ pub use order::RailPartition;
 pub use rail::{
     FocusMove, MIN_VISIBLE_RAIL_ITEMS, RAIL_PAN_THRESHOLD_PX, rail_tab_stop, visible_rail_count,
 };
+pub use settings::DockSettings;
 pub use sizing::{
     CONTENT_MAX_GROUP_FRACTION, CONTENT_SLACK_DIGITS, FlexBasis, FlyoutWidth, MemberFlex,
     content_size,

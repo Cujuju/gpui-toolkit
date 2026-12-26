@@ -1,0 +1,824 @@
+use cujuju_ui::dock::*;
+use cujuju_workspace::dock::*;
+use gpui::{
+    AnyWindowHandle, Bounds, Context, Entity, FocusHandle, Modifiers, MouseButton, Pixels, Render,
+    Subscription, TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
+};
+use serde_json::json;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+const LEFT: Option<MouseButton> = Some(MouseButton::Left);
+
+/// Panel content with state of its own, to prove every move keeps it.
+struct Body {
+    id: String,
+    width: Pixels,
+    focus: FocusHandle,
+}
+
+impl Render for Body {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let selector = format!("body-{}", self.id);
+        div()
+            .debug_selector(move || selector)
+            .track_focus(&self.focus)
+            .flex_none()
+            .w(self.width)
+            .h(px(40.))
+    }
+}
+
+struct Host {
+    dock: Entity<Dock>,
+    crumbs: Entity<DockBreadcrumbs>,
+    bodies: HashMap<String, Entity<Body>>,
+    events: Rc<RefCell<Vec<DockViewEvent>>>,
+    _events: Subscription,
+}
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.crumbs.clone())
+            .child(div().flex_1().min_h_0().child(self.dock.clone()))
+    }
+}
+
+fn open(
+    options: DockOptions,
+    look: DockLook,
+    specs: Vec<PanelSpec>,
+    cx: &mut TestAppContext,
+) -> (Entity<Host>, &mut VisualTestContext) {
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let dock = cx.new(|cx| Dock::new(options, look, window, cx));
+        let mut bodies = HashMap::new();
+        for spec in specs {
+            let id = spec.id.clone();
+            let body = cx.new(|cx| Body {
+                id: id.clone(),
+                width: px(100.),
+                focus: cx.focus_handle().tab_stop(true),
+            });
+            bodies.insert(id.clone(), body.clone());
+            let panel = DockPanel::new(spec, format!("Panel {id}"), body)
+                .look(|look| look.detachable = true);
+            dock.update(cx, |dock, cx| dock.add_panel(panel, cx))
+                .unwrap();
+        }
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let log = events.clone();
+        let _events = cx.subscribe(&dock, move |_, _, event: &DockViewEvent, _| {
+            log.borrow_mut().push(event.clone());
+        });
+        Host {
+            crumbs: cx.new(|cx| DockBreadcrumbs::new(dock.clone(), cx)),
+            dock,
+            bodies,
+            events,
+            _events,
+        }
+    });
+    cx.simulate_resize(size(px(900.), px(600.)));
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    (host, cx)
+}
+
+fn specs(ids: &[&str]) -> Vec<PanelSpec> {
+    ids.iter().map(|id| PanelSpec::new(*id)).collect()
+}
+
+fn columns() -> DockOptions {
+    DockOptions {
+        orientation: Orientation::Horizontal,
+        policy: OpenPolicy::Multi,
+        ..DockOptions::default()
+    }
+}
+
+fn floating() -> DockOptions {
+    DockOptions {
+        auto_hide: true,
+        hover_to_open: true,
+        policy: OpenPolicy::Single,
+        ..columns()
+    }
+}
+
+fn dock(host: &Entity<Host>, cx: &mut VisualTestContext) -> Entity<Dock> {
+    host.read_with(cx, |host, _| host.dock.clone())
+}
+
+fn read<R>(
+    host: &Entity<Host>,
+    cx: &mut VisualTestContext,
+    read: impl FnOnce(&DockState) -> R,
+) -> R {
+    host.read_with(cx, |host, cx| read(host.dock.read(cx).state()))
+}
+
+fn is_open(host: &Entity<Host>, id: &str, cx: &mut VisualTestContext) -> bool {
+    read(host, cx, |state| state.is_open(id))
+}
+
+fn order(host: &Entity<Host>, cx: &mut VisualTestContext) -> Vec<String> {
+    read(host, cx, |state| state.order().map(str::to_owned).collect())
+}
+
+fn edit(host: &Entity<Host>, cx: &mut VisualTestContext, change: impl FnOnce(&mut DockState)) {
+    dock(host, cx).update(cx, |dock, cx| dock.edit(change, cx));
+    cx.run_until_parked();
+}
+
+/// Everything reported since the last call, without window moves.
+fn events(host: &Entity<Host>, cx: &mut VisualTestContext) -> Vec<DockViewEvent> {
+    let mut events = host.read_with(cx, |host, _| host.events.take());
+    events.retain(|event| !matches!(event, DockViewEvent::WindowMoved { .. }));
+    events
+}
+
+fn bounds(selector: &'static str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not on screen"))
+}
+
+fn click(selector: &'static str, cx: &mut VisualTestContext) {
+    let at = bounds(selector, cx).center();
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn drag(from: gpui::Point<Pixels>, to: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    let half = point((from.x + to.x) / 2., (from.y + to.y) / 2.);
+    cx.simulate_mouse_move(half, LEFT, Modifiers::none());
+    cx.simulate_mouse_move(to, LEFT, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Presses and lets go, as a click from the keyboard needs both.
+fn press(keys: &'static str, cx: &mut VisualTestContext) {
+    for key in keys.split(' ') {
+        cx.simulate_keystrokes(key);
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        cx.run_until_parked();
+    }
+}
+
+fn release(at: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn wait(time: Duration, cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(time);
+    cx.run_until_parked();
+}
+
+fn focus_body(host: &Entity<Host>, id: &str, cx: &mut VisualTestContext) {
+    let focus = host.read_with(cx, |host, cx| host.bodies[id].read(cx).focus.clone());
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn headers_disclose_their_panels(cx: &mut TestAppContext) {
+    let (host, cx) = open(
+        DockOptions::default(),
+        DockLook::default(),
+        specs(&["a", "b", "c"]),
+        cx,
+    );
+    assert!(cx.debug_bounds("body-a").is_none());
+    click("activator-a", cx);
+    assert!(is_open(&host, "a", cx));
+    let (body, next) = (bounds("body-a", cx), bounds("header-b", cx));
+    assert!(body.top() >= bounds("header-a", cx).bottom());
+    assert!(
+        next.top() >= body.bottom(),
+        "content pushes the next header down"
+    );
+
+    click("pin-a", cx);
+    click("activator-b", cx);
+    assert!(
+        is_open(&host, "a", cx),
+        "a pinned panel survives its sibling opening"
+    );
+    click("activator-c", cx);
+    assert!(!is_open(&host, "b", cx), "an unpinned panel does not");
+}
+
+#[gpui::test]
+fn filled_docks_share_all_their_space(cx: &mut TestAppContext) {
+    let options = DockOptions {
+        mode: DockMode::Fill,
+        policy: OpenPolicy::Multi,
+        ..DockOptions::default()
+    };
+    let (host, cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
+    edit(&host, cx, DockState::expand_all);
+    let (a, b, all) = (
+        bounds("panel-a", cx),
+        bounds("panel-b", cx),
+        bounds("dock", cx),
+    );
+    assert!((a.size.height - b.size.height).abs() <= px(2.));
+    assert!(all.bottom() - b.bottom() <= px(2.));
+
+    edit(&host, cx, |state| {
+        state.options.orientation = Orientation::Horizontal
+    });
+    let (a, b) = (bounds("panel-a", cx), bounds("panel-b", cx));
+    assert!((a.size.width - b.size.width).abs() <= px(2.));
+    assert!(all.right() - b.right() <= px(2.));
+}
+
+#[gpui::test]
+fn rail_buttons_open_columns_beside_the_rail(cx: &mut TestAppContext) {
+    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    click("activator-b", cx);
+    click("activator-a", cx);
+    let (rail, a, b) = (
+        bounds("rail", cx),
+        bounds("panel-a", cx),
+        bounds("panel-b", cx),
+    );
+    assert_eq!(a.left(), rail.right());
+    assert_eq!(
+        b.left(),
+        a.right(),
+        "columns follow the order, not the opening sequence"
+    );
+    assert_eq!(a.size.width, px(230.));
+
+    edit(&host, cx, |state| state.options.rail_side = RailSide::Right);
+    let (rail, a, b) = (
+        bounds("rail", cx),
+        bounds("panel-a", cx),
+        bounds("panel-b", cx),
+    );
+    assert!(rail.left() > a.left());
+    assert_eq!(a.right(), rail.left());
+    assert_eq!(b.right(), a.left());
+
+    click("title-a", cx);
+    assert!(!is_open(&host, "a", cx), "the column title folds it back");
+}
+
+#[gpui::test]
+fn a_pinned_column_stands_before_the_rail_and_its_title_takes_the_focus(cx: &mut TestAppContext) {
+    let options = DockOptions {
+        rail_divider: Some(true),
+        ..columns()
+    };
+    let (host, cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
+    click("activator-a", cx);
+    cx.simulate_keystrokes("tab");
+    click("pin-a", cx);
+    let (rail, a) = (bounds("rail", cx), bounds("panel-a", cx));
+    assert!(a.right() <= rail.left() + px(1.));
+    assert!(
+        cx.debug_bounds("splitter-a").is_none(),
+        "the rail is not a movable boundary"
+    );
+
+    // The title collapses the column but the pin stays, so it returns to the same place.
+    click("title-a", cx);
+    assert!(!is_open(&host, "a", cx) && read(&host, cx, |state| state.is_pinned("a")));
+    click("activator-a", cx);
+    click("close-a", cx);
+    assert!(
+        !read(&host, cx, |state| state.is_pinned("a")),
+        "close also forgets the pin"
+    );
+
+    edit(&host, cx, |state| {
+        for id in ["a", "b"] {
+            state.toggle_pin(id);
+            state.set_open(id, true);
+        }
+    });
+    assert_eq!(
+        bounds("rail", cx).size.width,
+        px(0.),
+        "an empty rail takes no space"
+    );
+}
+
+#[gpui::test]
+fn activators_move_focus_open_and_reorder_from_the_keyboard(cx: &mut TestAppContext) {
+    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b", "c"]), cx);
+    click("activator-a", cx);
+    cx.simulate_keystrokes("left");
+    assert!(!is_open(&host, "a", cx));
+    cx.simulate_keystrokes("up right");
+    assert!(is_open(&host, "c", cx), "focus wraps to the last button");
+    press("home enter end left", cx);
+    cx.run_until_parked();
+    assert!(is_open(&host, "a", cx) && !is_open(&host, "c", cx));
+    cx.simulate_keystrokes("alt-up");
+    assert_eq!(order(&host, cx), ["a", "c", "b"]);
+}
+
+#[gpui::test]
+fn dragging_a_rail_button_reorders_and_a_cancelled_drag_does_not(cx: &mut TestAppContext) {
+    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b", "c"]), cx);
+    let (a, c) = (
+        bounds("activator-a", cx).center(),
+        bounds("activator-c", cx),
+    );
+    let below = point(c.center().x, c.bottom() + px(4.));
+
+    drag(a, below, cx);
+    assert!(cx.debug_bounds("dock-insertion").is_some());
+    cx.simulate_keystrokes("escape");
+    release(below, cx);
+    assert_eq!(order(&host, cx), ["a", "b", "c"], "Escape cancels");
+
+    drag(a, below, cx);
+    cx.simulate_mouse_move(below, None, Modifiers::none());
+    release(below, cx);
+    assert_eq!(
+        order(&host, cx),
+        ["a", "b", "c"],
+        "so does a release the window missed"
+    );
+
+    drag(a, below, cx);
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    release(below, cx);
+    assert_eq!(
+        order(&host, cx),
+        ["a", "b", "c"],
+        "so does losing the window"
+    );
+
+    drag(a, below, cx);
+    release(below, cx);
+    assert_eq!(order(&host, cx), ["b", "c", "a"]);
+    assert!(!is_open(&host, "a", cx), "the drop is not a click");
+}
+
+#[gpui::test]
+fn columns_reorder_by_their_titles_on_either_side(cx: &mut TestAppContext) {
+    for side in [RailSide::Left, RailSide::Right] {
+        let options = DockOptions {
+            rail_side: side,
+            ..columns()
+        };
+        let (host, cx) = open(options, DockLook::default(), specs(&["a", "b", "c"]), cx);
+        edit(&host, cx, |state| {
+            state.set_open("a", true);
+            state.set_open("c", true);
+        });
+        let from = bounds("title-a", cx).center();
+        let far = bounds("panel-c", cx);
+        let past = if side == RailSide::Left {
+            far.right() - px(4.)
+        } else {
+            far.left() + px(4.)
+        };
+        let to = point(past, from.y);
+        drag(from, to, cx);
+        release(to, cx);
+        assert_eq!(
+            order(&host, cx),
+            ["c", "b", "a"],
+            "closed b keeps its place"
+        );
+    }
+}
+
+#[gpui::test]
+fn boundaries_resize_cancel_and_collapse(cx: &mut TestAppContext) {
+    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    edit(&host, cx, DockState::expand_all);
+    events(&host, cx);
+    let grip = bounds("splitter-a", cx).center();
+
+    cx.simulate_mouse_down(grip, MouseButton::Left, Modifiers::none());
+    release(grip, cx);
+    assert_eq!(
+        read(&host, cx, |state| state.size_of("a")),
+        None,
+        "a click sets no size"
+    );
+
+    let right = point(grip.x + px(50.), grip.y);
+    drag(grip, right, cx);
+    assert_eq!(bounds("panel-a", cx).size.width, px(280.));
+    cx.simulate_keystrokes("escape");
+    release(right, cx);
+    assert_eq!(bounds("panel-a", cx).size.width, px(230.));
+    assert!(
+        events(&host, cx).is_empty(),
+        "a cancelled drag reports nothing"
+    );
+
+    drag(grip, right, cx);
+    release(right, cx);
+    assert_eq!(bounds("panel-a", cx).size.width, px(280.));
+    assert_eq!(bounds("panel-b", cx).size.width, px(180.));
+    assert_eq!(
+        events(&host, cx),
+        [DockViewEvent::Changed(DockEvent::SizesChanged)]
+    );
+
+    cx.simulate_keystrokes("left shift-right");
+    cx.run_until_parked();
+    let after = 280. - SPLIT_STEP_PX + SPLIT_COARSE_STEP_PX;
+    assert_eq!(read(&host, cx, |state| state.size_of("a")), Some(after));
+
+    let grip = bounds("splitter-a", cx).center();
+    let past = point(bounds("panel-a", cx).left() + px(2.), grip.y);
+    drag(grip, past, cx);
+    assert!(cx.debug_bounds("collapse-candidate").is_some());
+    release(past, cx);
+    assert!(
+        !is_open(&host, "a", cx),
+        "overdragging closes the squeezed panel"
+    );
+}
+
+#[gpui::test]
+fn a_right_rail_flips_the_boundary(cx: &mut TestAppContext) {
+    let options = DockOptions {
+        rail_side: RailSide::Right,
+        ..columns()
+    };
+    let (host, cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
+    edit(&host, cx, DockState::expand_all);
+    let grip = bounds("splitter-a", cx).center();
+    let left = point(grip.x - px(40.), grip.y);
+    drag(grip, left, cx);
+    release(left, cx);
+    assert_eq!(bounds("panel-a", cx).size.width, px(270.));
+}
+
+#[gpui::test]
+fn a_short_rail_moves_buttons_into_a_menu(cx: &mut TestAppContext) {
+    let ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let (host, cx) = open(columns(), DockLook::default(), specs(&ids), cx);
+    cx.simulate_resize(size(px(900.), px(300.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("activator-h").is_none());
+    let more = bounds("more-panels", cx);
+    assert!(more.bottom() <= bounds("rail", cx).bottom());
+
+    click("more-panels", cx);
+    click("menu-item-Panel h", cx);
+    assert!(is_open(&host, "h", cx));
+    click("more-panels", cx);
+    assert!(cx.debug_bounds("popup-menu").is_some());
+    click("more-panels", cx);
+    assert!(
+        cx.debug_bounds("popup-menu").is_none(),
+        "a second click closes the menu"
+    );
+
+    edit(&host, cx, |state| {
+        state.options.rail_overflow = RailOverflow::Pan
+    });
+    assert!(cx.debug_bounds("more-panels").is_none());
+    let before = bounds("activator-a", cx).top();
+    let press = bounds("activator-b", cx).center();
+    let up = point(press.x, press.y - px(60.));
+    cx.simulate_mouse_down(press, MouseButton::Middle, Modifiers::none());
+    cx.simulate_mouse_move(up, Some(MouseButton::Middle), Modifiers::none());
+    cx.simulate_mouse_up(up, MouseButton::Middle, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(bounds("activator-a", cx).top(), before - px(60.));
+}
+
+#[gpui::test]
+fn hovering_opens_a_flyout_and_leaving_closes_it(cx: &mut TestAppContext) {
+    let (host, cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
+    let button = bounds("activator-a", cx);
+    cx.simulate_mouse_move(button.center(), None, Modifiers::none());
+    wait(HOVER_OPEN_DELAY / 2, cx);
+    assert!(!is_open(&host, "a", cx));
+    wait(HOVER_OPEN_DELAY, cx);
+    let flyout = bounds("flyout-a", cx);
+    assert_eq!(flyout.left(), button.right());
+    assert!(cx.debug_bounds("flyout-marker").is_some());
+
+    let away = point(px(700.), px(500.));
+    cx.simulate_mouse_move(away, None, Modifiers::none());
+    wait(HOVER_LEAVE_GRACE / 2, cx);
+    cx.simulate_mouse_move(flyout.center(), None, Modifiers::none());
+    wait(HOVER_LEAVE_GRACE * 2, cx);
+    assert!(
+        is_open(&host, "a", cx),
+        "reaching the panel in time keeps it"
+    );
+
+    cx.simulate_mouse_move(away, None, Modifiers::none());
+    wait(HOVER_LEAVE_GRACE * 2, cx);
+    assert!(!is_open(&host, "a", cx));
+
+    // A press inside commits it, so leaving no longer closes it.
+    cx.simulate_mouse_move(button.center(), None, Modifiers::none());
+    wait(HOVER_OPEN_DELAY * 2, cx);
+    let inside = bounds("flyout-a", cx);
+    click("body-a", cx);
+    assert!(inside.contains(&bounds("body-a", cx).center()));
+    cx.simulate_mouse_move(away, None, Modifiers::none());
+    wait(HOVER_LEAVE_GRACE * 2, cx);
+    assert!(is_open(&host, "a", cx));
+}
+
+#[gpui::test]
+fn flyouts_close_by_escape_outside_press_and_focus_leaving(cx: &mut TestAppContext) {
+    let (host, cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
+    click("activator-a", cx);
+    assert!(cx.debug_bounds("flyout-a").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!is_open(&host, "a", cx));
+    // Focus is back on the activator, so the keyboard opens it again.
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    assert!(is_open(&host, "a", cx));
+
+    let away = point(px(700.), px(500.));
+    cx.simulate_click(away, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!is_open(&host, "a", cx));
+
+    // Its own activator toggles it instead of dismissing and reopening it.
+    click("activator-a", cx);
+    click("activator-a", cx);
+    assert!(!is_open(&host, "a", cx));
+
+    click("activator-a", cx);
+    focus_body(&host, "a", cx);
+    assert!(is_open(&host, "a", cx), "focus inside does not close it");
+    let other = cx.update(|_, cx| cx.focus_handle());
+    cx.update(|window, cx| window.focus(&other, cx));
+    cx.run_until_parked();
+    assert!(!is_open(&host, "a", cx));
+
+    // Hovered open, it holds no focus. Escape still closes it.
+    let button = bounds("activator-b", cx).center();
+    cx.simulate_mouse_move(button, None, Modifiers::none());
+    wait(HOVER_OPEN_DELAY * 2, cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!is_open(&host, "b", cx));
+}
+
+#[gpui::test]
+fn pinning_a_flyout_docks_the_same_content(cx: &mut TestAppContext) {
+    let (host, cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
+    click("activator-a", cx);
+    let floating = bounds("flyout-a", cx).size.width;
+    focus_body(&host, "a", cx);
+    click("pin-a", cx);
+    assert!(cx.debug_bounds("flyout-a").is_none());
+    let column = bounds("panel-a", cx);
+    assert_eq!(column.size.width, floating, "docking does not resize it");
+    assert!(column.contains(&bounds("body-a", cx).center()));
+}
+
+#[gpui::test]
+fn vertical_flyouts_drop_below_their_header(cx: &mut TestAppContext) {
+    let options = DockOptions {
+        orientation: Orientation::Vertical,
+        ..floating()
+    };
+    let (_, cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
+    let next = bounds("header-b", cx).top();
+    click("activator-a", cx);
+    let (header, flyout) = (bounds("header-a", cx), bounds("flyout-a", cx));
+    assert_eq!(flyout.top(), header.bottom());
+    assert!(flyout.size.width >= bounds("dock", cx).size.width.min(px(900. * 0.6)));
+    assert_eq!(
+        bounds("header-b", cx).top(),
+        next,
+        "nothing moves to make room"
+    );
+}
+
+#[gpui::test]
+fn the_panel_menu_runs_commands_and_returns_focus(cx: &mut TestAppContext) {
+    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    click("activator-a", cx);
+    cx.simulate_keystrokes("shift-f10");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("popup-menu").is_some());
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(read(&host, cx, |state| state.is_pinned("a")));
+    cx.simulate_keystrokes("alt-down");
+    assert_eq!(order(&host, cx), ["b", "a"], "focus returned to the button");
+
+    let b = bounds("activator-b", cx).center();
+    cx.simulate_mouse_down(b, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(b, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    click("menu-item-Move Up", cx);
+    assert_eq!(order(&host, cx), ["b", "a"], "a disabled row does nothing");
+    click("menu-item-Move Down", cx);
+    assert_eq!(order(&host, cx), ["a", "b"]);
+}
+
+#[gpui::test]
+fn leaves_ask_their_host_and_breadcrumbs_cut_the_path(cx: &mut TestAppContext) {
+    let leaf = |parent: &str| LeafSpec {
+        parent: Some(parent.into()),
+        open: true,
+    };
+    let mut panels = specs(&["src", "ui", "dock", "view"]);
+    panels.push(PanelSpec::leaf("file", leaf("view")));
+    let (host, cx) = open(columns(), DockLook::default(), panels, cx);
+    cx.simulate_resize(size(px(1400.), px(600.)));
+    edit(&host, cx, DockState::expand_all);
+    assert!(bounds("panel-file", cx).left() >= bounds("panel-view", cx).right());
+
+    events(&host, cx);
+    click("close-file", cx);
+    let asked = DockEvent::LeafCloseRequested { id: "file".into() };
+    assert_eq!(events(&host, cx), [DockViewEvent::Changed(asked)]);
+    assert!(is_open(&host, "file", cx), "only the host closes a leaf");
+
+    assert!(
+        cx.debug_bounds("crumb-ui").is_none(),
+        "a long path hides its middle"
+    );
+    click("crumb-hidden", cx);
+    assert!(cx.debug_bounds("crumb-ui").is_some());
+    // Focus moved to the first revealed crumb, and stops at the ends.
+    press("left left right enter", cx);
+    cx.run_until_parked();
+    assert!(is_open(&host, "ui", cx) && !is_open(&host, "dock", cx));
+    assert!(!is_open(&host, "file", cx), "a leaf closes with its parent");
+    assert!(cx.debug_bounds("crumb-src").is_some());
+}
+
+#[gpui::test]
+fn content_sized_columns_measure_once(cx: &mut TestAppContext) {
+    let mut panels = specs(&["a", "b"]);
+    panels[0].default_size = Some(DefaultSize::Content);
+    panels[1].default_size = Some(DefaultSize::Px(300.));
+    let (host, cx) = open(columns(), DockLook::default(), panels, cx);
+    let body = host.read_with(cx, |host, _| host.bodies["a"].clone());
+    body.update(cx, |body, _| body.width = px(200.));
+    edit(&host, cx, DockState::expand_all);
+    let measured = bounds("panel-a", cx).size.width;
+    assert!(measured > px(216.) && measured < px(240.), "{measured:?}");
+    assert_eq!(bounds("panel-b", cx).size.width, px(300.));
+
+    body.update(cx, |body, cx| {
+        body.width = px(120.);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(bounds("panel-a", cx).size.width, measured);
+}
+
+#[gpui::test]
+fn animated_panels_grow_open(cx: &mut TestAppContext) {
+    let look = DockLook {
+        animated: true,
+        ..DockLook::default()
+    };
+    let (host, cx) = open(columns(), look, specs(&["a"]), cx);
+    dock(&host, cx).update(cx, |dock, cx| {
+        dock.edit(|state| state.set_open("a", true), cx)
+    });
+    cx.executor().advance_clock(Duration::from_millis(90));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let growing = bounds("panel-a", cx).size.width;
+    assert!(growing > px(0.) && growing < px(230.), "{growing:?}");
+    wait(Duration::from_millis(200), cx);
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!(bounds("panel-a", cx).size.width, px(230.));
+}
+
+fn other_window(cx: &mut VisualTestContext) -> Option<AnyWindowHandle> {
+    let home = cx.update(|window, _| window.window_handle().window_id());
+    let windows = cx.update(|_, cx| cx.windows());
+    windows
+        .into_iter()
+        .find(|window| window.window_id() != home)
+}
+
+fn body_ids(host: &Entity<Host>, cx: &mut VisualTestContext) -> gpui::EntityId {
+    host.read_with(cx, |host, _| host.bodies["a"].entity_id())
+}
+
+#[gpui::test]
+fn a_detached_panel_keeps_its_view_and_redocks(cx: &mut TestAppContext) {
+    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    click("activator-a", cx);
+    let body = body_ids(&host, cx);
+    events(&host, cx);
+    click("detach-a", cx);
+    assert_eq!(
+        events(&host, cx),
+        [DockViewEvent::Detached { id: "a".into() }]
+    );
+    assert!(
+        cx.debug_bounds("body-a").is_none(),
+        "the view left this window"
+    );
+    let window = other_window(cx).expect("the panel has a window");
+    let mut torn = VisualTestContext::from_window(window, cx);
+    assert!(torn.debug_bounds("body-a").is_some());
+    assert_eq!(torn.window_title().as_deref(), Some("Panel a"));
+
+    // Asking again raises the same window.
+    let entity = dock(&host, cx);
+    cx.update(|window, cx| entity.update(cx, |dock, cx| dock.detach("a", window, cx)));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), 2);
+
+    click("detach-a", cx);
+    assert_eq!(
+        events(&host, cx),
+        [DockViewEvent::Redocked { id: "a".into() }]
+    );
+    assert!(other_window(cx).is_none());
+    assert!(cx.debug_bounds("body-a").is_some());
+    assert_eq!(body_ids(&host, cx), body);
+}
+
+#[gpui::test]
+fn closing_either_window_leaves_no_stray_panel(cx: &mut TestAppContext) {
+    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    click("activator-a", cx);
+    click("detach-a", cx);
+    let window = other_window(cx).expect("the panel has a window");
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("body-a").is_some(),
+        "closing the window redocks the panel"
+    );
+    assert!(is_open(&host, "a", cx));
+
+    click("detach-a", cx);
+    assert!(other_window(cx).is_some());
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert!(
+        cx.cx.update(|cx| cx.windows()).is_empty(),
+        "the dock takes its windows along"
+    );
+}
+
+#[gpui::test]
+fn settings_round_trip_and_bad_windows_open_centered(cx: &mut TestAppContext) {
+    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    edit(&host, cx, |state| {
+        state.set_open("b", true);
+        state.toggle_pin("b");
+        state.move_by("b", -1);
+        state.set_size("b", 310.);
+    });
+    let mut saved =
+        serde_json::to_value(dock(&host, cx).read_with(cx, |dock, _| dock.settings())).unwrap();
+    let lost = json!({ "version": 1, "left": -9000., "top": 40., "width": 400., "height": 300. });
+    let near = json!({ "version": 1, "left": 60., "top": 40., "width": 400., "height": 300. });
+    saved["windows"] = json!({ "a": near, "b": lost });
+
+    let mut app = cx.cx.clone();
+    let (other, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), &mut app);
+    let settings = DockSettings::from_saved(&saved).unwrap();
+    dock(&other, cx).update(cx, |dock, cx| dock.restore(settings, cx));
+    cx.run_until_parked();
+    assert_eq!(order(&other, cx), ["b", "a"]);
+    assert!(is_open(&other, "b", cx) && read(&other, cx, |state| state.is_pinned("b")));
+    assert_eq!(bounds("panel-b", cx).size.width, px(310.));
+
+    let entity = dock(&other, cx);
+    for (id, wide) in [("a", 400.), ("b", DEFAULT_WINDOW_WIDTH_PX as f32)] {
+        cx.update(|window, cx| entity.update(cx, |dock, cx| dock.detach(id, window, cx)));
+        cx.run_until_parked();
+        let mut widths = Vec::new();
+        for window in cx.update(|_, cx| cx.windows()) {
+            let mut view = VisualTestContext::from_window(window, cx);
+            if view.window_title() == Some(format!("Panel {id}")) {
+                widths.push(view.update(|window, _| f32::from(window.bounds().size.width)));
+            }
+        }
+        assert_eq!(widths, [wide]);
+    }
+}

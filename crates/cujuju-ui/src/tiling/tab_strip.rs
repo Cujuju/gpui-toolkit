@@ -3,6 +3,7 @@ use super::number;
 use super::options::TileLabel;
 use super::tile::{TabGroup, TileContext};
 use super::workspace::{Gesture, TilingWorkspace};
+use crate::gestures::GestureOwner;
 use crate::hooks::{DragEnd, DragReason};
 use crate::popup_menu::{PopupItem, PopupMenu, PopupPlace};
 use crate::theme::{Theme, theme};

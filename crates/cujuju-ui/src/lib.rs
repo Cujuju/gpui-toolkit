@@ -1,5 +1,7 @@
 //! Cujuju controls rendered directly with GPUI.
 
+pub mod dock;
+mod gestures;
 pub mod hooks;
 pub mod input;
 pub mod notices;

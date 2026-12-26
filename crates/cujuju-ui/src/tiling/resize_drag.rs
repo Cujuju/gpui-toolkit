@@ -2,6 +2,7 @@
 use super::readout::ReadoutSide;
 use super::workspace::{Gesture, TilingWorkspace};
 use super::{length, number};
+use crate::gestures::GestureOwner;
 use crate::hooks::{DragEnd, DragReason};
 use cujuju_workspace::tiling::{
     AUTO_SCROLL_MAX_FRAME, DraftShares, LayoutHandle, PUSH_KEY_STEP_PX, PushTarget, PushedLayout,

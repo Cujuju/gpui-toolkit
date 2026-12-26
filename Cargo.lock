@@ -1194,6 +1194,7 @@ dependencies = [
  "cujuju-core",
  "cujuju-workspace",
  "gpui",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,11 +1,11 @@
 use super::guides::dock_zone_guides;
 use super::length;
 use super::placement::placement_layer;
-use super::pointer::listen;
 use super::readout::{Readout, resize_readout};
 use super::resize_drag::{Divider, divider_key};
 use super::tile::{TabGroup, TileContext};
 use super::workspace::{Gesture, TilingWorkspace};
+use crate::gestures::listen;
 use crate::theme::theme;
 use cujuju_workspace::tiling::{LayoutHandle, LayoutRect, LayoutSlot, SplitDir, TileLayout};
 use gpui::{

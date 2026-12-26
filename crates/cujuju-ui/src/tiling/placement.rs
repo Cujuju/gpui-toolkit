@@ -2,6 +2,7 @@
 use super::options::TilingEvent;
 use super::workspace::TilingWorkspace;
 use super::{length, number};
+use crate::gestures::GestureOwner;
 use crate::theme::theme;
 use cujuju_workspace::tiling::{
     DockSide, DropZone, InsertionPlan, LayoutRect, TileLayout, TileNode, insert_tile,
