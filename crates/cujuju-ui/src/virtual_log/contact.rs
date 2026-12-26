@@ -64,6 +64,7 @@ impl VirtualLog {
     }
 
     pub(super) fn press(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.log.release();
         if !tapping(w, cx) {
             self.change_contacts(|c| c.mouse = true, w, cx);
         }

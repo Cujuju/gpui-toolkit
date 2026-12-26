@@ -642,3 +642,14 @@ fn a_drag_that_ends_outside_the_app_releases_the_mouse(cx: &mut TestAppContext) 
     t.rest();
     assert!(!t.scrolling());
 }
+
+#[gpui::test]
+fn a_tap_lets_go_of_a_held_row(cx: &mut TestAppContext) {
+    let mut t = Touch::new(Child::Plain, cx);
+    t.view
+        .update(t.cx, |v, _| assert!(v.log.hold_row(READING, Align::Center)));
+    assert!(t.read(|v| v.log.holding().is_some()));
+    t.send(TouchPhase::Started, 0.);
+    t.send(TouchPhase::Ended, 0.);
+    assert!(t.read(|v| v.log.holding().is_none()));
+}
