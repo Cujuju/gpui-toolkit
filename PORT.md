@@ -186,7 +186,7 @@ Physical keyboards, screen readers and the macOS and Windows runs remain in
 Differences from the SolidJS packages:
 
 - GPUI has no accessible disabled, read-only, busy, popup or live-region properties. Those states are visible and block input but are not announced.
-- GPUI has no layout direction. Hosts set `TextDirection` and the controls mirror themselves.
+- GPUI has no layout direction. Hosts set `TextDirection` and the controls mirror themselves. Dock headers and breadcrumbs follow it too, while rails and columns keep their side.
 - Hatching always runs at 45 degrees. Colors change at once instead of fading.
 - Hosts supply today's date and store open sections themselves.
 - An open chip panel follows its trigger when the page scrolls or resizes. It closes once the trigger is out of view.

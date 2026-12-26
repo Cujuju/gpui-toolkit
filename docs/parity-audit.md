@@ -5,9 +5,9 @@ This audit compares the native toolkit with
 [PORT.md](../PORT.md) records what each phase delivered. This page records what the
 register's one-line summaries leave out, and what is still unproven.
 
-**Status: in progress.** Phases 1, 3, 5, 6 and 7 are on main at 465885c. Phases 2 and 4
-are not. No parity claim is made until both have landed and the integrated revision
-has been checked on each platform.
+**Status: in progress.** All seven implementation phases are on main at 2632380, and every package
+has been compared. No parity claim is made until that code, with this branch, has been
+checked on each platform.
 [#9](https://github.com/Cujuju/gpui-toolkit/issues/9) stays open until then.
 
 ## Packages
@@ -21,87 +21,102 @@ and unclear cases were checked in the code. It does not mean every test was port
 | --- | ---: | ---: | --- |
 | accordion-dock | 322 | 3 | Test names compared, gaps below |
 | tiling-window-manager | 202 | 3 | Test names compared |
-| pill-number-picker | 148 | 4 | Waiting for phase |
+| pill-number-picker | 148 | 4 | Test names and exports compared, differences below |
 | hooks | 145 | 1 | Test names and exports compared |
-| pill-date-picker | 141 | 4 | Waiting for phase |
-| kv-tooltip | 124 | 2 | Waiting for phase |
-| context-menu | 100 | 2 | Waiting for phase |
+| pill-date-picker | 141 | 4 | Test names and exports compared, differences below |
+| kv-tooltip | 124 | 2 | Test names and exports compared, differences below |
+| context-menu | 100 | 2 | Test names and exports compared, differences below |
 | virtual-log | 70 | 5 | Test names compared |
 | electron-updates | 69 | 7 | Test names and exports compared |
 | electron-notices | 62 | 5 | Test names compared |
-| chip-flyout | 55 | 4 | Waiting for phase |
-| pill-toggle | 54 | 4 | Waiting for phase |
-| tri-state-chip | 54 | 4 | Waiting for phase |
-| anchored-popover | 50 | 2 | Waiting for phase |
-| editable-list-row | 50 | 4 | Waiting for phase |
-| hold-action | 40 | 4 | Waiting for phase |
+| chip-flyout | 55 | 4 | Test names and exports compared, differences below |
+| pill-toggle | 54 | 4 | Test names and exports compared, differences below |
+| tri-state-chip | 54 | 4 | Test names and exports compared, differences below |
+| anchored-popover | 50 | 2 | Test names and exports compared, differences below |
+| editable-list-row | 50 | 4 | Test names and exports compared, differences below |
+| hold-action | 40 | 4 | Test names and exports compared, differences below |
 | capacitor-live-updates | 37 | — | Excluded in PORT.md |
-| seg-buttons | 37 | 4 | Waiting for phase |
-| editable-list-flyout | 36 | 4 | Waiting for phase |
+| seg-buttons | 37 | 4 | Test names and exports compared, differences below |
+| editable-list-flyout | 36 | 4 | Test names and exports compared, differences below |
 | pattern-workshop | 34 | 6 | Test names and exports compared |
-| collapsible | 32 | 4 | Waiting for phase |
-| glass | 28 | 2 | Waiting for phase |
-| select-flyout | 28 | 4 | Waiting for phase |
-| glass-menu | 25 | 2 | Waiting for phase |
-| alert-dialog | 23 | 2 | Waiting for phase |
+| collapsible | 32 | 4 | Test names and exports compared, differences below |
+| glass | 28 | 2 | Test names and exports compared, differences below |
+| select-flyout | 28 | 4 | Test names and exports compared, differences below |
+| glass-menu | 25 | 2 | Test names and exports compared, differences below |
+| alert-dialog | 23 | 2 | Test names and exports compared, differences below |
 | electron-demo-screenshots | 10 | 7 | Test names and exports compared |
 
 ## Behavior the register does not name
 
-Check each of these when its phase lands. Record a reason for any that is excluded.
+The register's summaries leave these out. All were found in the native code, and most have a test of
+their own. [Control tests](../crates/cujuju-ui/src/controls/tests) and
+[overlay tests](../crates/cujuju-ui/tests/overlays) are grouped by area.
 
-- **pill-toggle:** mixed, loading and read-only states, the eye variant, Enter does nothing, held Space.
+- **pill-toggle:** mixed, loading and read-only states, the eye variant, Enter does nothing, held Space acts once.
 - **pill-number-picker:** precision, excluded zero, commit rules, inline editor, segments, collapse.
-- **pill-date-picker:** color ramp, row states, custom rows, pop-out.
+- **pill-date-picker:** color ramp, row states, custom rows, pop-out, unknown days.
 - **seg-buttons:** radio group roving with wrap, skipped disabled items, right-to-left, stable bold width.
-- **collapsible:** persistence, lazy content, unmount on close, inert closed content.
-- **hold-action:** shapes, placement, direction, easing, a second pointer.
+- **collapsible:** persistence through the host, lazy content, unmount on close, inert closed content.
+- **hold-action:** shapes, placement, direction, a second pointer.
 - **chip-flyout:** selected items hoisted once per opening, Clear, badges.
 - **editable-list-row:** deferred rename, focus return.
-- **kv-tooltip:** hide on scroll, suppression after a press, one tooltip at a time, description always available.
+- **kv-tooltip:** hide on scroll, suppression after a press, one tooltip at a time.
 
-## Preliminary comparison of phases 2 and 4
+## Overlay and control differences
 
-This compares source code only. No test was run and no gap below was reproduced. It covers phase 2 at
-9bae8b8 and phase 4 at 2005fee, which builds on 8c0dae8. Check changed files again once both
-are on main. Packages with no entry had only smaller API differences or GPUI limits.
+[PORT.md](../PORT.md) lists the intended differences of phases 2 and 4. An early comparison of phase 4
+listed more gaps: button hints, the row menu keys, list placement and press handling, the "Confirm"
+hint, changed field names, unknown days, custom row names, pop-out gaps and label order.
+[Option tests](../crates/cujuju-ui/src/controls/tests/options.rs) and
+[chip tests](../crates/cujuju-ui/src/controls/tests/chips.rs) now cover each one. Label order follows the
+`Language` the host sets ([#55](https://github.com/Cujuju/gpui-toolkit/issues/55)).
 
-Phase 4 has since moved to dea3be7. Its source and tests now address every phase 4 entry below
-except the order of chip labels in some languages. Swedish, for example, sorts å, ä and ö after z.
-That stays open in [#55](https://github.com/Cujuju/gpui-toolkit/issues/55). The entries stay
-until they are checked again on main.
+Reading the code also showed these differences:
 
-Phase 2 has moved to 6ead0ec. Its source and tests address the touch, empty `extra` and submenu
-entries. The tooltip's tab stop and description remain in [#58](https://github.com/Cujuju/gpui-toolkit/issues/58). At that
-revision a held key could confirm a failed dialog again or act on a reopened one
-([#57](https://github.com/Cujuju/gpui-toolkit/issues/57)). A fix is on that branch in 4774667 and is
-not checked here yet.
+- **kv-tooltip:** pointer offset, hysteresis, edge distance, gap and panel width are fixed. A plain trigger
+  is a tab stop only with `.focusable()`, and its description sits on the group around it
+  ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)). The visible panel has the same text as
+  that description. Upstream hides one of the two from screen readers, so a native reader may say it twice.
+- **alert-dialog, context-menu:** titles, descriptions, labels and buttons are text. A menu can hold
+  custom rows.
+- **anchored-popover:** GPUI cannot link a trigger to its panel for screen readers.
+- **glass-menu:** the shell takes no role or label. The popover around it does.
+- **glass:** presets, ranges and saved JSON match. GPUI cannot apply the backdrop saturation and blur
+  values, so they are saved without a slider.
+- **hold-action:** the indicator takes one border width, not one per side. The host applies any easing to the
+  progress it passes.
 
-| Package | Phase | Possible gaps |
-| --- | --- | --- |
-| kv-tooltip | 2 | Plain text is not a tab stop unless the host asks. The description is on the wrapper, not the focused control ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)). An `extra` that renders nothing still opens a panel. Offsets and widths are fixed. |
-| anchored-popover | 2 | |
-| alert-dialog | 2 | A touch that began before it opened can confirm it ([#52](https://github.com/Cujuju/gpui-toolkit/issues/52)). |
-| glass-menu | 2 | |
-| glass | 2 | |
-| context-menu | 2 | Filtering out the row of an open nested submenu leaves that level active. |
-| pill-toggle | 4 | |
-| seg-buttons | 4 | |
-| tri-state-chip | 4 | |
-| collapsible | 4 | |
-| hold-action | 4 | |
-| select-flyout | 4 | |
-| editable-list-row | 4 | Rename and Delete have no visible tooltip. The row menu opens only from a right click. |
-| editable-list-flyout | 4 | The host must decline dismissal itself while its own layer is open. It opens only below the start or end. |
-| chip-flyout | 4 | Sorting ignores the locale ([#55](https://github.com/Cujuju/gpui-toolkit/issues/55)). The search field keeps its first accessible name. |
-| pill-number-picker | 4 | The open anchor has no "Confirm" hint. The editor keeps its first accessible name. No gap option. |
-| pill-date-picker | 4 | A valid date cannot show unknown days. A custom row keeps the default accessible name. No gap option. |
+[Overlay tests](../crates/cujuju-ui/tests/overlays/upstream.rs) now also cover upstream cases that had no
+native test: closing submenus when a menu moves, fractional slider steps, touch on neighboring
+submenus, centered and side placement, custom margins and hide delays, and where a tooltip stays
+as focus or the window changes.
 
-## Differences in landed phases
+Rechecked on the combined code:
 
-- **accordion-dock, breadcrumb arrows:** upstream reverses Left and Right in right-to-left
-  layouts. The native bar always reads left to right. Tracked in
-  [#18](https://github.com/Cujuju/gpui-toolkit/issues/18), which needs phase 4's reading direction.
+- **Held keys and touches at a dialog** ([#57](https://github.com/Cujuju/gpui-toolkit/issues/57),
+  [#52](https://github.com/Cujuju/gpui-toolkit/issues/52)): [key](../crates/cujuju-ui/tests/overlays/keys.rs),
+  [touch](../crates/cujuju-ui/tests/overlays/touch.rs) and
+  [window](../crates/cujuju-ui/tests/overlays/windows.rs) tests pass.
+- **Hidden dialogs** ([#36](https://github.com/Cujuju/gpui-toolkit/issues/36)) and **native hints beneath
+  dialogs** ([#25](https://github.com/Cujuju/gpui-toolkit/issues/25)), including the pattern workshop:
+  [hidden](../crates/cujuju-ui/tests/overlays/hidden.rs) and
+  [hint](../crates/cujuju-ui/tests/overlays/hint.rs) tests pass.
+- **Focus when overlapping panels return** ([#60](https://github.com/Cujuju/gpui-toolkit/issues/60)):
+  [focus tests](../crates/cujuju-ui/src/controls/tests/focus.rs) pass.
+- **Dialogs over docks, drags and Space panning:**
+  [dock overlay tests](../crates/cujuju-ui/tests/overlays/dock.rs) pass.
+
+One limit remains. Hover on a page element can stick beneath a dialog after a lost mouse release
+([#61](https://github.com/Cujuju/gpui-toolkit/issues/61)). Hosts that capture keys must check both
+`AlertDialog::is_shown` and `Window::default_prevented`.
+
+## Other differences
+
+- **accordion-dock, reading direction:** breadcrumbs, headers, their buttons and indents follow the
+  host's `TextDirection`, and Left and Right move the way they point. Rails and columns keep their
+  side. A host's own directional separator is not flipped
+  ([#18](https://github.com/Cujuju/gpui-toolkit/issues/18)).
+  [Tests](../crates/cujuju-ui/tests/dock_direction.rs) cover both directions.
 - **accordion-dock, rail tab to panel:** upstream links each rail tab to the panel it controls.
   Both native names start with the panel's title, and the tab adds any count, badge or pin. The
   tab reports whether it is selected, but nothing links the two.
