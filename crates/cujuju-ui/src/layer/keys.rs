@@ -2,7 +2,8 @@
 
 use super::{Layers, Record};
 use cujuju_core::overlay::{HeldKeys, KeyPress};
-use gpui::{App, KeystrokeEvent, Window};
+use gpui::{App, AppContext, Context, Entity, KeystrokeEvent, Subscription, Window, WindowId};
+use std::collections::HashMap;
 
 /// What GPUI calls the one desktop platform that reports repeats as new presses.
 const WITHOUT_REPEATS: &str = "X11";
@@ -13,6 +14,37 @@ pub(super) struct Keys {
     /// What the key-down being handled is.
     current: Option<KeyPress>,
     is_watching: bool,
+    windows: HashMap<WindowId, Entity<WindowWatch>>,
+}
+
+/// Notices when a window loses the keyboard, whether or not it has a dialog yet.
+struct WindowWatch {
+    /// Whether another window or app had the keyboard since.
+    was_left: bool,
+    _subscriptions: [Subscription; 2],
+}
+
+impl WindowWatch {
+    fn new(was_left: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let id = window.window_handle().window_id();
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            let is_active = window.is_window_active();
+            // Both, since another window of this app may have seen some of the keys meanwhile.
+            if !is_active || this.was_left {
+                doubt_keys(cx);
+            }
+            this.was_left = !is_active;
+        });
+        let closed = cx.on_window_closed(move |cx, closed| {
+            if closed == id {
+                cx.global_mut::<Layers>().keys.windows.remove(&id);
+            }
+        });
+        Self {
+            was_left,
+            _subscriptions: [activation, closed],
+        }
+    }
 }
 
 /// The keys that press a focused button.
@@ -37,8 +69,25 @@ pub(crate) fn watch_keys(cx: &mut App) {
     }
 }
 
+/// Call as early in the life of a window as possible. Later calls do nothing.
+pub(crate) fn watch_window(window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
+    let id = handle.window_id();
+    if cx.default_global::<Layers>().keys.windows.contains_key(&id) {
+        return;
+    }
+    // GPUI lists a window once it has drawn its first frame. No key reached it before.
+    let may_have_missed_keys = cx.windows().contains(&handle);
+    if may_have_missed_keys {
+        doubt_keys(cx);
+    }
+    let was_left = may_have_missed_keys && !window.is_window_active();
+    let watch = cx.new(|cx| WindowWatch::new(was_left, window, cx));
+    cx.global_mut::<Layers>().keys.windows.insert(id, watch);
+}
+
 /// Call when Enter or Space may have gone down or up unseen, such as while a window was inactive.
-pub(crate) fn doubt_keys(cx: &mut App) {
+fn doubt_keys(cx: &mut App) {
     cx.default_global::<Layers>().keys.held.doubt(&ACTIVATION);
 }
 

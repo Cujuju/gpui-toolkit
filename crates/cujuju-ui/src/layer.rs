@@ -22,8 +22,8 @@ use gpui::{
 use keys::Keys;
 pub use keys::track_activation_keys;
 pub(crate) use keys::{
-    current_press, doubt_keys, is_activation, is_bound, lose_sight_of_keys, marks_repeats,
-    release_key, watch_keys,
+    current_press, is_activation, is_bound, lose_sight_of_keys, marks_repeats, release_key,
+    watch_keys, watch_window,
 };
 use presence::{Released, Stage, end_gestures, release_focus};
 pub(crate) use rounds::{Page, mark_page};
@@ -319,12 +319,16 @@ impl Layer {
         *self.record.owner.borrow_mut() = EscapeOwner::new(window, cx);
         self.record.bounds.borrow_mut().clear();
         self.record.new_session();
+        self.record.leave_screen();
         self.record.set_stage(Stage::Opened);
         self.record.released.take();
         if !self.is_open() {
             return;
         }
         self.register(cx);
+        if self.record.kind == LayerKind::Modal {
+            window.defer(cx, end_gestures);
+        }
         // An open dialog takes focus in its new window as well.
         if let Some(first) = self.record.first_focus.borrow().clone() {
             let focused = ReturnFocus::current(&self.record, window, cx);
@@ -460,7 +464,7 @@ impl Layer {
         self.record.is_drawn()
     }
 
-    /// Changes when the surface leaves the screen. A touch that began before belongs elsewhere.
+    /// Changes when the surface leaves the screen or its window. A touch that began before belongs elsewhere.
     pub fn appearance(&self) -> usize {
         self.record.absences.get()
     }
@@ -895,12 +899,9 @@ fn stop_at_modal(window: &mut Window) {
             }
         });
     }
-    // GPUI starts a drag that was pressed earlier on such a move. Others still end hovering.
-    window.on_mouse_event(|event: &MouseMoveEvent, phase, _, cx| {
-        if phase.bubble() && event.pressed_button.is_some() {
-            cx.stop_propagation();
-        }
-    });
+    // GPUI starts a drag that was pressed earlier on any move, even once the button is up. It ends
+    // hovering in each frame, so that needs no move.
+    stop::<MouseMoveEvent>(window);
     stop::<MouseDownEvent>(window);
     stop::<MouseUpEvent>(window);
     stop::<MousePressureEvent>(window);

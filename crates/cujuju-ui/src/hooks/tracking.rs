@@ -1,5 +1,5 @@
 use super::{DragEnd, DragReason, PointerDrag, escape_pressed};
-use crate::layer::{ModalOpened, Page, mark_page, modal_open, overlay_probe};
+use crate::layer::{ModalOpened, Page, mark_page, modal_open, overlay_probe, watch_window};
 use gpui::{
     App, Context, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, Pixels, Point, Styled, TouchDragEvent, TouchPhase, Window, canvas,
@@ -175,13 +175,15 @@ pub fn drag_target<T: DragTarget>(cx: &Context<T>) -> impl IntoElement + use<T> 
 struct OrphanReleases(std::collections::HashSet<gpui::WindowId>);
 impl gpui::Global for OrphanReleases {}
 
-/// Mount once at the window root to intercept releases after a drag view unmounts.
+/// Mount once at the window root to intercept releases after a drag view unmounts. Dialogs also
+/// learn here that the window lost the keyboard before they were created.
 pub fn drag_click_guard() -> impl IntoElement {
     // GPUI clears pending presses in capture order. Intercept after that cleanup, before bubble dispatches clicks.
     const AFTER_CLICK_TARGETS: usize = usize::MAX;
     let guard = canvas(
         |_, _, _| (),
         |_, _, w, cx| {
+            watch_window(w, cx);
             if !cx.has_global::<OrphanReleases>() {
                 cx.set_global(OrphanReleases::default());
                 cx.on_window_closed(|cx, id| {

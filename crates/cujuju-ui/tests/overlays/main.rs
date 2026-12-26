@@ -16,6 +16,7 @@ mod room;
 mod rounds;
 mod tooltip;
 mod touch;
+mod windows;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke,

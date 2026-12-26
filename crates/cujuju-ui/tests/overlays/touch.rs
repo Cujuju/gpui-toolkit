@@ -13,7 +13,7 @@ use std::cell::Cell;
 const CONFIRM: &str = "alert-dialog-confirm";
 const CANCEL: &str = "alert-dialog-cancel";
 
-fn touch(phase: TouchPhase, position: Point<Pixels>, cx: &mut VisualTestContext) {
+pub(crate) fn touch(phase: TouchPhase, position: Point<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_event(TouchEvent {
         id: TouchId(1),
         phase,

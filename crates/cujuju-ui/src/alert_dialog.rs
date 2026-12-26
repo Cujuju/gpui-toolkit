@@ -2,9 +2,9 @@
 
 use crate::{
     layer::{
-        Layer, LayerKind, Overlay, Page, current_press, doubt_keys, floating, is_activation,
-        is_bound, mark_page, marks_repeats, overlay_probe, watch_escape, watch_keys, watch_release,
-        watch_touch,
+        Layer, LayerKind, Overlay, Page, current_press, floating, is_activation, is_bound,
+        mark_page, marks_repeats, overlay_probe, watch_escape, watch_keys, watch_release,
+        watch_touch, watch_window,
     },
     theme::theme,
 };
@@ -166,9 +166,7 @@ pub struct AlertDialog {
     /// The button that the key being handled presses, unless its listener finds that it repeats.
     unsure: Option<Button>,
     /// Keeps focus inside, in the window that shows the dialog.
-    _containment: [Subscription; 2],
-    /// Whether another window or app had the keyboard since.
-    was_left: bool,
+    _containment: Subscription,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -203,7 +201,6 @@ impl AlertDialog {
             pressed: None,
             touched: None,
             unsure: None,
-            was_left: false,
             _containment: Self::contain_focus(&scope, window, cx),
             _subscriptions: subscriptions,
         }
@@ -213,16 +210,9 @@ impl AlertDialog {
         scope: &FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> [Subscription; 2] {
-        let activation = cx.observe_window_activation(window, |this, window, cx| {
-            let is_active = window.is_window_active();
-            // Both, since another window of this app may have seen some of the keys meanwhile.
-            if !is_active || this.was_left {
-                doubt_keys(cx);
-            }
-            this.was_left = !is_active;
-        });
-        let focus = cx.on_focus_out(scope, window, |this, event, window, cx| {
+    ) -> Subscription {
+        watch_window(window, cx);
+        cx.on_focus_out(scope, window, |this, event, window, cx| {
             // Focus may move to a surface opened later. Focus events also fire when the window
             // itself is deactivated.
             if this.is_in_front(window)
@@ -231,8 +221,7 @@ impl AlertDialog {
             {
                 window.focus(&previous, cx);
             }
-        });
-        [activation, focus]
+        })
     }
 
     /// Focus events belong to one window, so follow the dialog into another.

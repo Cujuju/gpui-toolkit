@@ -12,7 +12,7 @@ use gpui::{KeyBinding, Task};
 gpui::actions!(key_tests, [PageShortcut]);
 
 /// A held key repeats without a release in between.
-fn key_down(key: &'static str, is_held: bool, cx: &mut VisualTestContext) {
+pub(crate) fn key_down(key: &'static str, is_held: bool, cx: &mut VisualTestContext) {
     cx.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse(key).unwrap(),
         is_held,
@@ -21,7 +21,7 @@ fn key_down(key: &'static str, is_held: bool, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn key_up(key: &'static str, cx: &mut VisualTestContext) {
+pub(crate) fn key_up(key: &'static str, cx: &mut VisualTestContext) {
     let keystroke = Keystroke::parse(key).unwrap();
     cx.simulate_event(KeyUpEvent { keystroke });
     cx.run_until_parked();

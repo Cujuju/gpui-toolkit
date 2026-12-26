@@ -152,10 +152,15 @@ impl Record {
         self.is_hidden() && !handled
     }
 
+    /// Ends the claim of touches that began on it.
+    pub(super) fn leave_screen(&self) {
+        self.absences.set(self.absences.get() + 1);
+    }
+
     fn hide(&self) {
         self.set_stage(Stage::Hidden);
         self.drawn.set(false);
-        self.absences.set(self.absences.get() + 1);
+        self.leave_screen();
         self.bounds.borrow_mut().clear();
         self.owner.borrow().set_bounds(Vec::new());
     }
@@ -289,7 +294,14 @@ fn finish_return(window: &mut Window, cx: &mut App) {
 pub(super) fn end_gestures(window: &mut Window, cx: &mut App) {
     cx.set_global(ModalOpened);
     window.release_pointer();
-    cx.stop_active_drag(window);
+    // GPUI has one drag for the whole app. It belongs to the window in use.
+    let id = window.window_handle().window_id();
+    let is_elsewhere = cx
+        .active_window()
+        .is_some_and(|active| active.window_id() != id);
+    if !is_elsewhere {
+        cx.stop_active_drag(window);
+    }
 }
 
 impl Layer {
