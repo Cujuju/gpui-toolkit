@@ -1,6 +1,7 @@
 //! Interaction tests that draw real windows on GPUI's test platform.
 
 mod dialog;
+mod dock;
 mod glass;
 mod menu;
 mod popover;

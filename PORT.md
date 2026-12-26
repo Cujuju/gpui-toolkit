@@ -39,6 +39,7 @@ Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolki
 - [x] `context-menu`: cursor placement, reserved edges, checks, disabled reasons, button rows, sliders, headers and custom rows. [Menu](crates/cujuju-ui/src/context_menu.rs) and [tests](crates/cujuju-ui/tests/overlays/menu.rs)
 - [x] `context-menu`: nested hover timing, diagonal travel, flipped submenus, named search fields, keyboard navigation, and focus as submenus open and close. [Hover model](crates/cujuju-core/src/overlay/submenu.rs) and [tests](crates/cujuju-ui/tests/overlays/menu.rs)
 - [x] `kv-tooltip`: key/value rows, hover intent, delayed dismissal, keyboard focus, frozen values, anchored placement, stable edge clamping, and Escape only while a panel is on screen. [Tooltip](crates/cujuju-ui/src/tooltip.rs), [intent model](crates/cujuju-core/src/overlay/hover.rs) and [tests](crates/cujuju-ui/tests/overlays/tooltip.rs)
+- [x] Overlays above a dock: dialogs cover floating panels and end pans and reorders, a held Space leaves no pan behind, and a popover keeps the floating panel it came from. [Layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/dock.rs)
 
 The [Surfaces page](playground/src/surfaces.rs) ran natively on Windows 11 in the dark and
 light themes with isolated settings. Window captures confirmed nested popovers, a popover

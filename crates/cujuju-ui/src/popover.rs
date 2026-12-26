@@ -8,7 +8,7 @@
 //! ```
 
 use crate::{
-    hooks::floating_bounds,
+    hooks::{EscapeOwner, floating_bounds},
     layer::{
         Layer, LayerKind, Overlay, extent, floating, overlay_probe, position, rect, watch_escape,
         watch_release,
@@ -218,6 +218,7 @@ pub struct AnchoredPopover {
     placement: PopoverPlacement,
     side_anchor: Option<Bounds<Pixels>>,
     parent: Option<Entity<PopoverState>>,
+    escape_parent: Option<EscapeOwner>,
     role: Role,
     label: Option<SharedString>,
     veto: Option<Veto>,
@@ -237,6 +238,7 @@ pub fn anchored_popover(
         placement: PopoverPlacement::default(),
         side_anchor: None,
         parent: None,
+        escape_parent: None,
         role: Role::Group,
         label: None,
         veto: None,
@@ -278,6 +280,13 @@ impl AnchoredPopover {
     /// rendered inside another is owned automatically.
     pub fn parent(mut self, parent: &Entity<PopoverState>) -> Self {
         self.parent = Some(parent.clone());
+        self
+    }
+
+    /// Names a surface from outside this module that holds this popover, such as
+    /// `Dock::flyout_escape`, so that a press in the popover does not dismiss it.
+    pub fn escape_parent(mut self, owner: &EscapeOwner) -> Self {
+        self.escape_parent = Some(owner.clone());
         self
     }
 
@@ -323,6 +332,7 @@ impl RenderOnce for AnchoredPopover {
         let parent = self.parent.map(|parent| parent.read(cx).layer.clone());
         let (layer, focus) = self.state.update(cx, |state, cx| {
             state.layer.place_in_tree(parent.as_ref(), cx);
+            state.layer.set_escape_parent(self.escape_parent);
             state.view = Some(view);
             if state.is_open() {
                 state.veto = self.veto;

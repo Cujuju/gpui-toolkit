@@ -1,5 +1,6 @@
 //! The one pointer gesture a workspace or dock runs at a time, followed across the whole window.
 use crate::hooks::{DragEnd, DragReason, EscapeOwner, PointerDrag};
+use crate::layer::modal_open;
 use gpui::{
     Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Subscription,
     Window,
@@ -42,6 +43,10 @@ pub(crate) trait GestureOwner: Sized + 'static {
         if !self.pointer().active() {
             return;
         }
+        if modal_open(window, cx) {
+            self.end_gesture(DragReason::LostCapture, window, cx);
+            return;
+        }
         // The release happened where this window could not see it.
         if event.pressed_button != Some(self.held_button()) {
             self.end_gesture(DragReason::LostRelease, window, cx);
@@ -61,6 +66,9 @@ pub(crate) trait GestureOwner: Sized + 'static {
     ) {
         if event.button != self.held_button() {
             return;
+        }
+        if modal_open(window, cx) {
+            self.end_gesture(DragReason::LostCapture, window, cx);
         }
         if let Some(end) = self.pointer().release(event) {
             // Pressed controls clear in the capture phase, before this. Ending there drops their click.

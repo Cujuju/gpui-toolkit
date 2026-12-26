@@ -4,7 +4,7 @@
 //! layer therefore takes its priority from its opening order and waits for the rounds of
 //! older layers, which keeps painting and hit testing in the same order.
 
-use crate::hooks::EscapeOwner;
+use crate::{hooks::EscapeOwner, popup_menu::MENU_PRIORITY};
 use cujuju_core::overlay::Rect;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, DispatchPhase, Element, ElementId, Entity,
@@ -35,6 +35,8 @@ struct Record {
     owner: EscapeOwner,
     /// The surface this one was opened from. It closes with that surface.
     parent: RefCell<Weak<Record>>,
+    /// Owner of a surface from another module that holds this one.
+    escape_parent: RefCell<Option<EscapeOwner>>,
     close: Close,
     /// The surface this one is drawn inside.
     outer: RefCell<Weak<Record>>,
@@ -86,6 +88,17 @@ impl Layers {
     }
 }
 
+/// Whether a dialog covers the page. Whole-window pointer listeners must check this, since
+/// they hear events that the dialog's backdrop hides from elements.
+pub(crate) fn modal_open(window: &Window, cx: &App) -> bool {
+    let id = window.window_handle().window_id();
+    cx.try_global::<Layers>().is_some_and(|layers| {
+        layers
+            .open_in(id)
+            .any(|(_, record)| record.kind == LayerKind::Modal)
+    })
+}
+
 /// One floating surface. The owning entity keeps it for its whole life.
 #[derive(Clone)]
 pub(crate) struct Layer {
@@ -116,6 +129,7 @@ impl Layer {
             window: window.window_handle().window_id(),
             owner: EscapeOwner::new(window, cx),
             parent: RefCell::default(),
+            escape_parent: RefCell::default(),
             close: Box::new(close),
             outer: RefCell::default(),
             drawn: Cell::default(),
@@ -144,7 +158,10 @@ impl Layer {
         self.record.order.set(Some(layers.last_order));
         // Registering here, not while drawing, keeps Escape in opening order.
         if self.record.kind != LayerKind::Label {
-            self.record.owner.open(None, self.record.is_hint());
+            let parent = self.record.escape_parent.borrow();
+            self.record
+                .owner
+                .open(parent.as_ref(), self.record.is_hint());
         }
         let focused = window.focused(cx).map(|focus| focus.downgrade());
         *self.record.return_focus.borrow_mut() = focused;
@@ -190,6 +207,11 @@ impl Layer {
             None => outer.clone(),
         };
         *self.record.outer.borrow_mut() = outer;
+    }
+
+    /// Applies from the next opening.
+    pub fn set_escape_parent(&self, owner: Option<EscapeOwner>) {
+        *self.record.escape_parent.borrow_mut() = owner;
     }
 
     /// Returns focus to where it was before opening, unless the user has moved it elsewhere.
@@ -404,6 +426,11 @@ impl Floating {
         self.layer.record.order.get().unwrap_or_default()
     }
 
+    /// Paints over the page's own deferred content, whatever its opening order.
+    fn priority(&self) -> usize {
+        MENU_PRIORITY + self.order()
+    }
+
     /// Prepaint rounds left before every older layer has finished.
     fn rounds_to_wait(&self, cx: &App) -> usize {
         let order = self.order();
@@ -421,8 +448,8 @@ impl IntoElement for Floating {
     type Element = gpui::Deferred;
 
     fn into_element(self) -> Self::Element {
-        let order = self.order();
-        gpui::deferred(FloatingElement(self)).priority(order)
+        let priority = self.priority();
+        gpui::deferred(FloatingElement(self)).priority(priority)
     }
 }
 
@@ -470,7 +497,7 @@ impl Element for FloatingElement {
             return;
         };
         if this.rounds_to_wait(cx) > 0 {
-            let order = this.order();
+            let priority = this.priority();
             let mut later = FloatingElement(Floating {
                 layer: this.layer.clone(),
                 round: this.round + 1,
@@ -482,7 +509,7 @@ impl Element for FloatingElement {
             })
             .into_any_element();
             later.layout_as_root(AvailableSpace::min_size(), window, cx);
-            window.defer_draw(later, Point::default(), order, None);
+            window.defer_draw(later, Point::default(), priority, None);
             return;
         }
 
