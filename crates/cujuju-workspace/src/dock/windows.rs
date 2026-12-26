@@ -114,6 +114,9 @@ impl WindowGeometry {
             top: self.top + y - center[1],
             ..*self
         };
-        Some((shown, moved))
+        // Raising a window taller than the display can hide its title bar.
+        moved
+            .is_reachable(displays[shown])
+            .then_some((shown, moved))
     }
 }

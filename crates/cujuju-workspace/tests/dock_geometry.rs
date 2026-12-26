@@ -354,6 +354,10 @@ fn a_window_must_be_reachable_on_some_display() {
     assert_eq!((display, moved.left, moved.top), (0, 100.0, 779.0));
     assert_eq!((moved.width, moved.height), (low.width, low.height));
 
+    // Moving a window this tall would push its title bar off the top.
+    let tall = WindowGeometry::new(100.0, 40.0, 500.0, 2000.0).unwrap();
+    assert_eq!(tall.resolve(&[[0.0, 0.0, 1600.0, 900.0]], None), None);
+
     let owner = WindowGeometry::new(100.0, 100.0, 1000.0, 800.0).unwrap();
     let centered = WindowGeometry::centered_on(&owner);
     assert_eq!((centered.left, centered.top), (340.0, 160.0));
