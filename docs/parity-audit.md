@@ -5,8 +5,8 @@ This audit compares the native toolkit with
 [PORT.md](../PORT.md) records what each phase delivered. This page records what the
 register's one-line summaries leave out, and what is still unproven.
 
-**Status: in progress.** Phases 1, 3 and 5 are on main at 0d36051. Phases 2, 4, 6 and 7
-are not. No parity claim is made until all of them have landed and the integrated
+**Status: in progress.** Phases 1, 3, 5 and 6 are on main at 6242590. Phases 2, 4 and 7
+are not. Phase 6 has not been compared yet. No parity claim is made until all of them have landed and the integrated
 revision has been checked on each platform.
 
 ## Packages
@@ -37,7 +37,7 @@ and unclear cases were checked in the code. It does not mean every test was port
 | capacitor-live-updates | 37 | — | Excluded in PORT.md |
 | seg-buttons | 37 | 4 | Waiting for phase |
 | editable-list-flyout | 36 | 4 | Waiting for phase |
-| pattern-workshop | 34 | 6 | Waiting for phase |
+| pattern-workshop | 34 | 6 | Landed, not compared yet |
 | collapsible | 32 | 4 | Waiting for phase |
 | glass | 28 | 2 | Waiting for phase |
 | select-flyout | 28 | 4 | Waiting for phase |
@@ -64,10 +64,14 @@ Check each of these when its phase lands. Record a reason for any that is exclud
 ## Differences in landed phases
 
 - **accordion-dock, breadcrumb arrows:** upstream reverses Left and Right in right-to-left
-  layouts. The native bar always reads left to right.
-- **accordion-dock, accessibility relations:** upstream links each rail tab to its panel and
-  marks the last breadcrumb as current. GPUI 0.3.0 has no element method for either. The
-  native tabs, panels and earlier breadcrumbs still have roles and names.
+  layouts. The native bar always reads left to right. Tracked in
+  [#18](https://github.com/Cujuju/gpui-toolkit/issues/18), which needs phase 4's reading direction.
+- **accordion-dock, rail tab to panel:** upstream links each rail tab to the panel it controls.
+  The native tab and panel share a name, and the tab reports whether it is selected and
+  expanded, but nothing links them. GPUI 0.3.0 keeps element node ids private. A parent can
+  read its children's ids, but only after the rail before it is finished, so the rail could
+  only use the previous frame's id. AccessKit panics when a linked node is missing. Tracked in
+  [#19](https://github.com/Cujuju/gpui-toolkit/issues/19).
 - **accordion-dock, Space to pan:** the window root must be wrapped in `track_held_space`,
   and something in the window must have keyboard focus.
   [The focus-path test](../crates/cujuju-ui/tests/platform.rs) shows which elements see
@@ -92,7 +96,32 @@ Each case failed on 5055808 before the fix.
   current preference, and the configuration holds only an explicit request.
   [Notice tests](../crates/cujuju-ui/src/notices/tests.rs) switch the preference both ways.
 - **A key press resumed a paused notice.** GPUI drops hover on keyboard input by default,
-  so a notice could expire under a still pointer. The notice panel now opts out.
+  so a notice could expire under a still pointer. The notice panel now reads the hit test.
+
+Review of those fixes found four more, each reproduced by a test before its fix:
+
+- **A log unmounted during a pan stayed in scrolling mode.** It never saw the release. It now
+  lets go when it returns.
+- **Mouse and touch released each other.** A stray mouse move ended another log's pan. Each log
+  now tracks the two separately.
+- **A notice stayed paused after the pointer left its window.** GPUI keeps the last position, so
+  the next frame hovered the notice again. On Windows no exit event arrives, and the notice
+  relies on GPUI reporting which window is hovered. That path has no automated test.
+- **Turning on reduced motion during a fade showed the card at full opacity until its deadline.**
+  The preference change alone now ends the fade, and the Top style's resize.
+
+The dock audit found these:
+
+- **The current breadcrumb was not marked ([#19](https://github.com/Cujuju/gpui-toolkit/issues/19)).**
+  The path is now a named navigation landmark, its ellipsis reports that it is collapsed, and
+  its last entry is plain text marked as the current page.
+- **Two dock buttons had no accessible name:** a column's title button, and the link that
+  returns a panel from its own window. GPUI does not name a button from its text.
+
+[Accessibility tests](../crates/cujuju-ui/tests/dock_accessibility.rs) read GPUI's tree, which
+omits the current-page mark. A UI Automation client on Windows 11 read `current=page` from the
+last breadcrumb of a running window, and from the new last one after the path was shortened.
+No screen reader has been run.
 
 ## Platform limits
 
@@ -103,7 +132,8 @@ been observed on hardware.
 | --- | --- | --- |
 | Touch | No touch events found in the Windows, macOS or Linux backends. Tests use GPUI's own dispatch. Tracked in [#12](https://github.com/Cujuju/gpui-toolkit/issues/12). | Source |
 | Reduced motion | Apps can set `App::set_reduce_motion`, and components honor it. No backend was found that reads the OS preference. | Tests for the app setting, source for the OS |
-| Window blur | Blurs the desktop behind a window on Windows, macOS and KDE Wayland. | Source |
+| Window blur | An app can ask for the desktop behind a window to be blurred on Windows, macOS and some Wayland compositors. GPUI does not report whether it happened. | Source |
+| Current page | AccessKit's Windows adapter reports it. No use of it was found in the macOS or Linux adapters. | Windows run, source for the others |
 | Element blur | No API was found to blur content inside a window, so in-window panels need an opaque or tinted fallback. | Source |
 | X11 work area | GPUI returns the full display, so automatic notice placement cannot avoid panels and uses the bottom right. | Source |
 | Wayland notices | Inline or host delivery. No overlay window. | [PORT.md](../PORT.md) |
