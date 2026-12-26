@@ -3,6 +3,7 @@
 mod cli;
 mod pack;
 mod publish;
+mod uploads;
 
 pub use crate::manifest::{UpdateFile, UpdateManifest};
 pub use cli::run_release_cli;
@@ -20,11 +21,11 @@ use crate::{
 pub(crate) use pack::build_index;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
     fs::{self, File, TryLockError},
     io::Write,
     path::{Path, PathBuf},
 };
+use uploads::{Uploads, check_asset_name};
 
 /// Platform, arch and version in, a path under `dist` out.
 pub type UpdateSource = Box<dyn Fn(UpdatePlatform, &str, &str) -> PathBuf>;
@@ -56,21 +57,6 @@ pub struct ReleaseConfig {
 }
 
 const DIST_LOCK: &str = ".update-release.lock";
-/// Punctuation that GitHub keeps in asset names. It renames others, which breaks signed names.
-const ASSET_NAME_PUNCTUATION: [char; 4] = ['.', '-', '_', '+'];
-
-fn check_asset_name(name: &str) -> Result<()> {
-    let kept = |c: char| c.is_ascii_alphanumeric() || ASSET_NAME_PUNCTUATION.contains(&c);
-    // Repeated dots become one, so such a name could replace another asset.
-    let dots = name.contains("..") || name.ends_with('.');
-    if !name.chars().all(kept) || name.starts_with(['.', '-']) || dots {
-        bail!(
-            "{name}: GitHub renames assets like this; use letters, digits, single dots, '-', '_' or '+'"
-        );
-    }
-    Ok(())
-}
-
 fn read_key(path: &Path) -> Result<String> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(text),
@@ -161,8 +147,8 @@ pub fn build_manifest(config: &ReleaseConfig, platform: UpdatePlatform) -> Resul
 
 struct SignedUpdates {
     manifest: UpdateManifest,
-    /// GitHub's digest of each index and pack by asset name, taken from the signed bytes.
-    digests: BTreeMap<String, String>,
+    /// Every index and pack the manifest needs, with digests of the signed bytes.
+    uploads: Uploads,
 }
 
 /// `build_manifest` for a caller that holds the lock.
@@ -187,20 +173,25 @@ fn sign_updates(config: &ReleaseConfig, platform: UpdatePlatform) -> Result<Sign
             config.key_file.display()
         );
     }
-    let (mut files, mut digests) = (Vec::new(), BTreeMap::new());
+    let (mut files, mut uploads) = (Vec::new(), Uploads::default());
     for arch in archs {
         let source = config
             .dist
             .join((config.update_source)(platform, arch, version));
         check_source(&source, platform, arch, version)?;
         let built = build_index(&source, platform, arch, &config.dist)?;
-        check_asset_name(&built.index.pack)?;
         let name = platform.index_name(arch);
         // Installed apps read the index the same way.
         parse_index(&built.bytes)?;
         let (size, sha512) = (built.bytes.len() as u64, sha512(&built.bytes));
-        digests.insert(built.index.pack, built.pack_digest);
-        digests.insert(name.clone(), github_digest(&Sha256::digest(&built.bytes)));
+        // An installer or AppImage is its own pack and may sit in a subfolder of dist.
+        let pack = match platform {
+            UpdatePlatform::Darwin => config.dist.join(built.index.pack),
+            _ => source,
+        };
+        uploads.add(pack, built.pack_digest)?;
+        let digest = github_digest(&Sha256::digest(&built.bytes));
+        uploads.add(config.dist.join(&name), digest)?;
         let fields = SignedFields {
             context: &config.signature_context,
             version,
@@ -227,7 +218,7 @@ fn sign_updates(config: &ReleaseConfig, platform: UpdatePlatform) -> Result<Sign
             platform,
             files,
         },
-        digests,
+        uploads,
     })
 }
 

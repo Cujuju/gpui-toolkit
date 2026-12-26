@@ -84,6 +84,8 @@ struct FakeGitHubCli {
     assets: RefCell<BTreeMap<String, Vec<u8>>>,
     /// The next upload of this asset fails once.
     fail: RefCell<Option<String>>,
+    /// Stored with other contents than the ones sent.
+    garble: RefCell<Option<String>>,
     writes: RefCell<Vec<Vec<String>>>,
     /// Runs once, right after the next look at the release.
     rival: RefCell<Option<Rival>>,
@@ -102,6 +104,7 @@ impl FakeGitHubCli {
             stable: Cell::new(None),
             assets: RefCell::default(),
             fail: RefCell::default(),
+            garble: RefCell::default(),
             writes: RefCell::default(),
             rival: RefCell::default(),
         }
@@ -157,11 +160,14 @@ impl FakeGitHubCli {
             if self.assets.borrow().contains_key(&name) {
                 return Err(format!("asset already exists: {name}"));
             }
-            let bytes = fs::read(file).unwrap();
+            let mut bytes = fs::read(file).unwrap();
             for platform in PLATFORMS {
                 if name == platform.manifest_name() {
                     self.check_manifest(platform, &bytes);
                 }
+            }
+            if self.garble.borrow().as_ref() == Some(&name) {
+                bytes.push(0);
             }
             self.assets.borrow_mut().insert(name, bytes);
         }
@@ -442,7 +448,7 @@ fn files_repackaged_after_signing_are_never_uploaded() {
             UpdatePlatform::Darwin => format!("update-darwin-{}.pack", archs[0]).into(),
             _ => source(platform, &archs[0]),
         };
-        for name in [pack, index.into(), platform.manifest_name().into()] {
+        for name in [pack, index.into()] {
             let (dir, mut config, gh) = fixture(platform, true);
             let signed = dir.path().join(name);
             // Runs between signing and the first upload.
@@ -457,6 +463,50 @@ fn files_repackaged_after_signing_are_never_uploaded() {
             assert!(gh.writes.borrow().is_empty());
         }
     }
+}
+
+#[test]
+fn only_the_manifest_that_was_generated_is_published() {
+    let platform = UpdatePlatform::Win32;
+    let manifest = platform.manifest_name();
+    let (dir, config, gh) = fixture(platform, true);
+    let rewritten = dir.path().join(&manifest);
+    *gh.rival.borrow_mut() = Some(Box::new(move |_| fs::write(rewritten, "{}").unwrap()));
+    // The upload checks the manifest.
+    nightly(&config, platform, &gh, false).unwrap();
+    assert_eq!(fs::read(dir.path().join(&manifest)).unwrap(), b"{}");
+
+    let (_dir, config, gh) = fixture(platform, true);
+    *gh.garble.borrow_mut() = Some(manifest.clone());
+    let error = message(nightly(&config, platform, &gh, false));
+    assert!(error.contains("isn't the one just signed"), "{error}");
+}
+
+#[test]
+fn uploads_are_the_files_resolved_while_signing() {
+    let platform = UpdatePlatform::Win32;
+    let (dir, mut config, gh) = fixture(platform, true);
+    for name in ["A.exe", "B.exe"] {
+        fs::write(dir.path().join(name), name).unwrap();
+    }
+    let calls = Cell::new(0);
+    config.update_source = Box::new(move |_, _, _| {
+        let first = calls.replace(calls.get() + 1) == 0;
+        if first { "A.exe" } else { "B.exe" }.into()
+    });
+    nightly(&config, platform, &gh, false).unwrap();
+    assert!(gh.assets.borrow().contains_key("A.exe"));
+
+    let (dir, mut config, gh) = fixture(platform, true);
+    config.archs = vec![(platform, vec!["x64".into(), "arm64".into()])];
+    let shared = dir.path().join("A.exe");
+    config.update_source = Box::new(move |_, arch, _| {
+        fs::write(&shared, arch).unwrap();
+        "A.exe".into()
+    });
+    let error = message(nightly(&config, platform, &gh, false));
+    assert!(error.contains("changed after it was signed"), "{error}");
+    assert!(gh.writes.borrow().is_empty());
 }
 
 #[test]

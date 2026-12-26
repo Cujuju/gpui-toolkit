@@ -1,29 +1,21 @@
 use super::{
-    ReleaseConfig, SignedUpdates, UpdateManifest, check_asset_name, check_platforms, lock_dist,
-    sign_updates,
+    ReleaseConfig, SignedUpdates, check_platforms, lock_dist, sign_updates,
+    uploads::{Uploads, asset_name},
 };
 use crate::{
     Error, Result, UpdatePlatform,
     error::bail,
     hash::{github_digest, github_file_digest},
-    index::parse_index,
     manifest::{ASSET_UPLOADED, UPDATE_PLATFORMS},
     version::Version,
 };
 use cujuju_core::process::{CommandError, CommandRunner, display_command};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::fs;
 
 /// What gh prints when a release does not exist. Any other failure is a real one.
 const RELEASE_NOT_FOUND: &str = "release not found";
-/// gh reads labels and patterns from these characters in upload paths, not file names.
-const GH_PATH_SYNTAX: [char; 4] = ['#', '*', '?', '['];
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReleaseView {
@@ -118,75 +110,16 @@ fn assert_publishable(commands: &dyn CommandRunner) -> Result<()> {
     Ok(())
 }
 
-/// Release assets by name. A release holds one file per name, whatever folder it came from.
-#[derive(Default)]
-struct Payloads(BTreeMap<String, PathBuf>);
-
-impl Payloads {
-    fn add(&mut self, path: PathBuf) -> Result<()> {
-        let name = asset_name(&path);
-        check_asset_name(&name)?;
-        // Its presence marks a complete upload, so only `nightly` may add one, last.
-        if UPDATE_PLATFORMS.iter().any(|p| p.manifest_name() == name) {
-            bail!("{name} is reserved for the signed manifest");
-        }
-        if let Some(other) = self.0.get(&name).filter(|other| **other != path) {
-            let (other, path) = (other.display(), path.display());
-            bail!("{other} and {path} would both be uploaded as {name}; rename one");
-        }
-        self.0.insert(name, path);
-        Ok(())
-    }
-}
-
-fn asset_name(path: &Path) -> String {
-    let name = path.file_name().unwrap_or_default();
-    name.to_string_lossy().into_owned()
-}
-
-/// The path as a gh upload argument.
-fn upload_path(path: &Path) -> Result<&str> {
-    let Some(text) = path.to_str() else {
-        bail!("{} is not UTF-8", path.display());
-    };
-    // A backslash escapes patterns except on Windows, where it separates folders.
-    if text.contains(GH_PATH_SYNTAX) || (!cfg!(windows) && text.contains('\\')) {
-        bail!("{text}: gh would misread this path; rename the file or folder");
-    }
-    Ok(text)
-}
-
-struct Upload {
-    path: PathBuf,
-    /// Taken once, so later changes to the file are noticed.
-    digest: String,
-}
-
-/// Refuses files that are no longer the ones that were signed.
-fn uploads(
-    files: BTreeMap<String, PathBuf>,
-    signed: &BTreeMap<String, String>,
-) -> Result<BTreeMap<String, Upload>> {
-    let upload = |(name, path): (String, PathBuf)| {
-        let digest = github_file_digest(&path)?;
-        if signed.get(&name).is_some_and(|signed| *signed != digest) {
-            bail!("{name} changed after it was signed; finish packaging and run this again");
-        }
-        Ok((name, Upload { path, digest }))
-    };
-    files.into_iter().map(upload).collect()
-}
-
 /// The paths not yet in the release. An uploaded file is never replaced, so publishers that run at
 /// the same time can't change each other's files. GitHub refuses a second upload of a name.
 fn missing_paths<'a>(
-    assets: &'a BTreeMap<String, Upload>,
+    uploads: &'a Uploads,
     release: Option<&ReleaseView>,
     tag: &str,
 ) -> Result<Vec<&'a str>> {
     let (mut missing, mut conflicts) = (Vec::new(), Vec::new());
-    for (name, upload) in assets {
-        let text = upload_path(&upload.path)?;
+    for (name, upload) in uploads.iter() {
+        let text = upload.argument()?;
         match release.and_then(|release| release.asset(name)) {
             None => missing.push(text),
             Some(asset) if asset.holds(&upload.digest) => {}
@@ -202,24 +135,14 @@ fn missing_paths<'a>(
     Ok(missing)
 }
 
-/// Everything the manifest needs, plus the app's extra files.
-fn payloads(
+/// Adds the app's extra files to the signed ones.
+fn add_extra_files(
+    uploads: &mut Uploads,
     config: &ReleaseConfig,
-    manifest: &UpdateManifest,
-) -> Result<BTreeMap<String, PathBuf>> {
-    let (dist, platform) = (&config.dist, manifest.platform);
-    let mut payloads = Payloads::default();
-    for file in &manifest.files {
-        let index = dist.join(&file.name);
-        // An installer or AppImage is its own pack and may sit in a subfolder of dist.
-        payloads.add(dist.join(match platform {
-            UpdatePlatform::Darwin => parse_index(&fs::read(&index)?)?.pack.into(),
-            _ => (config.update_source)(platform, &file.arch, &config.version),
-        }))?;
-        payloads.add(index)?;
-    }
+    platform: UpdatePlatform,
+) -> Result<()> {
     for extra in (config.extra_files)(platform, &config.version) {
-        let extra = dist.join(extra);
+        let extra = config.dist.join(extra);
         if !extra.exists() {
             continue;
         }
@@ -231,9 +154,18 @@ fn payloads(
         {
             bail!("{name} is reserved for signed update files");
         }
-        payloads.add(extra)?;
+        let digest = github_file_digest(&extra)?;
+        uploads.add(extra, digest)?;
     }
-    Ok(payloads.0)
+    Ok(())
+}
+
+/// Whether the release holds exactly these contents.
+fn holds(release: Option<&ReleaseView>, uploads: &Uploads) -> bool {
+    uploads.iter().all(|(name, upload)| {
+        let asset = release.and_then(|release| release.asset(name));
+        asset.is_some_and(|asset| asset.holds(&upload.digest))
+    })
 }
 
 /// Signs this platform's update and uploads it to the prerelease, creating that if needed.
@@ -247,18 +179,20 @@ pub fn nightly(
     let _lock = lock_dist(&config.dist)?;
     let SignedUpdates {
         manifest,
-        mut digests,
+        mut uploads,
     } = sign_updates(config, platform)?;
-    let dist = &config.dist;
     let manifest_name = platform.manifest_name();
-    let manifest_file = dist.join(&manifest_name);
     let json = serde_json::to_string_pretty(&manifest).map_err(|e| Error::new(e.to_string()))?;
     let json = format!("{json}\n");
+    fs::write(config.dist.join(&manifest_name), &json)?;
+    // Uploaded from a private copy, so a packager rewriting `dist` can't change it.
+    let private = tempfile::tempdir()?;
+    let manifest_file = private.path().join(&manifest_name);
     fs::write(&manifest_file, &json)?;
-    digests.insert(manifest_name.clone(), github_digest(&Sha256::digest(&json)));
-
-    let assets = uploads(payloads(config, &manifest)?, &digests)?;
-    let manifest_asset = uploads(BTreeMap::from([(manifest_name, manifest_file)]), &digests)?;
+    let digest = github_digest(&Sha256::digest(&json));
+    let manifest_upload = Uploads::manifest(manifest_file, digest);
+    add_extra_files(&mut uploads, config, platform)?;
+    uploads.check_files()?;
 
     let version = &config.version;
     let tag = format!("v{version}");
@@ -276,8 +210,8 @@ pub fn nightly(
             );
         }
     }
-    let paths = missing_paths(&assets, existing.as_ref(), &tag)?;
-    let manifest_path = missing_paths(&manifest_asset, existing.as_ref(), &tag)?;
+    let paths = missing_paths(&uploads, existing.as_ref(), &tag)?;
+    let manifest_path = missing_paths(&manifest_upload, existing.as_ref(), &tag)?;
     if existing.is_none() {
         let title = format!("{} {version}", config.app_name);
         let notes = format!("{title} nightly");
@@ -302,18 +236,17 @@ pub fn nightly(
         write(commands, &args, dry_run)
     };
     upload(&paths)?;
-    if !dry_run {
-        let release = view(commands, repo, Some(&tag))?;
-        let held = |(name, upload): (&String, &Upload)| {
-            let asset = release.as_ref().and_then(|release| release.asset(name));
-            asset.is_some_and(|asset| asset.holds(&upload.digest))
-        };
-        if !assets.iter().all(held) {
-            bail!("the files in {tag} aren't the ones just signed, so its manifest is withheld");
-        }
+    if !dry_run && !holds(view(commands, repo, Some(&tag))?.as_ref(), &uploads) {
+        bail!("the files in {tag} aren't the ones just signed, so its manifest is withheld");
     }
     // The manifest marks completion, so it goes last.
-    upload(&manifest_path)
+    upload(&manifest_path)?;
+    if !dry_run && !holds(view(commands, repo, Some(&tag))?.as_ref(), &manifest_upload) {
+        bail!(
+            "{manifest_name} in {tag} isn't the one just signed; delete it with `gh release delete-asset` and retry"
+        );
+    }
+    Ok(())
 }
 
 /// Makes a complete nightly the stable release, keeping its files and signatures.
