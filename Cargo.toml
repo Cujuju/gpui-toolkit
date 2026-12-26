@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["crates/cujuju-core", "crates/cujuju-workspace", "crates/cujuju-ui", "playground"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/Cujuju/gpui-toolkit"
+
+[workspace.dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
