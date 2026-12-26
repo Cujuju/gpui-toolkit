@@ -58,8 +58,15 @@ impl PatternWorkshop {
             s.more = false;
             s.editing = None;
         });
-        let range = input.read(cx).selection_utf16();
-        let choice = make_choice(&d.pattern.parts, range);
+        let mut range = input.read(cx).selection_utf16();
+        let choice = if range.is_empty() {
+            None
+        } else {
+            // The editor retains trailing whitespace outside the final block.
+            let end = spans(&d.pattern.parts).last().map_or(0, |span| span.end);
+            range.end = range.end.min(end);
+            make_choice(&d.pattern.parts, range)
+        };
         let active = !d.pattern.parts.is_empty();
         let presets = row()
             .child(hint("Try", cx))

@@ -146,7 +146,9 @@ impl TextInput {
     }
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        window.request_virtual_keyboard();
+        if !self.editor.is_read_only() {
+            window.request_virtual_keyboard();
+        }
         self.selecting = true;
         if let Some(i) = self.hit(event.position) {
             self.editor.move_to(i, event.modifiers.shift);

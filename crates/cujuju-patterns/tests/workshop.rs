@@ -202,7 +202,7 @@ fn invalid_rules_never_prepare() {
     s.intent = " ".into();
     assert!(prepare_text(&saved(s.clone())).is_err());
     s.filter = Filter::Date;
-    s.days = 36501;
+    s.days = Some(36501);
     assert!(prepare_text(&saved(s.clone())).is_err());
     s.filter = Filter::Fuzzy;
     s.term = "ab cd".into();

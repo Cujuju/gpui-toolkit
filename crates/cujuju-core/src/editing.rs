@@ -15,6 +15,7 @@ struct Snapshot {
 #[derive(Default)]
 pub struct Editor {
     multiline: bool,
+    read_only: bool,
     current: Snapshot,
     marked: Option<Range<usize>>,
     before_composition: Option<Snapshot>,
@@ -54,6 +55,15 @@ impl Editor {
             },
             ..Self::default()
         }
+    }
+    pub fn selection_only(text: &str) -> Self {
+        Self {
+            read_only: true,
+            ..Self::with_lines(text, true)
+        }
+    }
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
     pub fn text(&self) -> &str {
         &self.current.text
@@ -162,6 +172,9 @@ impl Editor {
         composing: bool,
         selection_utf16: Option<Range<usize>>,
     ) {
+        if self.read_only {
+            return;
+        }
         let range = range_utf16
             .map(|r| self.bytes(r))
             .or_else(|| self.marked())

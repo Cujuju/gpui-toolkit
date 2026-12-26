@@ -205,20 +205,28 @@ impl PatternWorkshop {
         }
         panel = match s.filter {
             Below | Above => panel
-                .child(
-                    self.field("Threshold", &s.amount.to_string(), w, cx, |s, v| {
+                .child(self.field(
+                    "Threshold",
+                    &s.amount.map(|n| n.to_string()).unwrap_or_default(),
+                    w,
+                    cx,
+                    |s, v| {
                         s.session
-                            .change(|p| p.amount = v.parse().unwrap_or(f64::NAN))
-                    }),
-                )
+                            .change(|p| p.amount = v.parse::<f64>().ok().filter(|n| n.is_finite()))
+                    },
+                ))
                 .child(hint(
                     "The number must be strictly above or below the threshold.",
                     cx,
                 )),
             Date => panel
-                .child(self.field("Days", &s.days.to_string(), w, cx, |s, v| {
-                    s.session.change(|p| p.days = v.parse().unwrap_or(-1))
-                }))
+                .child(self.field(
+                    "Days",
+                    &s.days.map(|n| n.to_string()).unwrap_or_default(),
+                    w,
+                    cx,
+                    |s, v| s.session.change(|p| p.days = v.parse().ok()),
+                ))
                 .child(hint("Use an ISO date like 2026-12-16. Includes today.", cx)),
             Fuzzy => panel
                 .child(self.field("Target word", &s.term, w, cx, |s, v| {

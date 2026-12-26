@@ -51,10 +51,10 @@ fn validate(s: &Workshop, groups: &Captures) -> Result<()> {
         return Err("Select an existing capture for the filter.".into());
     }
     match s.filter {
-        Filter::Above | Filter::Below if !s.amount.is_finite() => {
+        Filter::Above | Filter::Below if !s.amount.is_some_and(f64::is_finite) => {
             Err("Enter a number to compare.".into())
         }
-        Filter::Date if !(0..=MAX_DAYS).contains(&s.days) => {
+        Filter::Date if !s.days.is_some_and(|days| (0..=MAX_DAYS).contains(&days)) => {
             Err("Enter a day range up to 100 years.".into())
         }
         Filter::Fuzzy
@@ -116,12 +116,13 @@ fn reject(s: &Workshop, text: &str, m: &Hit, now: i64) -> Option<String> {
             else {
                 return Some("No number".into());
             };
+            let threshold = s.amount.expect("validated threshold");
             let (op, pass) = if s.filter == Filter::Below {
-                ("below", amount < s.amount)
+                ("below", amount < threshold)
             } else {
-                ("above", amount > s.amount)
+                ("above", amount > threshold)
             };
-            (!pass).then(|| format!("Not {op} {}", s.amount))
+            (!pass).then(|| format!("Not {op} {threshold}"))
         }
         Filter::Date => {
             let raw = field();
@@ -133,7 +134,8 @@ fn reject(s: &Workshop, text: &str, m: &Hit, now: i64) -> Option<String> {
                 return Some("Invalid date".into());
             };
             let inside = local_day(0, now).is_ok_and(|start| day >= start.as_str())
-                && local_day(s.days, now).is_ok_and(|end| day <= end.as_str());
+                && local_day(s.days.expect("validated day range"), now)
+                    .is_ok_and(|end| day <= end.as_str());
             (!inside).then(|| "Outside dates".into())
         }
         Filter::Fuzzy => {

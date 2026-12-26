@@ -242,3 +242,68 @@ fn narrow_footer_stays_put_while_editing_live_examples(cx: &mut TestAppContext) 
     click(cx, "remove-example-3");
     assert!(cx.debug_bounds("example-3").is_none());
 }
+
+#[gpui::test]
+fn cleared_filter_survives_save_and_reopen(cx: &mut TestAppContext) {
+    cx.update(crate::bind_keys);
+    let (demo, cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked();
+    click(cx, "Filters");
+    for (label, field) in [("Number below", "Threshold"), ("Date within", "Days")] {
+        click(cx, label);
+        click(cx, field);
+        replace(cx, "");
+        click(cx, "Use pattern");
+        assert!(cx.debug_bounds("Cancel").is_some());
+    }
+    click(cx, "No additional filter");
+    click(cx, "Use pattern");
+    let saved = value(&demo, cx);
+    let json = serde_json::to_string(&saved).unwrap();
+    let mut loaded = serde_json::from_str::<TextMatch>(&json).unwrap();
+    assert_eq!(loaded, saved);
+    use cujuju_ui::patterns::engine::Filter;
+    let number = "Enter a number to compare.";
+    for (filter, error) in [
+        (Filter::Below, number),
+        (Filter::Above, number),
+        (Filter::Date, "Enter a day range up to 100 years."),
+    ] {
+        loaded.workshop.as_mut().unwrap().filter = filter;
+        assert_eq!(prepare_text(&loaded).unwrap_err(), error);
+    }
+}
+
+#[gpui::test]
+fn split_at_utf16_cursor_preserves_multiline_gap(cx: &mut TestAppContext) {
+    cx.update(crate::bind_keys);
+    let (demo, cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked();
+    click(cx, "Example message");
+    replace(cx, "a🚀 \n b");
+    click(cx, "Split");
+    cx.simulate_keystrokes("backspace up home right right");
+    click(cx, "Split here");
+    click(cx, "Use pattern");
+    let parts = value(&demo, cx).workshop.unwrap().parts;
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0].text, "a🚀");
+    assert_eq!(parts[1].gap, " \n ");
+    assert_eq!(parts[1].text, "b");
+}
+
+#[gpui::test]
+fn select_through_final_newline_makes_block(cx: &mut TestAppContext) {
+    cx.update(crate::bind_keys);
+    let (_, cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked();
+    click(cx, "Example message");
+    replace(cx, "hello world\n");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
+    click(cx, "Make block");
+    assert!(cx.debug_bounds("Add word or phrase").is_some());
+}

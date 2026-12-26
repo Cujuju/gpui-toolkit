@@ -65,6 +65,7 @@ for (const spec of [
 ]) add({pattern:'stale', spec:{...e.EMPTY_PATTERN_SPEC,...spec}},
   'keyboard GBopenNow','a/b\nkeyboard sold out', 'v2 Group   Buy', 'start Art', 'keyboard a/b');
 const root = e.workshop([e.block('Orbit')]);
+saved(JSON.parse(JSON.stringify({...root, amount:NaN, days:NaN})), "Orbit 5");
 for (const filter of ['above','below','date','meaning','fuzzy']) saved({...root,filter},
   'Orbit -1,500.99','Orbit 150','Orbit restok','Orbit 2026-03-14','Orbit 2026-02-30','restock');
 saved({...root,other:'test\nmatch',require:'now',exclude:'gone'}, 'test Orbit match now','now Orbit test match gone');

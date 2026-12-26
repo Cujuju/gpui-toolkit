@@ -26,6 +26,13 @@ impl TextInput {
             ..Self::new("", cx)
         }
     }
+    pub(crate) fn selection_only(initial: &str, rows: usize, cx: &mut Context<Self>) -> Self {
+        Self {
+            editor: Editor::selection_only(initial),
+            rows,
+            ..Self::new("", cx)
+        }
+    }
     pub fn selection_utf16(&self) -> Range<usize> {
         self.editor.utf16(self.editor.selection())
     }

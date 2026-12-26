@@ -80,6 +80,7 @@ impl PatternWorkshop {
                 b.text.chars().count() > 1,
                 cx,
                 |s, _, _| {
+                    s.fields.remove(CUT);
                     s.cut = !s.cut;
                     if s.cut {
                         s.next_focus = Some(CUT)
@@ -117,7 +118,14 @@ impl PatternWorkshop {
         }
         if self.cut {
             let text = b.text.clone();
-            let position = self.input(CUT, &text, 1, w, cx, |_, _| {});
+            let rows = if text.contains('\n') { 2 } else { 1 };
+            let position = self
+                .fields
+                .entry(CUT)
+                .or_insert_with(|| {
+                    cx.new(|cx| TextInput::selection_only(&text, rows, cx).aria_label(CUT))
+                })
+                .clone();
             panel = panel
                 .child(hint("Place the cursor where the text should split.", cx))
                 .child(slot(CUT, position.clone()))
@@ -196,16 +204,15 @@ impl PatternWorkshop {
                 if names.is_empty() {
                     panel.child(hint("Name an earlier block in Captures first.", cx))
                 } else {
-                    panel.child(
-                        row()
-                            .child("Use capture")
-                            .children(names.into_iter().map(|n| {
-                                let name = n.to_owned();
-                                edit(name.clone(), b.r#ref.as_deref() == Some(n), cx, move |s| {
-                                    s.patch(|b| b.r#ref = Some(name.clone()))
-                                })
-                            })),
-                    )
+                    panel.child(row().child("Use capture").children(
+                        names.into_iter().enumerate().map(|(i, n)| {
+                            let name = n.to_owned();
+                            edit(name.clone(), b.r#ref.as_deref() == Some(n), cx, move |s| {
+                                s.patch(|b| b.r#ref = Some(name.clone()))
+                            })
+                            .id(("reuse", i))
+                        }),
+                    ))
                 }
             }
             _ => panel,
