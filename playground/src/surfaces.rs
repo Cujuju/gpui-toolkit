@@ -330,11 +330,13 @@ impl Surfaces {
             .child(kv_tooltip("tip-cursor", quote, chip("Follows the pointer")).focusable())
             .child(
                 kv_tooltip("tip-above", quote, chip("Above"))
-                    .placement(TooltipPlacement::AboveStart),
+                    .placement(TooltipPlacement::AboveStart)
+                    .focusable(),
             )
             .child(
                 kv_tooltip("tip-interactive", quote, chip("Can be entered"))
                     .placement(TooltipPlacement::BelowStart)
+                    .focusable()
                     .interactive()
                     .extra(move |_, _| {
                         div()
@@ -702,6 +704,25 @@ mod tests {
         assert!(open(&outer, cx) && !open(&nested, cx));
         cx.simulate_keystrokes("escape");
         assert!(!open(&outer, cx));
+    }
+
+    #[gpui::test]
+    fn every_sample_tooltip_shows_from_the_keyboard(cx: &mut TestAppContext) {
+        const SAMPLES: usize = 3;
+        const TAB_STOPS: usize = 40;
+        cx.update(crate::bind_keys);
+        let (_, cx) = cx.add_window_view(Surfaces::new);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_resize(gpui::size(px(1200.), px(2400.)));
+        cx.run_until_parked();
+        let mut places = Vec::new();
+        for _ in 0..TAB_STOPS {
+            cx.update(|window, cx| window.focus_next(cx));
+            cx.run_until_parked();
+            let panel = cx.debug_bounds("kv-tooltip-panel");
+            places.extend(panel.filter(|panel| !places.contains(panel)));
+        }
+        assert_eq!(places.len(), SAMPLES);
     }
 
     #[gpui::test]
