@@ -84,8 +84,8 @@ impl NoticeCenter {
         }
     }
 
-    /// Forgets the window once its painted listeners are gone. An inline center then waits for a
-    /// move or a hover report. A new popup trusts the pointer position it starts with.
+    /// Forgets the window once its painted listeners go. An inline center then waits for a
+    /// move or hover report. A new popup trusts the pointer position it starts with.
     fn mount(&mut self, id: WindowId, native: bool, cx: &mut Context<Self>) -> Entity<()> {
         if let Some(painted) = self.mounts.get(&id).and_then(|m| m.painted.upgrade()) {
             return painted;
