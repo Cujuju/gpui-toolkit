@@ -254,8 +254,9 @@ Review of the combined code found two more defects, which came from #53:
   content and nothing on every render, because the center's own hover and size updates checked
   closed cards again. Now only host and queue changes do, and `warm` after windows were lost.
 
-One limit remains: content that depends on the window's height is not supported, because a popup
-takes its height from the content. `Renderer` documents this.
+One limit remains. A popup takes its height from the content, so content that reads the window's
+height, or changes its own on every render, can resize the popup without end. `Renderer` documents
+this.
 
 These limits remain in the log:
 

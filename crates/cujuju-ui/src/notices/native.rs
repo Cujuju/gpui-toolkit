@@ -184,10 +184,12 @@ impl NoticeCenter {
     pub fn warm(&mut self, cx: &mut Context<Self>) {
         if let Some(w) = &mut self.native {
             w.warm = true;
-            w.lost = false;
+            let recovered = std::mem::take(&mut w.lost);
             self.sync_windows(cx);
-            // Notifications while the windows were lost checked nothing.
-            self.probe_empty(cx);
+            if recovered {
+                // Notifications while the windows were lost checked nothing.
+                self.probe_empty(cx);
+            }
         }
     }
     pub(super) fn owns(&self, handle: AnyWindowHandle, native: bool) -> bool {

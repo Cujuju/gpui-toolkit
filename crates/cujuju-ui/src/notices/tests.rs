@@ -1164,7 +1164,6 @@ fn native_overflow_swap_does_not_strand_restored_custom_card(cx: &mut TestAppCon
     });
 }
 
-/// Both updates reach the center as one notification.
 /// Shows a sticky custom notice whose heading comes from `render`.
 fn show_custom(
     center: &mut NoticeCenter,
@@ -1190,6 +1189,7 @@ fn show_custom(
     center.show(item, cx)
 }
 
+/// The popup's closing and the host's update reach the center together.
 #[gpui::test]
 fn native_card_restored_while_it_closes_comes_back(cx: &mut TestAppContext) {
     for (delivered, refresh) in [(false, false), (false, true), (true, false), (true, true)] {
@@ -1418,4 +1418,22 @@ fn native_card_ready_while_windows_are_lost_comes_back(cx: &mut TestAppContext) 
     center.update(cx, |s, cx| s.warm(cx));
     cx.run_until_parked();
     assert!(has_card(&center, 1, cx));
+}
+
+#[gpui::test]
+fn warming_after_every_closed_window_settles(cx: &mut TestAppContext) {
+    let center = cx.new(NoticeCenter::new);
+    center.update(cx, |s, _| s.native = Some(Default::default()));
+    let _ready = show_closed(&center, cx);
+    let closed = Rc::new(Cell::new(0));
+    let (weak, counted) = (center.downgrade(), closed.clone());
+    let _warm = cx.update(|cx| {
+        cx.on_window_closed(move |cx, _| {
+            count(&counted);
+            weak.update(cx, |s, cx| s.warm(cx)).ok();
+        })
+    });
+    center.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(closed.get(), 1);
 }
