@@ -17,10 +17,10 @@ pub fn supports_overlay(cx: &App) -> bool {
 pub(super) struct Windows {
     slots: HashMap<Panel, Slot>,
     heights: HashMap<Panel, Pixels>,
-    skip_probe: HashSet<Panel>,
+    /// Closed cards waiting for one hidden probe.
+    probing: HashSet<Panel>,
     pub lost: bool,
     warm: bool,
-    probing: bool,
     top: bool,
     display: Option<DisplayId>,
 }
@@ -49,18 +49,10 @@ impl Windows {
         matches!(panel, Panel::Card(_)) && self.heights.insert(panel, height) != Some(height)
     }
     pub fn measure_empty(&mut self, panel: Panel) -> bool {
-        let changed = self.measure(panel, px(0.));
-        if changed {
-            self.skip_probe.insert(panel);
-        }
-        changed
+        self.measure(panel, px(0.))
     }
-    fn empty_candidates(&self, panels: &[Panel], skip: &HashSet<Panel>) -> Vec<Panel> {
-        panels
-            .iter()
-            .copied()
-            .filter(|p| !skip.contains(p) && self.heights.get(p).is_some_and(|h| *h <= px(0.)))
-            .collect()
+    fn is_empty(&self, panel: Panel) -> bool {
+        self.heights.get(&panel).is_some_and(|h| *h <= px(0.))
     }
     fn matches(&self, panel: Panel, token: &Rc<()>) -> bool {
         self.slots
@@ -102,7 +94,7 @@ impl Render for Probe {
                             return false;
                         };
                         active.contains(panel)
-                            && windows.heights.get(panel).is_some_and(|h| *h <= px(0.))
+                            && windows.is_empty(*panel)
                             && s.queue
                                 .items()
                                 .iter()
@@ -321,25 +313,38 @@ impl NoticeCenter {
         }
     }
 
-    pub(super) fn probe_empty(&mut self, cx: &mut Context<Self>) {
+    /// Closes the space of a card that rendered nothing. This does not notify, because GPUI would
+    /// merge that with the host's own notification, which must probe the card again.
+    pub(super) fn close_empty(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        let stacked = (self.native.as_ref()).is_some_and(|w| w.slots.contains_key(&Panel::Stack));
+        self.sync_windows(cx);
+        if stacked {
+            // Other cards may have started rendering in the stack that just closed.
+            self.probe_empty(Some(panel), cx);
+        }
+    }
+
+    pub(super) fn probe_empty(&mut self, except: Option<Panel>, cx: &mut Context<Self>) {
         let active = self.panels(false);
         let card_dim = self.dimensions(Panel::Card(0));
         let Some(windows) = self.native.as_mut() else {
             return;
         };
-        let skip = std::mem::take(&mut windows.skip_probe);
         if windows.lost
-            || windows.probing
             || windows.slots.contains_key(&Panel::Stack)
             || self.queue.config().delivery == Delivery::System
         {
             return;
         }
-        let candidates = windows.empty_candidates(&active, &skip);
-        if candidates.is_empty() {
+        let scheduled = !windows.probing.is_empty();
+        let empty = active
+            .into_iter()
+            .filter(|p| Some(*p) != except && windows.is_empty(*p));
+        let empty: Vec<_> = empty.collect();
+        windows.probing.extend(empty);
+        if scheduled || windows.probing.is_empty() {
             return;
         }
-        windows.probing = true;
         let weak = cx.weak_entity();
         let preferred_display = windows.display;
         cx.defer(move |cx| {
@@ -349,7 +354,7 @@ impl NoticeCenter {
                     let Some(windows) = &mut s.native else {
                         return Vec::new();
                     };
-                    windows.probing = false;
+                    let candidates = std::mem::take(&mut windows.probing);
                     if windows.lost
                         || windows.slots.contains_key(&Panel::Stack)
                         || s.queue.config().delivery == Delivery::System
@@ -358,10 +363,7 @@ impl NoticeCenter {
                     }
                     candidates
                         .into_iter()
-                        .filter(|p| {
-                            active.contains(p)
-                                && windows.heights.get(p).is_some_and(|h| *h <= px(0.))
-                        })
+                        .filter(|p| active.contains(p) && windows.is_empty(*p))
                         .collect()
                 })
                 .unwrap_or_default();

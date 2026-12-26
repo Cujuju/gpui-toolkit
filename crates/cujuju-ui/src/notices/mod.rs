@@ -118,7 +118,7 @@ impl NoticeCenter {
             })
             .ok();
         });
-        let observe = cx.observe_self(|s, cx| s.probe_empty(cx));
+        let observe = cx.observe_self(|s, cx| s.probe_empty(None, cx));
         cx.on_release(|s, cx| {
             if let Some(windows) = s.native.take() {
                 windows.close(cx);

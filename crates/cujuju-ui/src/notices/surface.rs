@@ -304,8 +304,10 @@ impl NoticeCenter {
                                 let resized = native
                                     && s.owns(handle, true)
                                     && s.native.as_mut().is_some_and(|w| w.measure_empty(panel));
-                                if left || resized {
+                                if left {
                                     s.refresh(cx);
+                                } else if resized {
+                                    s.close_empty(panel, cx);
                                 }
                             })
                             .ok();

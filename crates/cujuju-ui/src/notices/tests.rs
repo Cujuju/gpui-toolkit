@@ -1163,3 +1163,47 @@ fn native_overflow_swap_does_not_strand_restored_custom_card(cx: &mut TestAppCon
         assert!(native.slot_bounds(surface::Panel::Stack).is_none());
     });
 }
+
+/// Both updates reach the center as one notification.
+#[gpui::test]
+fn native_card_restored_while_it_closes_comes_back(cx: &mut TestAppContext) {
+    let center = cx.new(NoticeCenter::new);
+    let ready = Rc::new(Cell::new(true));
+    let shown = ready.clone();
+    center.update(cx, |s, cx| {
+        s.native = Some(Default::default());
+        let weak = cx.weak_entity();
+        let body: Renderer = Box::new(move |_, _, cx| {
+            if shown.get() {
+                return Some(div().h(px(45.)).into_any_element());
+            }
+            let (shown, weak) = (shown.clone(), weak.clone());
+            cx.defer(move |cx| {
+                shown.set(true);
+                weak.update(cx, |_, cx| cx.notify()).ok();
+            });
+            None
+        });
+        let parts = Parts {
+            body: Some(body),
+            ..Default::default()
+        };
+        s.appearance.renderers.insert("loading".into(), parts);
+        let mut item = Input {
+            tone: "error".into(),
+            ..input()
+        };
+        item.content = Some(Content {
+            kind: "loading".into(),
+            data: Default::default(),
+        });
+        _ = s.show(item, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.read(|cx| cx.windows().len()), 1);
+    ready.set(false);
+    center.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(ready.get());
+    assert_eq!(cx.read(|cx| cx.windows().len()), 1);
+}
