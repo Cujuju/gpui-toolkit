@@ -3,3 +3,4 @@
 mod selection;
 
 pub use selection::{TriState, TriStateSelection};
+pub mod editing;

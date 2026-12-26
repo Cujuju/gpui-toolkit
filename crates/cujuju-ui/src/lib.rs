@@ -1,5 +1,8 @@
 //! Cujuju controls rendered directly with GPUI.
 
+pub mod hooks;
+pub mod input;
+pub mod theme;
 pub use cujuju_core::{TriState, TriStateSelection};
 use gpui::{App, Div, ElementId, Role, SharedString, Stateful, Window, div, prelude::*, rgb};
 
