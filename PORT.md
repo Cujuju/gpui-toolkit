@@ -50,8 +50,9 @@ confirmed docking by drag, the resize readout, placement, tab icons, folding, bo
 the overflow and panel menus, hover flyouts, pinning, vertical cards, path columns and both
 appearances. A panel kept its click count through its own native window, that window's close
 button and redocking. The dock layout returned after a restart. Input was posted to the window.
-Holding Space pans the rail when the root element is wrapped in `track_held_space` and
-something in the window has keyboard focus. Touch drags have no native path yet and are tracked in
+Holding Space and dragging panned the rail from one of its buttons. The focused button outside
+the dock ignored that release and still answered the next Space. This needs the root element
+wrapped in `track_held_space` and keyboard focus somewhere in the window. Touch drags have no native path yet and are tracked in
 [#12](https://github.com/Cujuju/gpui-toolkit/issues/12). Hosts draw peeking content from the
 tile's `peek` box. macOS and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
 
