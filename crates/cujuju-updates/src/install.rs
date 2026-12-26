@@ -22,6 +22,9 @@ pub const WINDOWS_SEED_NAME: &str = "update-seed.bin";
 const TRANSLOCATED: &str = "/AppTranslocation/";
 const BUNDLE_EXECUTABLES: &str = ".app/Contents/MacOS/";
 const BUNDLE_VERSION_KEY: &str = "CFBundleShortVersionString";
+const BUNDLE_EXECUTABLE_KEY: &str = "CFBundleExecutable";
+#[cfg(unix)]
+const OWNER_EXECUTE: u32 = 0o100;
 /// `--updated` keeps the install folder.
 const NSIS_SILENT: [&str; 2] = ["--updated", "/S"];
 /// Starts the app after a silent install.
@@ -33,20 +36,44 @@ const EXECUTABLE_MODE: u32 = 0o755;
 const SHELL: &str = "/bin/sh";
 const RELAUNCH: &str = "relaunch";
 /// Waits for the app to exit, then swaps. The old app is set aside in a new folder next to it,
-/// which can't collide with the user's files. Anything but an app there is put back, not deleted.
-/// Arguments: pid, target, staged, platform, relaunch or empty, then relaunch flags.
-const SWAP_SCRIPT: &str = r#"pid=$1 target=$2 staged=$3 platform=$4 relaunch=$5
-shift 5
+/// which can't collide with the user's files. The update goes there first, so a failed copy leaves
+/// the app alone. Only the app seen before the quit is deleted or relaunched.
+/// Arguments: pid, target, staged, platform, a bundle's executable, relaunch or empty, then flags.
+const SWAP_SCRIPT: &str = r#"pid=$1 target=$2 staged=$3 platform=$4 executable=$5 relaunch=$6
+shift 6
+is_app() {
+    case $platform in
+    linux) [ -f "$1" ] && ! [ -L "$1" ] ;;
+    *) [ -f "$1/Contents/Info.plist" ] && [ -f "$1/$executable" ] ;;
+    esac
+}
+inode() { ls -di "$1" | { read -r number _; echo "$number"; }; }
+is_installed() { [ "$(inode "$1")" = "$installed" ] && { [ -L "$1" ] || is_app "$1"; }; }
+is_free() { ! [ -e "$target" ] && ! [ -L "$target" ]; }
+restore() { is_free && mv "$old" "$target"; }
+clean() { mv "$new" "$staged"; rmdir "$aside"; }
+
+is_app "$target" || exit 1
+installed=$(inode "$target")
+[ -n "$installed" ] || exit 1
 while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
 aside=$(mktemp -d "$target.old.XXXXXX") || exit 1
-if ! mv "$target" "$aside/app"; then rmdir "$aside"; exit 1; fi
-old=$aside/app
-if case $platform in
-    linux) [ -f "$old" ] && ! [ -L "$old" ] ;;
-    *) [ -d "$old" ] || [ -L "$old" ] ;;
-    esac && mv "$staged" "$target"
-then rm -rf "$aside"
-else mv "$old" "$target" && rmdir "$aside"
+old=$aside/app new=$aside/new
+if ! mv "$staged" "$new"; then
+    rm -rf "$aside"
+    is_installed "$target" || exit 1
+elif ! mv "$target" "$old"; then
+    clean
+    exit 1
+elif ! is_installed "$old"; then
+    restore
+    clean
+    exit 1
+elif is_free && mv "$new" "$target"; then
+    rm -rf "$aside"
+else
+    restore || { clean; exit 1; }
+    clean
 fi
 [ -n "$relaunch" ] || exit 0
 case $platform in
@@ -64,6 +91,8 @@ pub(crate) enum InstallTarget {
     Swap {
         platform: UpdatePlatform,
         path: PathBuf,
+        /// The app's executable inside a bundle. Empty for an AppImage.
+        executable: PathBuf,
     },
 }
 
@@ -81,6 +110,17 @@ fn check_app_image(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Refuses anything the swap would wrongly delete at the app's path.
+fn check_installed(platform: UpdatePlatform, path: &Path, executable: &Path) -> Result<()> {
+    if platform == UpdatePlatform::Linux {
+        return check_app_image(path);
+    }
+    if !path.join("Contents/Info.plist").is_file() || !path.join(executable).is_file() {
+        bail!("{} is no longer this app", path.display());
+    }
+    Ok(())
+}
+
 /// Creates and removes a probe file: mode bits alone miss ACLs and read-only mounts.
 fn is_writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".update-probe-{}", std::process::id()));
@@ -92,6 +132,7 @@ fn is_writable(dir: &Path) -> bool {
 
 /// How this install updates. The error is a message for the user.
 pub(crate) fn install_target(host: &Host, app: &str) -> Result<InstallTarget> {
+    let mut executable = PathBuf::new();
     let (path, item) = match host.platform {
         None => bail!("Updates are not supported on {}.", std::env::consts::OS),
         Some(UpdatePlatform::Win32) => return Ok(InstallTarget::Installer),
@@ -105,6 +146,9 @@ pub(crate) fn install_target(host: &Host, app: &str) -> Result<InstallTarget> {
                     "Move {app} to the Applications folder and open it from there: macOS runs it from a read-only copy until then."
                 );
             }
+            let mut inside = OsString::from("Contents/MacOS/");
+            inside.push(host.exe.file_name().unwrap_or_default());
+            executable = inside.into();
             (PathBuf::from(bundle), "it")
         }
         Some(UpdatePlatform::Linux) => match &host.appimage {
@@ -123,7 +167,11 @@ pub(crate) fn install_target(host: &Host, app: &str) -> Result<InstallTarget> {
         );
     }
     let platform = host.platform.expect("matched above");
-    Ok(InstallTarget::Swap { platform, path })
+    Ok(InstallTarget::Swap {
+        platform,
+        path,
+        executable,
+    })
 }
 
 /// Local files that likely share chunks with the update.
@@ -161,7 +209,7 @@ pub(crate) fn stage(
     if !bundle && is_empty_file(&rebuilt.path) {
         bail!("the download is empty");
     }
-    if let InstallTarget::Swap { platform, path } = target {
+    if let InstallTarget::Swap { platform, path, .. } = target {
         if *platform == UpdatePlatform::Linux {
             set_mode(&rebuilt.path, EXECUTABLE_MODE)?;
             // The recheck before launch expects the mode set here.
@@ -184,6 +232,26 @@ fn is_empty_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == 0)
 }
 
+/// Whether macOS could start `path`.
+fn is_executable(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|metadata| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & OWNER_EXECUTE == 0 {
+                return false;
+            }
+        }
+        metadata.is_file() && metadata.len() > 0
+    })
+}
+
+/// Checks the executable that a bundle's Info.plist names.
+pub(crate) fn names_executable(contents: &Path) -> bool {
+    bundle_text(contents, BUNDLE_EXECUTABLE_KEY)
+        .is_some_and(|name| is_executable(&contents.join("MacOS").join(name)))
+}
+
 fn check_bundle(bundle: &Path, installed: &Path, version: &str, exe: &Path) -> Result<()> {
     if bundle.file_name() != installed.file_name() {
         bail!("the download isn't this app's bundle");
@@ -192,7 +260,7 @@ fn check_bundle(bundle: &Path, installed: &Path, version: &str, exe: &Path) -> R
     let executable = contents
         .join("MacOS")
         .join(exe.file_name().unwrap_or_default());
-    if !executable.is_file() || is_empty_file(&executable) {
+    if !is_executable(&executable) {
         bail!("the download lacks this app's executable");
     }
     if !plist_names_version(&contents, version) {
@@ -201,12 +269,15 @@ fn check_bundle(bundle: &Path, installed: &Path, version: &str, exe: &Path) -> R
     Ok(())
 }
 
-/// Reads the top-level key as macOS does, from an XML or binary plist.
+/// Reads a top-level string as macOS does, from an XML or binary plist.
+fn bundle_text(contents: &Path, key: &str) -> Option<String> {
+    let info = plist::Value::from_file(contents.join("Info.plist")).ok()?;
+    let value = info.as_dictionary()?.get(key)?;
+    value.as_string().map(str::to_owned)
+}
+
 pub(crate) fn plist_names_version(contents: &Path, version: &str) -> bool {
-    plist::Value::from_file(contents.join("Info.plist")).is_ok_and(|info| {
-        let named = info.as_dictionary().and_then(|d| d.get(BUNDLE_VERSION_KEY));
-        named.and_then(plist::Value::as_string) == Some(version)
-    })
+    bundle_text(contents, BUNDLE_VERSION_KEY).as_deref() == Some(version)
 }
 
 /// Starts applying `update` while the app identified by `pid` is quitting.
@@ -237,13 +308,15 @@ pub(crate) fn apply(
                 result => result,
             }
         }
-        InstallTarget::Swap { platform, path } => {
-            if *platform == UpdatePlatform::Linux {
-                check_app_image(path)?;
-            }
+        InstallTarget::Swap {
+            platform,
+            path,
+            executable,
+        } => {
+            check_installed(*platform, path, executable)?;
             let mut args: Vec<OsString> = vec!["-c".into(), SWAP_SCRIPT.into(), SHELL.into()];
             args.extend([pid.to_string().into(), path.into(), staged.into()]);
-            args.push(platform.as_str().into());
+            args.extend([platform.as_str().into(), executable.into()]);
             args.push(relaunch.map_or("", |_| RELAUNCH).into());
             args.extend_from_slice(relaunch.unwrap_or_default());
             launcher.start(Path::new(SHELL), &args)

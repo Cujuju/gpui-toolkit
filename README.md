@@ -70,7 +70,8 @@ itself to `update-seed.bin` in the install folder, which lets later updates down
 
 A small release binary passes its arguments to `release::run_release_cli`. Run `keygen` once and
 keep the private key outside the repo. Run `nightly` on each OS, then `promote <version>`. Both
-accept `--dry-run`, which uploads nothing.
+accept `--dry-run`, which uploads nothing. Uploaded files are never replaced: after an interrupted
+upload, `nightly` skips identical files and names any that you must delete first.
 
 ### Screenshots
 

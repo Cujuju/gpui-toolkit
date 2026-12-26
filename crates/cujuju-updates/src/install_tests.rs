@@ -34,7 +34,13 @@ fn each_platform_finds_what_it_replaces() {
     let target = install_target(&mac, "App").unwrap();
     let path = PathBuf::from(&bundle);
     let platform = UpdatePlatform::Darwin;
-    assert_eq!(target, InstallTarget::Swap { platform, path });
+    let executable = "Contents/MacOS/App".into();
+    let expected = InstallTarget::Swap {
+        platform,
+        path,
+        executable,
+    };
+    assert_eq!(target, expected);
     assert_eq!(seeds(&target, &mac), [PathBuf::from(bundle)]);
 
     let image = dir.path().join("App.AppImage");
@@ -287,6 +293,7 @@ fn bundle(version: &str) -> (TempDir, RebuiltUpdate) {
     let contents = path.join("Contents");
     fs::create_dir_all(contents.join("MacOS")).unwrap();
     fs::write(contents.join("MacOS").join("App"), "#!/bin/sh\n").unwrap();
+    set_mode(&contents.join("MacOS").join("App"), EXECUTABLE_MODE).unwrap();
     fs::write(contents.join("Info.plist"), plist(version)).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink("MacOS/App", contents.join("current")).unwrap();
@@ -295,10 +302,11 @@ fn bundle(version: &str) -> (TempDir, RebuiltUpdate) {
     (dir, RebuiltUpdate { path, entries })
 }
 
-fn mac_target(path: &str) -> InstallTarget {
+fn mac_target(path: impl Into<PathBuf>) -> InstallTarget {
     InstallTarget::Swap {
         platform: UpdatePlatform::Darwin,
         path: path.into(),
+        executable: "Contents/MacOS/App".into(),
     }
 }
 
@@ -324,6 +332,34 @@ fn bundles_must_match_the_installed_name_executable_and_version() {
         let error = check(target, exe, version).unwrap_err();
         assert!(error.contains(expected), "{error}");
     }
+}
+
+#[test]
+fn a_bundle_that_cannot_start_or_replace_the_app_is_refused() {
+    let (_dir, rebuilt) = bundle("1.2.3");
+    let (installed_dir, installed) = bundle("1.0.0");
+    let target = mac_target(&installed.path);
+    let exe = installed.path.join("Contents/MacOS/App");
+    let staged = || stage(&target, rebuilt.clone(), "1.2.3", &exe);
+    let update = staged().unwrap();
+    let launcher = FakeLauncher::default();
+    fs::remove_file(&exe).unwrap();
+    let error = apply(&update, None, PID, &launcher).unwrap_err();
+    assert!(error.to_string().contains("no longer this app"), "{error}");
+    fs::remove_dir_all(&installed.path).unwrap();
+    fs::create_dir(installed_dir.path().join("App.app")).unwrap();
+    apply(&update, None, PID, &launcher).unwrap_err();
+    assert_eq!(launcher.count(), 0);
+
+    let executable = rebuilt.path.join("Contents/MacOS/App");
+    #[cfg(unix)]
+    {
+        set_mode(&executable, 0o644).unwrap();
+        assert!(staged().unwrap_err().to_string().contains("executable"));
+        set_mode(&executable, EXECUTABLE_MODE).unwrap();
+    }
+    fs::write(&executable, "").unwrap();
+    assert!(staged().unwrap_err().to_string().contains("executable"));
 }
 
 /// Expected answers match macOS plutil and NSBundle, including the last duplicate winning.
@@ -393,6 +429,7 @@ fn an_app_image_that_lost_its_permission_never_replaces_the_app() {
     let target = InstallTarget::Swap {
         platform: UpdatePlatform::Linux,
         path: dir.path().join("App.AppImage"),
+        executable: PathBuf::new(),
     };
     let rebuilt = RebuiltUpdate { path, entries };
     let update = stage(&target, rebuilt, "1.2.3", Path::new("/app")).unwrap();
@@ -425,9 +462,10 @@ fn changed_bundle_entries_prevent_the_swap() {
     ];
     for change in changes {
         let (_dir, rebuilt) = bundle("1.2.3");
+        let (_installed, installed) = bundle("1.0.0");
         let update = StagedUpdate {
             rebuilt,
-            target: mac_target("/Applications/App.app"),
+            target: mac_target(installed.path),
         };
         let launcher = FakeLauncher::default();
         apply(&update, None, PID, &launcher).unwrap();
@@ -441,9 +479,12 @@ fn changed_bundle_entries_prevent_the_swap() {
 #[test]
 fn swaps_pass_paths_as_arguments_not_shell_text() {
     let (_dir, rebuilt) = bundle("1.2.3");
+    let (installed_dir, installed) = bundle("1.0.0");
+    let target = installed_dir.path().join("It's.app");
+    fs::rename(installed.path, &target).unwrap();
     let update = StagedUpdate {
         rebuilt,
-        target: mac_target("/Apps/It's.app"),
+        target: mac_target(&target),
     };
     let launcher = FakeLauncher::default();
     let flags = os(&["--user-data-dir=/tmp/Owner's profile"]);
@@ -452,16 +493,13 @@ fn swaps_pass_paths_as_arguments_not_shell_text() {
     let (_, program, args) = &launches[0];
     assert_eq!(program, Path::new("/bin/sh"));
     let staged = update.rebuilt.path.to_str().unwrap();
+    let target = target.to_str().unwrap();
+    let executable = "Contents/MacOS/App";
     let expected = [
-        "/bin/sh",
-        "42",
-        "/Apps/It's.app",
-        staged,
-        "darwin",
-        "relaunch",
+        "/bin/sh", "42", target, staged, "darwin", executable, "relaunch",
     ];
-    assert_eq!(args[2..8], os(&expected));
-    assert_eq!(args[8..], flags);
+    assert_eq!(args[2..9], os(&expected));
+    assert_eq!(args[9..], flags);
 }
 
 #[cfg(unix)]

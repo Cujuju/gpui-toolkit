@@ -83,7 +83,8 @@ pub fn version_entry(version: &str) -> String {
 
 /// A bundle's Info.plist.
 pub fn plist(version: &str) -> String {
-    plist_with(&version_entry(version))
+    let executable = "<key>CFBundleExecutable</key><string>App</string>";
+    plist_with(&(version_entry(version) + executable))
 }
 
 pub fn pack_name(version: &str) -> String {

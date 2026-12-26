@@ -12,7 +12,8 @@ use crate::{
     Result, UpdatePlatform,
     error::bail,
     hash::sha512_file,
-    install::plist_names_version,
+    index::parse_index,
+    install::{names_executable, plist_names_version},
     signing::{SignedFields, generate_key_pair, parse_private_key, parse_public_key},
     version::Version,
 };
@@ -100,26 +101,40 @@ pub fn keygen(config: &ReleaseConfig) -> Result<()> {
     Ok(())
 }
 
+/// Checks every platform, so all of them publish and promote from one valid config.
+fn check_platforms(config: &ReleaseConfig) -> Result<()> {
+    if config.archs.is_empty() {
+        bail!("the release config lists no platforms");
+    }
+    for (i, (platform, archs)) in config.archs.iter().enumerate() {
+        let name = platform.as_str();
+        if config.archs[..i].iter().any(|(other, _)| other == platform) {
+            bail!("the release config lists {name} twice");
+        }
+        if archs.is_empty() {
+            bail!("the release config lists no architectures for {name}");
+        }
+        for (j, arch) in archs.iter().enumerate() {
+            // Their files would share a name on Windows and macOS disks.
+            let repeated = archs[..j].iter().any(|a| a.eq_ignore_ascii_case(arch));
+            if arch.is_empty() || repeated {
+                bail!("the release config lists an empty or repeated architecture: {arch:?}");
+            }
+            check_asset_name(&platform.index_name(arch))?;
+        }
+    }
+    Ok(())
+}
+
 /// Signs one platform's updates and writes their indexes and packs to `dist`.
 pub fn build_manifest(config: &ReleaseConfig, platform: UpdatePlatform) -> Result<UpdateManifest> {
+    check_platforms(config)?;
     let Some((_, archs)) = config.archs.iter().find(|(p, _)| *p == platform) else {
         bail!(
             "the release config builds nothing for {}",
             platform.as_str()
         );
     };
-    if archs.is_empty() {
-        bail!(
-            "the release config lists no architectures for {}",
-            platform.as_str()
-        );
-    }
-    for (i, arch) in archs.iter().enumerate() {
-        if arch.is_empty() || archs[..i].contains(arch) {
-            bail!("the release config lists an empty or repeated architecture: {arch:?}");
-        }
-        check_asset_name(&platform.index_name(arch))?;
-    }
     let version = &config.version;
     if Version::parse(version).is_none() {
         bail!("{version} is not a dotted number version");
@@ -142,6 +157,8 @@ pub fn build_manifest(config: &ReleaseConfig, platform: UpdatePlatform) -> Resul
         let index = build_index(&source, platform, arch, &config.dist)?;
         check_asset_name(&index.pack)?;
         let name = platform.index_name(arch);
+        // Installed apps read the index the same way.
+        parse_index(&fs::read(config.dist.join(&name))?)?;
         let (size, sha512) = sha512_file(&config.dist.join(&name))?;
         let fields = SignedFields {
             context: &config.signature_context,
@@ -173,7 +190,7 @@ pub fn build_manifest(config: &ReleaseConfig, platform: UpdatePlatform) -> Resul
 fn check_source(source: &Path, platform: UpdatePlatform, arch: &str, version: &str) -> Result<()> {
     let shown = source.display();
     let platform_name = platform.as_str();
-    let Ok(metadata) = fs::metadata(source) else {
+    let Ok(metadata) = fs::symlink_metadata(source) else {
         bail!("{shown} is missing; package {platform_name} {arch} first");
     };
     let (extension, right_kind) = match platform {
@@ -182,7 +199,7 @@ fn check_source(source: &Path, platform: UpdatePlatform, arch: &str, version: &s
         UpdatePlatform::Darwin => ("app", metadata.is_dir()),
     };
     if !right_kind || source.extension().is_none_or(|e| e != extension) {
-        bail!("{shown}: {platform_name} updates require .{extension}");
+        bail!("{shown}: {platform_name} updates require .{extension}, not a link");
     }
     if metadata.is_file() && metadata.len() == 0 {
         bail!("{shown} is empty");
@@ -190,6 +207,9 @@ fn check_source(source: &Path, platform: UpdatePlatform, arch: &str, version: &s
     if platform == UpdatePlatform::Darwin && !plist_names_version(&source.join("Contents"), version)
     {
         bail!("{shown} is not version {version}");
+    }
+    if platform == UpdatePlatform::Darwin && !names_executable(&source.join("Contents")) {
+        bail!("{shown} has no runnable CFBundleExecutable");
     }
     Ok(())
 }

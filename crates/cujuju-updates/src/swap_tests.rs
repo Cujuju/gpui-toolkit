@@ -37,7 +37,6 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn assert_nothing_set_aside(dir: &Path) {
     assert!(!names(dir).iter().any(|name| name.contains(".old")));
 }
@@ -51,16 +50,54 @@ fn quit(mut app: Child) {
     app.wait().unwrap();
 }
 
-fn run_script(target: &Path, staged: &Path) -> ExitStatus {
-    let mut exited = Command::new("true").spawn().unwrap();
-    let pid = exited.id().to_string();
-    exited.wait().unwrap();
-    Command::new(SHELL)
-        .args(["-c", SWAP_SCRIPT, SHELL, &pid])
+const LINUX: [&str; 2] = ["linux", ""];
+const DARWIN: [&str; 2] = ["darwin", "Contents/MacOS/App"];
+
+/// Relaunches with a flag. A stand-in for macOS `open` records its target, so nothing really opens.
+fn script(pid: u32, target: &Path, staged: &Path, kind: [&str; 2]) -> Command {
+    let tools = target.parent().unwrap().join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let open = tools.join("open");
+    let record = "#!/bin/sh\necho \"opened $1\" > \"$(dirname \"$0\")/launched\"\n";
+    fs::write(&open, record).unwrap();
+    set_mode(&open, EXECUTABLE_MODE).unwrap();
+    let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
+    let mut command = Command::new(SHELL);
+    command
+        .args(["-c", SWAP_SCRIPT, SHELL, &pid.to_string()])
         .args([target, staged])
-        .args(["linux", ""])
-        .status()
-        .unwrap()
+        .args(kind)
+        .args([RELAUNCH, "flag"])
+        .env("PATH", path);
+    command
+}
+
+fn run_script(target: &Path, staged: &Path, kind: [&str; 2]) -> ExitStatus {
+    let mut exited = Command::new("true").spawn().unwrap();
+    exited.wait().unwrap();
+    script(exited.id(), target, staged, kind).status().unwrap()
+}
+
+/// A program that leaves `launched` in the tools folder when it runs.
+fn program(at: &Path, dir: &Path, text: &str) {
+    let marker = dir.join("tools/launched");
+    fs::write(
+        at,
+        format!("#!/bin/sh\n# {text}\necho ran > '{}'\n", marker.display()),
+    )
+    .unwrap();
+    set_mode(at, EXECUTABLE_MODE).unwrap();
+}
+
+fn mac_bundle(at: &Path, dir: &Path, text: &str) {
+    fs::create_dir_all(at.join("Contents/MacOS")).unwrap();
+    fs::write(at.join("Contents/Info.plist"), text).unwrap();
+    program(&at.join("Contents/MacOS/App"), dir, text);
+}
+
+fn assert_never_launched(dir: &Path) {
+    sleep(RUNNING_GRACE);
+    assert!(!dir.join("tools/launched").exists(), "relaunched");
 }
 
 #[test]
@@ -69,40 +106,138 @@ fn an_app_that_cannot_be_set_aside_stays_untouched() {
     let staged = dir.path().join("staged");
     fs::write(&staged, "new").unwrap();
     let missing = dir.path().join("missing");
-    assert!(!run_script(&missing, &staged).success());
+    assert!(!run_script(&missing, &staged, LINUX).success());
     assert_eq!(fs::read_to_string(&staged).unwrap(), "new");
-    assert_eq!(names(dir.path()), ["staged"]);
+    assert_eq!(names(dir.path()), ["staged", "tools"]);
 }
 
 #[test]
 fn files_next_to_the_app_survive_the_swap() {
     let dir = tempfile::tempdir().unwrap();
     let path = |name: &str| dir.path().join(name);
-    fs::write(path("App"), "1").unwrap();
-    fs::write(path("New"), "2").unwrap();
+    program(&path("App"), dir.path(), "1");
+    program(&path("New"), dir.path(), "2");
     fs::create_dir(path("App.old")).unwrap();
     fs::write(path("App.old").join("theirs"), "0").unwrap();
-    assert!(run_script(&path("App"), &path("New")).success());
-    assert_eq!(fs::read_to_string(path("App")).unwrap(), "2");
+    assert!(run_script(&path("App"), &path("New"), LINUX).success());
+    assert!(fs::read_to_string(path("App")).unwrap().contains("# 2"));
     assert!(path("App.old").join("theirs").exists());
-    assert_eq!(names(dir.path()), ["App", "App.old"]);
+    assert_eq!(names(dir.path()), ["App", "App.old", "tools"]);
+    wait_for(&path("tools/launched"));
 }
 
-/// Something else can take the app's place while it quits.
 #[test]
-fn folders_and_links_in_place_of_the_app_are_put_back() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = |name: &str| dir.path().join(name);
-    fs::write(path("New"), "2").unwrap();
-    fs::create_dir(path("App")).unwrap();
-    fs::write(path("App").join("theirs"), "0").unwrap();
-    run_script(&path("App"), &path("New"));
-    assert_eq!(fs::read_to_string(path("App").join("theirs")).unwrap(), "0");
-    assert_eq!(names(dir.path()), ["App", "New"]);
-    std::os::unix::fs::symlink("App", path("Link")).unwrap();
-    run_script(&path("Link"), &path("New"));
-    assert!(path("Link").is_symlink());
-    assert_eq!(names(dir.path()), ["App", "Link", "New"]);
+fn bundles_and_links_to_them_are_replaced_and_relaunched() {
+    for linked in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        mac_bundle(&path("Real.app"), dir.path(), "1");
+        mac_bundle(&path("New.app"), dir.path(), "2");
+        if linked {
+            std::os::unix::fs::symlink("Real.app", path("App.app")).unwrap();
+        } else {
+            fs::rename(path("Real.app"), path("App.app")).unwrap();
+        }
+        assert!(run_script(&path("App.app"), &path("New.app"), DARWIN).success());
+        let version = |app: &str| fs::read_to_string(path(app).join("Contents/Info.plist"));
+        assert_eq!(version("App.app").unwrap(), "2");
+        assert!(!path("App.app").is_symlink());
+        assert_eq!(version("Real.app").ok().as_deref(), linked.then_some("1"));
+        assert_nothing_set_aside(dir.path());
+        let opened = format!("opened {}\n", path("App.app").display());
+        assert_eq!(wait_for(&path("tools/launched")), opened);
+    }
+}
+
+type Place = fn(&Path, &Path);
+
+/// What can sit at the app's path without being the app.
+fn impostors(kind: [&str; 2]) -> Vec<Place> {
+    let folder: Place = |at, _| {
+        fs::create_dir(at).unwrap();
+        fs::write(at.join("sample.txt"), "theirs").unwrap();
+    };
+    if kind == LINUX {
+        let link: Place = |at, dir| {
+            program(&dir.join("other"), dir, "theirs");
+            std::os::unix::fs::symlink("other", at).unwrap();
+        };
+        return vec![folder, link];
+    }
+    let file: Place = |at, _| fs::write(at, "theirs").unwrap();
+    let other_app: Place = |at, dir| {
+        mac_bundle(at, dir, "theirs");
+        let programs = at.join("Contents/MacOS");
+        fs::rename(programs.join("App"), programs.join("Other")).unwrap();
+    };
+    vec![folder, file, other_app]
+}
+
+/// Everything under `dir`, without following links.
+fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_symlink() {
+            let link = fs::read_link(&path).unwrap();
+            found.push((path, link.into_os_string().into_encoded_bytes()));
+        } else if path.is_dir() {
+            found.extend(snapshot(&path));
+            found.push((path, Vec::new()));
+        } else {
+            let bytes = fs::read(&path).unwrap();
+            found.push((path, bytes));
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn anything_but_the_app_stays_in_place_and_is_never_launched() {
+    for kind in [LINUX, DARWIN] {
+        for place in impostors(kind) {
+            let dir = tempfile::tempdir().unwrap();
+            let (target, staged) = (dir.path().join("App"), dir.path().join("New"));
+            place(&target, dir.path());
+            fs::write(&staged, "new").unwrap();
+            // Creates the tools folder, so the snapshots match.
+            script(0, &target, &staged, kind);
+            let before = snapshot(dir.path());
+            assert!(!run_script(&target, &staged, kind).success());
+            assert_never_launched(dir.path());
+            assert_eq!(snapshot(dir.path()), before);
+        }
+    }
+}
+
+#[test]
+fn whatever_replaces_the_app_while_it_quits_survives() {
+    for kind in [LINUX, DARWIN] {
+        let build = if kind == LINUX { program } else { mac_bundle };
+        // The last one looks just like the app, as a manual reinstall would.
+        let same_shape: Place = if kind == LINUX {
+            |at, dir| program(at, dir, "reinstalled")
+        } else {
+            |at, dir| mac_bundle(at, dir, "reinstalled")
+        };
+        for place in impostors(kind).into_iter().chain([same_shape]) {
+            let dir = tempfile::tempdir().unwrap();
+            let (target, staged) = (dir.path().join("App"), dir.path().join("New"));
+            build(&target, dir.path(), "1");
+            build(&staged, dir.path(), "2");
+            let app = running_app();
+            let mut helper = script(app.id(), &target, &staged, kind).spawn().unwrap();
+            sleep(RUNNING_GRACE);
+            fs::rename(&target, dir.path().join("Moved")).unwrap();
+            place(&target, dir.path());
+            let before = snapshot(dir.path());
+            quit(app);
+            assert!(!helper.wait().unwrap().success());
+            assert_never_launched(dir.path());
+            assert_eq!(snapshot(dir.path()), before);
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]

@@ -4,6 +4,7 @@ use crate::{
     hash,
     index::{decompress_chunk, parse_index},
     manifest::UPDATE_PLATFORMS as PLATFORMS,
+    sync::set_mode,
 };
 use cujuju_core::process::{CommandError, CommandRunner};
 use serde_json::json;
@@ -57,13 +58,18 @@ fn write_sources(config: &ReleaseConfig, platform: UpdatePlatform, bytes: &[u8])
             let contents = source.join("Contents");
             fs::create_dir_all(&contents).unwrap();
             fs::write(contents.join("Info.plist"), plist(VERSION)).unwrap();
-            fs::write(contents.join("App"), bytes).unwrap();
+            fs::create_dir_all(contents.join("MacOS")).unwrap();
+            let executable = contents.join("MacOS").join("App");
+            fs::write(&executable, bytes).unwrap();
+            set_mode(&executable, 0o755).unwrap();
         } else {
             fs::write(source, bytes).unwrap();
         }
     }
     fs::write(config.dist.join(EXTRA), bytes).unwrap();
 }
+
+type Rival = Box<dyn FnOnce(&FakeGitHubCli)>;
 
 /// git and gh against an in-memory release. Checks every manifest when it is uploaded.
 struct FakeGitHubCli {
@@ -79,6 +85,8 @@ struct FakeGitHubCli {
     /// The next upload of this asset fails once.
     fail: RefCell<Option<String>>,
     writes: RefCell<Vec<Vec<String>>>,
+    /// Runs once, right after the next look at the release.
+    rival: RefCell<Option<Rival>>,
 }
 
 impl FakeGitHubCli {
@@ -95,6 +103,7 @@ impl FakeGitHubCli {
             assets: RefCell::default(),
             fail: RefCell::default(),
             writes: RefCell::default(),
+            rival: RefCell::default(),
         }
     }
 
@@ -131,7 +140,7 @@ impl FakeGitHubCli {
         assert!(assets.contains_key(EXTRA));
     }
 
-    fn upload(&self, files: &[&str], clobber: bool) -> std::result::Result<(), String> {
+    fn upload(&self, files: &[&str]) -> std::result::Result<(), String> {
         let name = |file: &str| {
             let name = Path::new(file).file_name().unwrap();
             name.to_str().unwrap().to_owned()
@@ -145,7 +154,7 @@ impl FakeGitHubCli {
                 self.assets.borrow_mut().insert(name, Vec::new());
                 return Err("upload failed".into());
             }
-            if !clobber && self.assets.borrow().contains_key(&name) {
+            if self.assets.borrow().contains_key(&name) {
                 return Err(format!("asset already exists: {name}"));
             }
             let bytes = fs::read(file).unwrap();
@@ -178,7 +187,12 @@ impl FakeGitHubCli {
                 } else {
                     "uploaded"
                 };
-                json!({"name": name, "state": state, "size": bytes.len()})
+                let digest = (!bytes.is_empty()).then(|| {
+                    let hash = hash::decode_base64(&hash::sha256(bytes)).unwrap();
+                    let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+                    format!("sha256:{hex}")
+                });
+                json!({"name": name, "state": state, "size": bytes.len(), "digest": digest})
             })
             .collect();
         let prerelease = self.prerelease.get();
@@ -205,7 +219,17 @@ impl CommandRunner for FakeGitHubCli {
             ("git", ["branch", ..]) => Ok("origin/main".into()),
             ("git", ["rev-parse", "HEAD"]) => Ok("abc123".into()),
             ("gh", ["release", "view", "--repo", ..]) => self.view(None),
-            ("gh", ["release", "view", tag, ..]) => self.view(Some(tag)),
+            ("gh", ["release", "view", tag, ..]) => {
+                let seen = self.view(Some(tag));
+                let rival = self.rival.borrow_mut().take();
+                if let Some(rival) = rival {
+                    rival(self);
+                }
+                seen
+            }
+            ("gh", ["release", "create", ..]) if self.exists.get() => {
+                Err("a release with the same tag name already exists".into())
+            }
             ("gh", ["release", "create", _, ..]) => {
                 assert!(args.contains(&"--prerelease") && args.ends_with(&["--target", "abc123"]));
                 assert!(files(3).is_empty(), "gh would make a draft first");
@@ -213,8 +237,8 @@ impl CommandRunner for FakeGitHubCli {
                 Ok(String::new())
             }
             ("gh", ["release", "upload", _, ..]) => {
-                let clobber = args.contains(&"--clobber");
-                self.upload(files(3), clobber).map(|()| String::new())
+                assert!(!args.contains(&"--clobber"), "uploads never replace files");
+                self.upload(files(3)).map(|()| String::new())
             }
             ("gh", ["release", "edit", tag, ..]) => {
                 assert!(args.contains(&"--prerelease=false") && args.contains(&"--latest"));
@@ -275,10 +299,17 @@ fn unfinished_uploads_can_be_retried_but_not_promoted() {
             assert!(error.contains("upload failed"), "{error}");
             let error = message(promote(&config, VERSION, &gh, false));
             assert!(error.contains("has no update for"), "{error}");
-            write_sources(&config, platform, b"rebuilt at another time");
+            // An empty leftover could also be another publisher's upload in progress.
             gh.writes.borrow_mut().clear();
+            let error = message(nightly(&config, platform, &gh, false));
+            assert!(error.contains("delete-asset"), "{error}");
+            assert!(gh.writes.borrow().is_empty());
+            gh.assets.borrow_mut().retain(|_, bytes| !bytes.is_empty());
+            let kept = gh.assets.borrow().clone();
             nightly(&config, platform, &gh, false).unwrap();
-            assert_eq!(gh.writes.borrow()[1], [platform.manifest_name()]);
+            let writes = gh.writes.borrow().concat();
+            assert_eq!(writes.last(), Some(&platform.manifest_name()));
+            assert!(kept.keys().all(|name| !writes.contains(name)));
         }
     }
 }
@@ -322,30 +353,50 @@ fn assets_that_would_replace_each_other_are_never_uploaded() {
 }
 
 #[test]
-fn a_finished_platform_keeps_its_files() {
+fn uploaded_files_are_shared_or_refused_but_never_replaced() {
     let (windows, linux) = (UpdatePlatform::Win32, UpdatePlatform::Linux);
     let (_dir, mut config, gh) = fixture(windows, false);
     config.archs.push((linux, vec!["x64".into()]));
     write_sources(&config, linux, b"image");
-    let attempt = |config: &ReleaseConfig| message(nightly(config, linux, &gh, false));
-
-    // Another platform's signed update is refused even before that platform publishes.
-    config.extra_files = Box::new(|_, _| vec!["App-x64.exe".into()]);
-    assert!(attempt(&config).contains("App-x64.exe is also win32's update"));
-    assert!(gh.writes.borrow().is_empty());
-
-    config.extra_files = Box::new(|_, _| vec![EXTRA.into()]);
     nightly(&config, windows, &gh, false).unwrap();
     let published = gh.assets.borrow().clone();
     fs::write(config.dist.join(EXTRA), "linux's own").unwrap();
-    assert!(attempt(&config).contains("may belong to win32"));
-    // The same holds when this config doesn't know the finished platform.
-    config.archs.remove(0);
-    assert!(attempt(&config).contains("may belong to win32"));
+    let error = message(nightly(&config, linux, &gh, false));
+    assert!(error.contains(EXTRA), "{error}");
     assert_eq!(*gh.assets.borrow(), published);
-
-    gh.assets.borrow_mut().remove(EXTRA);
+    fs::write(config.dist.join(EXTRA), &published[EXTRA]).unwrap();
     nightly(&config, linux, &gh, false).unwrap();
+    promote(&config, VERSION, &gh, false).unwrap();
+}
+
+/// The rival's update is checked against its manifest when that is uploaded.
+#[test]
+fn publishers_that_overlap_never_change_a_finished_update() {
+    let (windows, linux) = (UpdatePlatform::Win32, UpdatePlatform::Linux);
+    for (exists, rival_platform) in [(true, windows), (false, windows), (true, linux)] {
+        let (_dir, config, gh) = fixture(windows, exists);
+        let (_rival_dir, mut rival, _) = fixture(rival_platform, false);
+        for (ours, theirs) in [
+            (&config.key_file, &rival.key_file),
+            (&config.public_key_file, &rival.public_key_file),
+        ] {
+            fs::copy(ours, theirs).unwrap();
+        }
+        rival.tag_source_commit = true;
+        write_sources(&rival, rival_platform, b"built by someone else");
+        *gh.rival.borrow_mut() = Some(Box::new(move |gh| {
+            nightly(&rival, rival_platform, gh, false).unwrap();
+        }));
+        let error = message(nightly(&config, windows, &gh, false));
+        assert!(error.contains("already exists"), "{error}");
+        let assets = gh.assets.borrow().clone();
+        gh.check_manifest(rival_platform, &assets[&rival_platform.manifest_name()]);
+        assert_eq!(assets[EXTRA], b"built by someone else");
+        assert_eq!(
+            assets.contains_key(&windows.manifest_name()),
+            rival_platform == windows
+        );
+    }
 }
 
 #[test]
@@ -457,7 +508,24 @@ fn unusable_sources_are_refused() {
         fs::write(&info, text).unwrap();
         assert!(build(&config, darwin).contains("is not version 1.2.3"));
     }
+    let executable = config.dist.join("x64/App.app/Contents/MacOS/App");
+    fs::write(&info, plist(VERSION)).unwrap();
+    #[cfg(unix)]
+    {
+        set_mode(&executable, 0o644).unwrap();
+        assert!(build(&config, darwin).contains("no runnable CFBundleExecutable"));
+    }
+    fs::write(&executable, "").unwrap();
+    assert!(build(&config, darwin).contains("no runnable CFBundleExecutable"));
     fs::remove_dir_all(config.dist.join("x64")).unwrap();
+    #[cfg(unix)]
+    {
+        let link = config.dist.join("x64/App.app");
+        fs::create_dir(config.dist.join("x64")).unwrap();
+        std::os::unix::fs::symlink("../arm64/App.app", &link).unwrap();
+        assert!(build(&config, darwin).contains("not a link"));
+        fs::remove_dir_all(config.dist.join("x64")).unwrap();
+    }
     assert!(build(&config, darwin).contains("is missing; package darwin x64"));
     config.update_source = Box::new(|_, _, _| EXTRA.into());
     assert!(build(&config, darwin).contains("updates require .app"));
@@ -467,7 +535,7 @@ fn unusable_sources_are_refused() {
     assert!(build(&config, UpdatePlatform::Win32).contains("GitHub renames assets"));
     config.archs[0].1.clear();
     assert!(build(&config, UpdatePlatform::Win32).contains("lists no architectures"));
-    for archs in [&["x64", ""][..], &["x64", "x64"]] {
+    for archs in [&["x64", ""][..], &["x64", "x64"], &["x64", "X64"]] {
         config.archs[0].1 = archs.iter().map(|&arch| arch.into()).collect();
         let error = build(&config, UpdatePlatform::Win32);
         assert!(error.contains("empty or repeated architecture"), "{error}");
@@ -475,6 +543,12 @@ fn unusable_sources_are_refused() {
     config.archs[0].1 = vec!["x64/../arm".into()];
     assert!(build(&config, UpdatePlatform::Win32).contains("GitHub renames assets"));
     config.archs[0].1 = vec!["x64".into()];
+    config.archs.push(config.archs[0].clone());
+    assert!(build(&config, UpdatePlatform::Win32).contains("lists win32 twice"));
+    let gh = FakeGitHubCli::new(String::new(), true);
+    let error = message(promote(&config, VERSION, &gh, false));
+    assert!(error.contains("lists win32 twice"));
+    config.archs.pop();
     fs::write(config.dist.join("App.exe"), "").unwrap();
     config.update_source = Box::new(|_, _, _| "App.exe".into());
     assert!(build(&config, UpdatePlatform::Win32).contains("is empty"));

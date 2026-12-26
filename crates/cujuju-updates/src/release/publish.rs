@@ -1,7 +1,8 @@
-use super::{ReleaseConfig, UpdateManifest, build_manifest, check_asset_name};
+use super::{ReleaseConfig, UpdateManifest, build_manifest, check_asset_name, check_platforms};
 use crate::{
     Error, Result, UpdatePlatform,
     error::bail,
+    hash::github_digest,
     index::parse_index,
     manifest::{ASSET_UPLOADED, UPDATE_PLATFORMS},
     version::Version,
@@ -32,17 +33,26 @@ struct Asset {
     name: String,
     state: String,
     size: u64,
+    digest: Option<String>,
+}
+
+impl Asset {
+    fn finished(&self) -> bool {
+        self.state == ASSET_UPLOADED && self.size > 0
+    }
+    fn holds(&self, path: &Path) -> Result<bool> {
+        Ok(self.finished() && self.digest == Some(github_digest(path)?))
+    }
 }
 
 impl ReleaseView {
-    fn has(&self, name: &str) -> bool {
-        self.assets.iter().any(|asset| asset.name == name)
+    fn asset(&self, name: &str) -> Option<&Asset> {
+        self.assets.iter().find(|asset| asset.name == name)
     }
     /// The manifest goes last, so a finished one means a finished platform.
     fn completed(&self, platform: UpdatePlatform) -> bool {
-        let name = platform.manifest_name();
-        let mut assets = self.assets.iter().filter(|asset| asset.name == name);
-        assets.any(|asset| asset.state == ASSET_UPLOADED && asset.size > 0)
+        let manifest = self.asset(&platform.manifest_name());
+        manifest.is_some_and(Asset::finished)
     }
 }
 
@@ -142,41 +152,29 @@ fn upload_path(path: &Path) -> Result<&str> {
     Ok(text)
 }
 
-/// Refuses names that would replace another platform's files.
-fn check_owners(
-    config: &ReleaseConfig,
-    platform: UpdatePlatform,
-    assets: &BTreeMap<String, PathBuf>,
+/// The paths not yet in the release. An uploaded file is never replaced, so publishers that run at
+/// the same time can't change each other's files. GitHub refuses a second upload of a name.
+fn missing_paths<'a>(
+    assets: &'a BTreeMap<String, PathBuf>,
     release: Option<&ReleaseView>,
-) -> Result<()> {
-    let version = &config.version;
-    for other in UPDATE_PLATFORMS.into_iter().filter(|p| *p != platform) {
-        let archs = config.archs.iter().find(|(p, _)| *p == other);
-        let signed: Vec<_> = archs
-            .iter()
-            .flat_map(|(_, archs)| archs)
-            .map(|arch| asset_name(&(config.update_source)(other, arch, version)))
-            .collect();
-        if let Some(name) = signed.iter().find(|name| assets.contains_key(*name)) {
-            bail!("{name} is also {}'s update; rename one", other.as_str());
-        }
-        let Some(release) = release.filter(|release| release.completed(other)) else {
-            continue;
-        };
-        let extras: Vec<_> = (config.extra_files)(other, version)
-            .iter()
-            .map(|extra| asset_name(extra))
-            .collect();
-        // Without its config, any uploaded file could belong to that platform.
-        let theirs = |name: &String| archs.is_none() || extras.contains(name);
-        if let Some(name) = assets.keys().find(|n| release.has(n) && theirs(n)) {
-            bail!(
-                "{name} is already uploaded and may belong to {}'s finished update; rename it",
-                other.as_str()
-            );
+    tag: &str,
+) -> Result<Vec<&'a str>> {
+    let (mut missing, mut conflicts) = (Vec::new(), Vec::new());
+    for (name, path) in assets {
+        let text = upload_path(path)?;
+        match release.and_then(|release| release.asset(name)) {
+            None => missing.push(text),
+            Some(asset) if asset.holds(path)? => {}
+            Some(_) => conflicts.push(name.as_str()),
         }
     }
-    Ok(())
+    if !conflicts.is_empty() {
+        bail!(
+            "{tag} already has other or unfinished uploads named {}; make a new version, or if they are left from an interrupted upload, delete them with `gh release delete-asset` and retry",
+            conflicts.join(", ")
+        );
+    }
+    Ok(missing)
 }
 
 /// Everything the manifest needs, plus the app's extra files.
@@ -229,15 +227,12 @@ pub fn nightly(
     fs::write(&manifest_file, format!("{json}\n"))?;
 
     let assets = payloads(config, &manifest)?;
-    let paths = assets.values().map(|path| upload_path(path));
-    let paths = paths.collect::<Result<Vec<_>>>()?;
-    let manifest_path = upload_path(&manifest_file)?;
+    let manifest_asset = BTreeMap::from([(manifest_name, manifest_file)]);
 
     let version = &config.version;
     let tag = format!("v{version}");
     let repo = config.repo.as_str();
     let existing = view(commands, repo, Some(&tag))?;
-    check_owners(config, platform, &assets, existing.as_ref())?;
     if let Some(release) = &existing {
         refuse_draft(release, &tag)?;
         if !release.is_prerelease {
@@ -249,7 +244,10 @@ pub fn nightly(
                 platform.as_str()
             );
         }
-    } else {
+    }
+    let paths = missing_paths(&assets, existing.as_ref(), &tag)?;
+    let manifest_path = missing_paths(&manifest_asset, existing.as_ref(), &tag)?;
+    if existing.is_none() {
         let title = format!("{} {version}", config.app_name);
         let notes = format!("{title} nightly");
         let head;
@@ -265,26 +263,27 @@ pub fn nightly(
         }
         write(commands, &args, dry_run)?;
     }
-    let mut args = vec!["release", "upload", &tag];
-    args.extend(paths);
-    args.extend(["--repo", repo, "--clobber"]);
-    write(commands, &args, dry_run)?;
-    // The manifest marks completion, so it goes last, after every payload.
-    let mut args = vec!["release", "upload", &tag, manifest_path, "--repo", repo];
-    if existing.is_some_and(|release| release.has(&manifest_name)) {
-        // Only an unfinished manifest gets this far.
-        args.push("--clobber");
+    // The manifest marks completion, so it goes last, once every payload is this build's own.
+    for paths in [paths, manifest_path] {
+        if !paths.is_empty() {
+            let mut args = vec!["release", "upload", &tag];
+            args.extend(paths);
+            args.extend(["--repo", repo]);
+            write(commands, &args, dry_run)?;
+        }
     }
-    write(commands, &args, dry_run)
+    Ok(())
 }
 
 /// Makes a complete nightly the stable release, keeping its files and signatures.
+/// Run one at a time: GitHub can't compare versions while marking the latest release.
 pub fn promote(
     config: &ReleaseConfig,
     version: &str,
     commands: &dyn CommandRunner,
     dry_run: bool,
 ) -> Result<()> {
+    check_platforms(config)?;
     let version = version.strip_prefix('v').unwrap_or(version);
     let Some(version) = Version::parse(version) else {
         bail!("{version} is not a dotted number version");
@@ -297,9 +296,6 @@ pub fn promote(
     refuse_draft(&release, &tag)?;
     if !release.is_prerelease {
         bail!("{tag} is already stable");
-    }
-    if config.archs.is_empty() {
-        bail!("the release config lists no platforms");
     }
     let missing: Vec<_> = config
         .archs
