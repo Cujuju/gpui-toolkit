@@ -29,6 +29,7 @@ pub struct Tone {
 }
 
 /// Return None if the content cannot be rendered. Delivery waits for a successful paint or timeout.
+/// Notify or refresh the center when external data changes so closed native popups can restore.
 pub type Renderer = Box<dyn Fn(&Notice, &mut Window, &mut App) -> Option<AnyElement>>;
 pub type Icon = Box<dyn Fn(f32) -> AnyElement>;
 
@@ -111,6 +112,7 @@ impl NoticeCenter {
         let close = cx.on_window_closed(move |cx, id| {
             weak.update(cx, |s, cx| s.closed(id, cx)).ok();
         });
+        let observe = cx.observe_self(|s, cx| s.probe_empty(cx));
         cx.on_release(|s, cx| {
             if let Some(windows) = s.native.take() {
                 windows.close(cx);
@@ -131,7 +133,7 @@ impl NoticeCenter {
             timer: Debounce::default(),
             native: None,
             warned: HashSet::new(),
-            _observers: vec![display, close],
+            _observers: vec![display, close, observe],
             scroll: gpui::ScrollHandle::new(),
             last_tail: None,
             hovered: None,
