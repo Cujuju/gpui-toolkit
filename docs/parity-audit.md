@@ -6,8 +6,8 @@ This audit compares the native toolkit with
 register's one-line summaries leave out, and what is still unproven.
 
 **Status: in progress.** Phases 1, 3, 5 and 6 are on main at 6242590. Phases 2, 4 and 7
-are not. Phase 6 has not been compared yet. No parity claim is made until all of them have landed and the integrated
-revision has been checked on each platform.
+are not. No parity claim is made until all of them have landed and the integrated revision
+has been checked on each platform.
 
 ## Packages
 
@@ -37,7 +37,7 @@ and unclear cases were checked in the code. It does not mean every test was port
 | capacitor-live-updates | 37 | — | Excluded in PORT.md |
 | seg-buttons | 37 | 4 | Waiting for phase |
 | editable-list-flyout | 36 | 4 | Waiting for phase |
-| pattern-workshop | 34 | 6 | Landed, not compared yet |
+| pattern-workshop | 34 | 6 | Test names and exports compared |
 | collapsible | 32 | 4 | Waiting for phase |
 | glass | 28 | 2 | Waiting for phase |
 | select-flyout | 28 | 4 | Waiting for phase |
@@ -58,7 +58,6 @@ Check each of these when its phase lands. Record a reason for any that is exclud
 - **chip-flyout:** selected items hoisted once per opening, Clear, badges.
 - **editable-list-row:** deferred rename, focus return.
 - **kv-tooltip:** hide on scroll, suppression after a press, one tooltip at a time, description always available.
-- **pattern-workshop:** fuzzy terms, wildcards.
 - **electron-updates:** chunked downloads, macOS translocation, elevation, re-check before install, publish order.
 
 ## Differences in landed phases
@@ -69,15 +68,18 @@ Check each of these when its phase lands. Record a reason for any that is exclud
 - **accordion-dock, rail tab to panel:** upstream links each rail tab to the panel it controls.
   The native tab and panel share a name, and the tab reports whether it is selected and
   expanded, but nothing links them. GPUI 0.3.0 keeps element node ids private. A parent can
-  read its children's ids, but only after the rail before it is finished, so the rail could
-  only use the previous frame's id. AccessKit panics when a linked node is missing. Tracked in
-  [#19](https://github.com/Cujuju/gpui-toolkit/issues/19).
+  read its children's ids once they are laid out, which is after the rail before them. Laying
+  the columns out first would also put them before the rail in reading order. Using the
+  previous frame's id is unsafe, because AccessKit panics when a linked node is missing.
+  Tracked in [#19](https://github.com/Cujuju/gpui-toolkit/issues/19).
 - **accordion-dock, Space to pan:** the window root must be wrapped in `track_held_space`,
   and something in the window must have keyboard focus.
   [The focus-path test](../crates/cujuju-ui/tests/platform.rs) shows which elements see
   the press and release.
 - **Touch drags:** tiles, dock splitters and rails follow the mouse only. Tracked in
   [#12](https://github.com/Cujuju/gpui-toolkit/issues/12).
+- **pattern-workshop, host duties:** as upstream, the host answers meaning checks and delivers
+  alerts. Matching blocks its thread, so use trusted expressions and bounded text.
 
 Phase 3 ran its page on Windows with isolated settings. [PORT.md](../PORT.md) lists what
 that run covered. It does not replace the final run below.
@@ -100,8 +102,8 @@ Each case failed on 5055808 before the fix.
 
 Review of those fixes found four more, each reproduced by a test before its fix:
 
-- **A log unmounted during a pan stayed in scrolling mode.** It never saw the release. It now
-  lets go when it returns.
+- **A log hidden or removed during a pan stayed in scrolling mode.** It never saw the release. It
+  now lets go when it is painted again. Moving it to another parent keeps the pan.
 - **Mouse and touch released each other.** A stray mouse move ended another log's pan. Each log
   now tracks the two separately.
 - **A notice stayed paused after the pointer left its window.** GPUI keeps the last position, so
@@ -109,6 +111,15 @@ Review of those fixes found four more, each reproduced by a test before its fix:
   relies on GPUI reporting which window is hovered. That path has no automated test.
 - **Turning on reduced motion during a fade showed the card at full opacity until its deadline.**
   The preference change alone now ends the fade, and the Top style's resize.
+
+A second review found more, also reproduced first:
+
+- **Notices stayed paused after the window under the pointer closed.**
+- **Notices ran out under the pointer** when they opened from an empty Top panel, or when native
+  delivery was turned off while already inline. Hover alone now decides whether they pause.
+- **A pointer that left while no notice was shown still paused the next one.**
+- **A panel with the id `hidden` clashed with the breadcrumb ellipsis.** GPUI drops one of two
+  accessibility nodes that share an id, and stops debug builds.
 
 The dock audit found these:
 
