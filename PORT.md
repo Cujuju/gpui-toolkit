@@ -123,8 +123,29 @@ Other platforms and physical IME testing remain in [phase 8](https://github.com/
 
 ## [7. Desktop infrastructure](https://github.com/Cujuju/gpui-toolkit/issues/8)
 
-- [ ] `electron-updates` — stable and nightly channels, signed manifests, verified staging, install on exit and recovery per OS.
-- [ ] `electron-demo-screenshots` — seeded scenes, theme variants, readiness, sizing, deterministic capture and release integration.
+- [x] `electron-updates` — stable and nightly channels, signed manifests, missing architectures, malformed feeds and server failures. [Feed](crates/cujuju-updates/src/feed.rs), [manifest](crates/cujuju-updates/src/manifest.rs) and [feed tests](crates/cujuju-updates/src/feed_tests.rs)
+- [x] `electron-updates` — content-defined chunks, seeds from the installed app, coalesced ranges, hash checks and rejected traversal. [Index](crates/cujuju-updates/src/index.rs), [sync](crates/cujuju-updates/src/sync.rs), [sync tests](crates/cujuju-updates/src/sync_tests.rs) and [upstream golden files](crates/cujuju-updates/tests/fixtures/upstream)
+- [x] `electron-updates` — automatic and manual downloads, scheduled checks after sleep, channel switches mid-operation, two staging slots, a ready update kept through failed refreshes and one-line errors. [Updater](crates/cujuju-updates/src/updater.rs), [schedule](crates/cujuju-updates/src/schedule.rs) and [lifecycle tests](crates/cujuju-updates/src/updater_tests.rs)
+- [x] `electron-updates` — staged contents rechecked before each launch, elevated retry on Windows, refusal of translocated, unbundled and unwritable installs, AppImage swap, rollback and relaunch. [Install](crates/cujuju-updates/src/install.rs), [install tests](crates/cujuju-updates/src/install_tests.rs) and [swap tests](crates/cujuju-updates/src/swap_tests.rs)
+- [x] `electron-updates` — key generation, signing, per-OS nightly uploads with the manifest last, retry, promotion and dry runs. [Release tool](crates/cujuju-updates/src/release/mod.rs) and [release tests](crates/cujuju-updates/src/release/tests.rs)
+- [ ] `electron-updates` — bundle swap and relaunch on macOS, a real UAC prompt, and a real NSIS, AppImage and app bundle update between published versions.
+- [x] `electron-demo-screenshots` — seeded scenes, one launch or one per scheme, readiness and exit reasons, layout settling, growth, restored viewport and cleanup after failure. [Capture](crates/cujuju-capture/src/capture.rs), [stage](crates/cujuju-capture/src/stage.rs) and [pixel tests](crates/cujuju-capture/src/capture_tests.rs)
+- [x] `electron-demo-screenshots` — release promotion from an up-to-date main, unchanged images, generated branch, reused pull request and merge fallback. [Promotion](crates/cujuju-capture/src/promote.rs) and [command tests](crates/cujuju-capture/src/promote_tests.rs)
+- [x] [Updates page](playground/src/updates.rs) and [capture command](playground/src/capture.rs) — every playground page in both themes. Tests cover recovery from a damaged download, a dry-run install and identical repeat captures.
+
+All update tests use temporary folders, keys made for the test and a recording launcher. Nothing was
+published or installed. Upstream's unmodified Node 24 client found, verified and rebuilt a macOS and a
+Windows release made by the Rust tool, fetching 64 KB of a 4 MB app. Linux tests under WSL replaced
+and relaunched disposable apps through the real swap script. Linux capture used software Vulkan.
+On Windows the native page rejected a damaged download, recovered and showed its installer command.
+Two capture runs in separate processes wrote identical files without showing a window.
+
+The host supplies HTTPS, so proxies and certificates follow the app. `ShellExecuteEx` replaces
+Electron's elevate.exe and reports a declined prompt. The swap script takes paths as arguments
+instead of quoted text. A process running as the user can still change staged files between the
+recheck and the launch. A crash between the two renames leaves the app at its `.old` path. GPUI has no
+Windows headless renderer, so capture draws with GPUI's D3D11 renderer into a hidden window.
+The unchecked update paths need packaged apps and are tracked in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
 
 ## [8. Verification](https://github.com/Cujuju/gpui-toolkit/issues/9)
 

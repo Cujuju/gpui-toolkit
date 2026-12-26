@@ -33,7 +33,7 @@ fn quit(page: &Entity<Updates>, cx: &mut VisualTestContext) {
     let folder = page.read_with(cx, |page, _| page.session().unwrap().fixture.update_dir());
     let folder = folder.parent().unwrap();
     assert!(folder.exists());
-    cx.update(|_, cx| cx.shutdown());
+    TestAppContext::update(cx, App::shutdown);
     assert!(!folder.exists(), "demo files remain");
 }
 
