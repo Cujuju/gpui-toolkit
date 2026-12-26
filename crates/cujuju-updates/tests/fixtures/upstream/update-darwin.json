@@ -1,0 +1,13 @@
+{
+  "version": "1.2.3",
+  "platform": "darwin",
+  "files": [
+    {
+      "arch": "arm64",
+      "name": "update-darwin-arm64.index",
+      "sha512": "/iJ42aLJ1pesW3DMVjfQlHzebuCyGr0704DfxZm/Hu+mUAITFm5hVZoYDIbwqStGWivuuj5ZCXmnF97JeRvUCw==",
+      "size": 657,
+      "signature": "JWXsRCCb/zOxh9W6KG7uZHgoj7qk9sworPXC1b+1nXeMVpWzhDqkVSGxWNu5MQud0WFHn5H7m8RyPkM7bXCoAA=="
+    }
+  ]
+}

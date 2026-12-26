@@ -1,0 +1,336 @@
+use super::*;
+use crate::{hash, index::IndexEntry, release::build_index};
+use std::{io, sync::Mutex};
+use tempfile::TempDir;
+
+fn host(platform: UpdatePlatform, exe: impl Into<PathBuf>) -> Host {
+    Host {
+        platform: Some(platform),
+        arch: "x64".into(),
+        exe: exe.into(),
+        appimage: None,
+    }
+}
+
+#[test]
+fn each_platform_finds_what_it_replaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let windows = host(UpdatePlatform::Win32, dir.path().join("App.exe"));
+    let target = install_target(&windows, "App").unwrap();
+    assert_eq!(target, InstallTarget::Installer);
+    let seed = dir.path().join(WINDOWS_SEED_NAME);
+    assert_eq!(seeds(&target, &windows), [seed]);
+
+    let bundle = format!("{}/App.app", dir.path().display());
+    let mac = host(
+        UpdatePlatform::Darwin,
+        format!("{bundle}/Contents/MacOS/App"),
+    );
+    let target = install_target(&mac, "App").unwrap();
+    let path = PathBuf::from(&bundle);
+    let platform = UpdatePlatform::Darwin;
+    assert_eq!(target, InstallTarget::Swap { platform, path });
+    assert_eq!(seeds(&target, &mac), [PathBuf::from(bundle)]);
+
+    let image = dir.path().join("App.AppImage");
+    let linux = Host {
+        appimage: Some(image.clone()),
+        ..host(UpdatePlatform::Linux, "/tmp/mount/app")
+    };
+    let target = install_target(&linux, "App").unwrap();
+    assert_eq!(seeds(&target, &linux), [image]);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0, "probe files");
+}
+
+#[test]
+fn unsupported_installs_say_what_to_do() {
+    let mac = |exe: &str| host(UpdatePlatform::Darwin, exe);
+    let missing = "/no-such-folder/App.app/Contents/MacOS/App";
+    let translocated = "/private/var/x/AppTranslocation/y/App.app/Contents/MacOS/App";
+    let cases = [
+        (mac(translocated), "Applications folder"),
+        (mac("/usr/bin/app"), "app bundle"),
+        (mac(missing), "can't write to /no-such-folder"),
+        (
+            host(UpdatePlatform::Linux, "/usr/bin/app"),
+            "AppImage build",
+        ),
+        (
+            Host {
+                platform: None,
+                ..mac("/app")
+            },
+            "not supported",
+        ),
+    ];
+    for (host, expected) in cases {
+        let error = install_target(&host, "App").unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+/// Fails the first start with an OS code and records every launch.
+#[derive(Default)]
+struct FakeLauncher {
+    fail_start: Option<i32>,
+    fail_elevated: Option<i32>,
+    /// Overwrites the staged file while the first start fails.
+    tamper: Option<PathBuf>,
+    launches: Mutex<Vec<(bool, PathBuf, Vec<OsString>)>>,
+}
+
+impl FakeLauncher {
+    fn record(&self, elevated: bool, program: &Path, args: &[OsString]) {
+        let launch = (elevated, program.into(), args.into());
+        self.launches.lock().unwrap().push(launch);
+    }
+    fn count(&self) -> usize {
+        self.launches.lock().unwrap().len()
+    }
+}
+
+fn result(code: Option<i32>) -> io::Result<()> {
+    code.map_or(Ok(()), |code| Err(io::Error::from_raw_os_error(code)))
+}
+
+impl Launcher for FakeLauncher {
+    fn start(&self, program: &Path, args: &[OsString]) -> io::Result<()> {
+        self.record(false, program, args);
+        if let Some(path) = &self.tamper {
+            fs::write(path, "changed installer")?;
+        }
+        result(self.fail_start)
+    }
+    fn start_elevated(&self, program: &Path, args: &[OsString]) -> io::Result<()> {
+        self.record(true, program, args);
+        result(self.fail_elevated)
+    }
+}
+
+const PID: u32 = 42;
+
+fn installer(bytes: &[u8]) -> (TempDir, StagedUpdate) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("App.exe");
+    fs::write(&path, bytes).unwrap();
+    let entries = vec![IndexEntry::File {
+        path: "App.exe".into(),
+        mode: EXECUTABLE_MODE,
+        size: bytes.len() as u64,
+        sha512: hash::sha512(bytes),
+        chunks: Vec::new(),
+    }];
+    let rebuilt = RebuiltUpdate { path, entries };
+    let target = InstallTarget::Installer;
+    (dir, StagedUpdate { rebuilt, target })
+}
+
+fn os(args: &[&str]) -> Vec<OsString> {
+    args.iter().map(OsString::from).collect()
+}
+
+#[test]
+fn installers_run_silently_and_forward_flags_only_when_relaunching() {
+    let (_dir, update) = installer(b"installer");
+    let launcher = FakeLauncher::default();
+    let flags = os(&["--user-data-dir=C:\\User profile"]);
+    apply(&update, Some(&flags), PID, &launcher).unwrap();
+    apply(&update, None, PID, &launcher).unwrap();
+    let path = update.rebuilt.path.clone();
+    let relaunch = [
+        "--updated",
+        "/S",
+        "--force-run",
+        "--user-data-dir=C:\\User profile",
+    ];
+    assert_eq!(
+        *launcher.launches.lock().unwrap(),
+        [
+            (false, path.clone(), os(&relaunch)),
+            (false, path, os(&["--updated", "/S"])),
+        ]
+    );
+}
+
+#[test]
+fn a_per_machine_installer_retries_with_elevation() {
+    let (_dir, update) = installer(b"installer");
+    let launcher = FakeLauncher {
+        fail_start: Some(ELEVATION_REQUIRED),
+        ..Default::default()
+    };
+    apply(&update, None, PID, &launcher).unwrap();
+    let args = os(&["--updated", "/S"]);
+    let path = update.rebuilt.path.clone();
+    let expected = [(false, path.clone(), args.clone()), (true, path, args)];
+    assert_eq!(*launcher.launches.lock().unwrap(), expected);
+}
+
+#[test]
+fn failed_and_declined_launches_are_reported() {
+    const NOT_FOUND: i32 = 2;
+    const DECLINED: i32 = 1223;
+    let (_dir, update) = installer(b"installer");
+    let cases = [
+        (NOT_FOUND, None, NOT_FOUND, 1),
+        (ELEVATION_REQUIRED, Some(DECLINED), DECLINED, 2),
+    ];
+    for (start, elevated, expected, launches) in cases {
+        let launcher = FakeLauncher {
+            fail_start: Some(start),
+            fail_elevated: elevated,
+            ..Default::default()
+        };
+        let Err(Error::Io(error)) = apply(&update, None, PID, &launcher) else {
+            panic!("the launch must fail");
+        };
+        assert_eq!(error.raw_os_error(), Some(expected));
+        assert_eq!(launcher.count(), launches);
+    }
+}
+
+#[test]
+fn installers_are_rechecked_before_each_launch() {
+    let (_dir, update) = installer(b"installer");
+    let launcher = FakeLauncher {
+        fail_start: Some(ELEVATION_REQUIRED),
+        tamper: Some(update.rebuilt.path.clone()),
+        ..Default::default()
+    };
+    let error = apply(&update, None, PID, &launcher).unwrap_err();
+    assert!(error.to_string().contains("signed index"));
+    assert_eq!(launcher.count(), 1, "no elevated launch");
+}
+
+#[test]
+fn changed_truncated_missing_and_replaced_installers_never_start() {
+    const BEYOND_ONE_BUFFER: usize = 2 * hash::READ_BUFFER_BYTES;
+    let changes: [fn(&Path); 4] = [
+        |path| {
+            let mut bytes = fs::read(path).unwrap();
+            *bytes.last_mut().unwrap() = 1;
+            fs::write(path, bytes).unwrap();
+        },
+        |path| fs::write(path, "short").unwrap(),
+        |path| fs::remove_file(path).unwrap(),
+        |path| {
+            fs::remove_file(path).unwrap();
+            fs::create_dir(path).unwrap();
+        },
+    ];
+    for change in changes {
+        let (_dir, update) = installer(&vec![0; BEYOND_ONE_BUFFER]);
+        change(&update.rebuilt.path);
+        let launcher = FakeLauncher::default();
+        apply(&update, None, PID, &launcher).unwrap_err();
+        assert_eq!(launcher.count(), 0);
+    }
+}
+
+/// A staged macOS bundle with the version in its plist.
+fn bundle(version: &str) -> (TempDir, RebuiltUpdate) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("App.app");
+    let contents = path.join("Contents");
+    fs::create_dir_all(contents.join("MacOS")).unwrap();
+    fs::write(contents.join("MacOS").join("App"), "#!/bin/sh\n").unwrap();
+    fs::write(
+        contents.join("Info.plist"),
+        format!("<string>{version}</string>"),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("MacOS/App", contents.join("current")).unwrap();
+    let index = build_index(&path, UpdatePlatform::Darwin, "arm64", dir.path()).unwrap();
+    let entries = index.entries;
+    (dir, RebuiltUpdate { path, entries })
+}
+
+fn mac_target(path: &str) -> InstallTarget {
+    InstallTarget::Swap {
+        platform: UpdatePlatform::Darwin,
+        path: path.into(),
+    }
+}
+
+#[test]
+fn bundles_must_match_the_installed_name_executable_and_version() {
+    let (_dir, rebuilt) = bundle("1.2.3");
+    let check = |target: &str, exe: &str, version: &str| {
+        stage(
+            &mac_target(target),
+            rebuilt.clone(),
+            version,
+            Path::new(exe),
+        )
+        .map_err(|error| error.to_string())
+    };
+    let exe = "/Applications/App.app/Contents/MacOS/App";
+    check("/Applications/App.app", exe, "1.2.3").unwrap();
+    for (target, exe, version, expected) in [
+        ("/Applications/Other.app", exe, "1.2.3", "isn't this app's"),
+        ("/Applications/App.app", "/x/Other", "1.2.3", "executable"),
+        ("/Applications/App.app", exe, "1.2.4", "isn't version 1.2.4"),
+    ] {
+        let error = check(target, exe, version).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn changed_bundle_entries_prevent_the_swap() {
+    let changes: &[fn(&Path)] = &[
+        |c| fs::write(c.join("MacOS").join("App"), "#!/bin/no\n").unwrap(),
+        |c| fs::remove_file(c.join("MacOS").join("App")).unwrap(),
+        |c| fs::write(c.join("injected.dylib"), "unlisted").unwrap(),
+        |c| {
+            fs::remove_file(c.join("Info.plist")).unwrap();
+            fs::create_dir(c.join("Info.plist")).unwrap();
+        },
+        #[cfg(unix)]
+        |c| set_mode(&c.join("Info.plist"), 0o755).unwrap(),
+        #[cfg(unix)]
+        |c| set_mode(c, 0o700).unwrap(),
+        #[cfg(unix)]
+        |c| {
+            fs::remove_file(c.join("current")).unwrap();
+            std::os::unix::fs::symlink("Info.plist", c.join("current")).unwrap();
+        },
+    ];
+    for change in changes {
+        let (_dir, rebuilt) = bundle("1.2.3");
+        let update = StagedUpdate {
+            rebuilt,
+            target: mac_target("/Applications/App.app"),
+        };
+        let launcher = FakeLauncher::default();
+        apply(&update, None, PID, &launcher).unwrap();
+        change(&update.rebuilt.path.join("Contents"));
+        let error = apply(&update, None, PID, &launcher).unwrap_err();
+        assert!(!error.to_string().is_empty());
+        assert_eq!(launcher.count(), 1, "only the unchanged bundle starts");
+    }
+}
+
+#[test]
+fn swaps_pass_paths_as_arguments_not_shell_text() {
+    let (_dir, rebuilt) = bundle("1.2.3");
+    let update = StagedUpdate {
+        rebuilt,
+        target: mac_target("/Apps/It's.app"),
+    };
+    let launcher = FakeLauncher::default();
+    let flags = os(&["--user-data-dir=/tmp/Owner's profile"]);
+    apply(&update, Some(&flags), PID, &launcher).unwrap();
+    let launches = launcher.launches.lock().unwrap();
+    let (_, program, args) = &launches[0];
+    assert_eq!(program, Path::new("/bin/sh"));
+    let staged = update.rebuilt.path.to_str().unwrap();
+    let expected = ["/bin/sh", "42", "/Apps/It's.app", staged, "darwin"];
+    assert_eq!(args[2..7], os(&expected));
+    assert_eq!(args[7..], flags);
+}
+
+#[cfg(unix)]
+#[path = "swap_tests.rs"]
+mod swap;

@@ -1,0 +1,176 @@
+//! Release tooling, run on each OS after packaging.
+//! `nightly` signs this OS's update and uploads it to a prerelease. `promote` makes a nightly stable.
+mod cli;
+mod pack;
+mod publish;
+
+pub use crate::manifest::{UpdateFile, UpdateManifest};
+pub use cli::run_release_cli;
+pub use publish::{nightly, promote};
+
+use crate::{
+    Result, UpdatePlatform,
+    error::bail,
+    hash::sha512_file,
+    install::plist_names_version,
+    signing::{SignedFields, generate_key_pair, parse_private_key, parse_public_key},
+    version::Version,
+};
+pub(crate) use pack::build_index;
+use std::{
+    fs::{self, File},
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+/// Platform, arch and version in, a path under `dist` out.
+pub type UpdateSource = Box<dyn Fn(UpdatePlatform, &str, &str) -> PathBuf>;
+/// Platform and version in, paths under `dist` out.
+pub type ExtraFiles = Box<dyn Fn(UpdatePlatform, &str) -> Vec<PathBuf>>;
+
+pub struct ReleaseConfig {
+    pub app_name: String,
+    /// `owner/name` of the public repo whose releases are the updates.
+    pub repo: String,
+    /// Must match the app's updater option.
+    pub signature_context: String,
+    /// The packager's output folder.
+    pub dist: PathBuf,
+    /// Committed. Builds embed it.
+    pub public_key_file: PathBuf,
+    /// Kept outside the repo.
+    pub key_file: PathBuf,
+    /// The version being released. It must equal the packaged app's.
+    pub version: String,
+    /// Architectures per platform. Every platform listed must be published before promotion.
+    pub archs: Vec<(UpdatePlatform, Vec<String>)>,
+    /// The NSIS installer, AppImage or unpacked .app bundle.
+    pub update_source: UpdateSource,
+    /// First-install images and other files to upload when present.
+    pub extra_files: ExtraFiles,
+    /// Tags the release at HEAD, for a releases repo that is also the source repo.
+    pub tag_source_commit: bool,
+}
+
+/// GitHub renames assets with spaces, which would break the signed names.
+fn check_asset_name(name: &str) -> Result<()> {
+    if name.contains(char::is_whitespace) {
+        bail!("{name}: GitHub renames assets with spaces; drop them from the artifact name");
+    }
+    Ok(())
+}
+
+fn read_key(path: &Path) -> Result<String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(error) => bail!("can't read {} ({error}); run keygen first", path.display()),
+    }
+}
+
+/// Creates the key pair once. Installed apps trust it, so an existing key is never replaced.
+pub fn keygen(config: &ReleaseConfig) -> Result<()> {
+    let key_file = &config.key_file;
+    if key_file.exists() {
+        bail!(
+            "{} already exists; installed apps trust it, so it is never replaced here",
+            key_file.display()
+        );
+    }
+    let (private, public) = generate_key_pair()?;
+    if let Some(dir) = key_file.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        const OWNER_ONLY: u32 = 0o600;
+        options.mode(OWNER_ONLY);
+    }
+    options.open(key_file)?.write_all(private.as_bytes())?;
+    fs::write(&config.public_key_file, public)?;
+    Ok(())
+}
+
+/// Signs one platform's updates and writes their indexes and packs to `dist`.
+pub fn build_manifest(config: &ReleaseConfig, platform: UpdatePlatform) -> Result<UpdateManifest> {
+    let Some((_, archs)) = config.archs.iter().find(|(p, _)| *p == platform) else {
+        bail!(
+            "the release config builds nothing for {}",
+            platform.as_str()
+        );
+    };
+    let version = &config.version;
+    if Version::parse(version).is_none() {
+        bail!("{version} is not a dotted number version");
+    }
+    let key = parse_private_key(&read_key(&config.key_file)?)?;
+    let public_pem = read_key(&config.public_key_file)?;
+    if parse_public_key(&public_pem)? != key.verifying_key() {
+        bail!(
+            "{} is not the public half of {}",
+            config.public_key_file.display(),
+            config.key_file.display()
+        );
+    }
+    let mut files = Vec::new();
+    for arch in archs {
+        let source = config
+            .dist
+            .join((config.update_source)(platform, arch, version));
+        check_source(&source, platform, arch, version)?;
+        let index = build_index(&source, platform, arch, &config.dist)?;
+        check_asset_name(&index.pack)?;
+        let name = platform.index_name(arch);
+        let (size, sha512) = sha512_file(&config.dist.join(&name))?;
+        let fields = SignedFields {
+            context: &config.signature_context,
+            version,
+            platform,
+            arch,
+            name: &name,
+            sha512: &sha512,
+            size,
+        };
+        let signature = fields.sign(&key);
+        // Checked with the committed key: what is uploaded is what installed apps accept.
+        fields.verify(&public_pem, &signature)?;
+        files.push(UpdateFile {
+            arch: arch.clone(),
+            name,
+            sha512,
+            size,
+            signature,
+        });
+    }
+    Ok(UpdateManifest {
+        version: version.clone(),
+        platform,
+        files,
+    })
+}
+
+fn check_source(source: &Path, platform: UpdatePlatform, arch: &str, version: &str) -> Result<()> {
+    let shown = source.display();
+    let platform_name = platform.as_str();
+    let Ok(metadata) = fs::metadata(source) else {
+        bail!("{shown} is missing; package {platform_name} {arch} first");
+    };
+    let (extension, right_kind) = match platform {
+        UpdatePlatform::Win32 => ("exe", metadata.is_file()),
+        UpdatePlatform::Linux => ("AppImage", metadata.is_file()),
+        UpdatePlatform::Darwin => ("app", metadata.is_dir()),
+    };
+    if !right_kind || source.extension().is_none_or(|e| e != extension) {
+        bail!("{shown}: {platform_name} updates require .{extension}");
+    }
+    if platform == UpdatePlatform::Darwin && !plist_names_version(&source.join("Contents"), version)
+    {
+        bail!("{shown} is not version {version}");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
