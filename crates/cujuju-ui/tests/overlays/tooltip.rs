@@ -410,3 +410,26 @@ fn a_keyboard_tooltip_hides_while_its_trigger_is_clipped(cx: &mut TestAppContext
     cx.press("escape");
     assert!(!state.read_with(cx, |state, _| state.is_open()));
 }
+
+#[gpui::test]
+fn extra_content_without_anything_to_show_opens_no_panel(cx: &mut TestAppContext) {
+    for (rows, content) in [(false, false), (false, true), (true, false)] {
+        let mut cx = cx.new_app();
+        let (_, _, cx) = host(
+            &mut cx,
+            |_, _| (),
+            move |_, _, _| {
+                let entries = ROWS.into_iter().filter(move |_| rows);
+                let tip = kv_tooltip("quote", entries, target());
+                let extra = move |_: &mut Window, _: &mut App| {
+                    content.then(|| div().size(px(20.)).into_any_element())
+                };
+                place(100., 100., 100., 30.).child(tip.extra(extra))
+            },
+        );
+        cx.move_to(120., 110.);
+        assert_eq!(cx.shows(PANEL), rows || content, "{rows}, {content}");
+        let line = "kv-tooltip-separator";
+        assert!(!cx.shows(line), "{rows}, {content}");
+    }
+}

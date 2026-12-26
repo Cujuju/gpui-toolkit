@@ -7,6 +7,7 @@ mod focus;
 mod glass;
 mod hidden;
 mod hint;
+mod keys;
 mod menu;
 mod popover;
 mod presses;
@@ -14,6 +15,7 @@ mod returning;
 mod room;
 mod rounds;
 mod tooltip;
+mod touch;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke,

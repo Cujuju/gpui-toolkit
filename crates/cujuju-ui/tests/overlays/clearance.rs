@@ -315,3 +315,34 @@ fn a_hidden_popover_returns_once_its_view_leaves_deferred_content(cx: &mut TestA
     cx.click_on(CONFIRM);
     assert_eq!(taken(&stage.pressed), ["confirmed"]);
 }
+
+/// Nothing else is open that would make GPUI draw the view again.
+#[gpui::test]
+fn a_lone_popover_in_a_reused_view_returns_once_there_is_room(cx: &mut TestAppContext) {
+    let wrappers = Rc::new(Cell::new(DEEPEST));
+    let count = wrappers.clone();
+    let ((stage, _), page, cx) = host(
+        cx,
+        |window, cx| {
+            let stage = Stage::new(&[1], window, cx);
+            let drawn = stage.clone();
+            let content: Content = Box::new(move |_, _| drawn.draw().into_any_element());
+            (stage, cx.new(|_| Host { content }))
+        },
+        move |(_, view), _, _| {
+            let view = (0..count.get()).fold(cached(view).into_any_element(), |inner, _| {
+                deferred(inner)
+                    .with_priority(DOCK_PRIORITY)
+                    .into_any_element()
+            });
+            div().size_full().child(view).child(drag_click_guard())
+        },
+    );
+    stage.open_all(stacks(1, 1), cx);
+    cx.run_until_parked();
+    assert!(!is_shown(&stage.chains[0][0], cx));
+    wrappers.set(0);
+    page.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(is_shown(&stage.chains[0][0], cx));
+}

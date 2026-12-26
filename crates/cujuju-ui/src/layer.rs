@@ -13,9 +13,10 @@ use focus::ReturnFocus;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AvailableSpace, Bounds, Context, DispatchPhase, Element,
     ElementId, Entity, FocusHandle, Global, GlobalElementId, HitboxBehavior, InspectorElementId,
-    KeystrokeEvent, LayoutId, LongPressEvent, MouseDownEvent, MouseEvent, MouseMoveEvent,
-    MousePressureEvent, MouseUpEvent, PinchEvent, Pixels, Point, Position, ScrollEvent, Size,
-    Style, Subscription, TouchDragEvent, Window, WindowId, canvas, point, prelude::*, px, size,
+    KeyUpEvent, KeystrokeEvent, LayoutId, LongPressEvent, MouseDownEvent, MouseEvent,
+    MouseMoveEvent, MousePressureEvent, MouseUpEvent, PinchEvent, Pixels, Point, Position,
+    ScrollEvent, Size, Style, Subscription, TouchDragEvent, TouchPhase, WeakFocusHandle, Window,
+    WindowId, canvas, point, prelude::*, px, size,
 };
 use presence::{Released, Stage, end_gestures, release_focus};
 pub(crate) use rounds::{Page, mark_page};
@@ -78,6 +79,10 @@ struct Record {
     scopes: RefCell<Vec<FocusHandle>>,
     /// Whether focus was in `scopes` when the hint was last drawn.
     holds_focus: Cell<bool>,
+    /// What had focus in the window when this was last drawn.
+    last_focus: RefCell<Option<WeakFocusHandle>>,
+    /// Set while hiding waits a frame for a field that took focus meanwhile.
+    waited: Cell<bool>,
 }
 
 impl Record {
@@ -103,6 +108,8 @@ impl Record {
 #[derive(Default)]
 struct Layers {
     last_order: usize,
+    /// How often a surface has seen Enter or Space released.
+    key_releases: usize,
     rounds: Rounds,
     records: Vec<Weak<Record>>,
     /// Layers whose content is being laid out, outermost first.
@@ -148,6 +155,15 @@ pub(crate) fn inside<R>(
     let result = layout(window, cx);
     cx.global_mut::<Layers>().owners.pop();
     result
+}
+
+/// Whether a key presses the focused button.
+pub(crate) fn is_activation(key: &str) -> bool {
+    matches!(key, "enter" | "space")
+}
+
+pub(crate) fn key_releases(cx: &App) -> usize {
+    cx.global::<Layers>().key_releases
 }
 
 /// Whether a dialog covers the page.
@@ -236,6 +252,8 @@ impl Layer {
             first_focus: RefCell::default(),
             scopes: RefCell::default(),
             holds_focus: Cell::default(),
+            last_focus: RefCell::default(),
+            waited: Cell::default(),
         });
         let layers = cx.default_global::<Layers>();
         layers.records.retain(|record| record.strong_count() > 0);
@@ -265,6 +283,7 @@ impl Layer {
         self.record.placement.reset();
         self.record.pointer_moved.set(false);
         self.record.holds_focus.set(false);
+        self.record.waited.set(false);
         let focused = ReturnFocus::current(&self.record, window, cx);
         *self.record.return_focus.borrow_mut() = focused;
         // Older layers inside cached views must report how many rounds they need.
@@ -816,6 +835,11 @@ impl Element for FloatingElement {
         let Some(content) = this.content.as_mut() else {
             return;
         };
+        window.on_key_event(|event: &KeyUpEvent, phase, _, cx| {
+            if phase.capture() && is_activation(&event.keystroke.key) {
+                cx.global_mut::<Layers>().key_releases += 1;
+            }
+        });
         if let Some(listener) = this.on_outside_press.take() {
             let layer = this.layer.clone();
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
@@ -884,6 +908,29 @@ pub(crate) fn extent(size: Size<Pixels>) -> (f32, f32) {
 
 pub(crate) fn position((left, top): (f32, f32)) -> Point<Pixels> {
     point(px(left), px(top))
+}
+
+/// An invisible child that tells where each touch begins: first `false`, then `true` if it is inside
+/// the positioned parent. GPUI sends the press of a tap only once the touch ends, and no end for a
+/// cancelled one. The touch is not claimed, so it can still become a tap or a scroll.
+pub(crate) fn watch_touch(
+    began: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                let inside = phase.bubble();
+                if event.phase == TouchPhase::Started && (!inside || hitbox.is_hovered(window)) {
+                    began(inside, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// An invisible child that reports the bounds of its positioned parent before painting.

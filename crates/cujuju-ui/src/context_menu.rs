@@ -6,7 +6,7 @@ use crate::{
     input::TextInput,
     layer::{
         Layer, LayerKind, Overlay, extent, floating, overlay_probe, position, rect, watch_escape,
-        watch_release,
+        watch_release, watch_touch,
     },
     slider::slider,
     theme::theme,
@@ -20,7 +20,14 @@ use gpui::{
     Focusable, KeyDownEvent, MouseMoveEvent, Pixels, Point, Role, ScrollHandle, SharedString,
     Stateful, Subscription, Task, WeakEntity, Window, canvas, div, prelude::*, px,
 };
-use std::{collections::HashMap, ops::RangeInclusive, rc::Rc};
+use std::{
+    collections::HashMap,
+    ops::RangeInclusive,
+    rc::Rc,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+static NEXT_LEVEL: AtomicUsize = AtomicUsize::new(0);
 
 const MARGIN: f32 = 4.;
 const MIN_WIDTH: f32 = 160.;
@@ -379,6 +386,8 @@ type Stop = (usize, usize);
 
 /// The root menu or one open submenu.
 struct Level {
+    /// Never used again, so a press cannot end on a row that replaced the one it began on.
+    id: usize,
     entries: Rc<[MenuEntry]>,
     label: SharedString,
     /// Holds focus while no control in this level does.
@@ -397,6 +406,7 @@ struct Level {
 impl Level {
     fn new(entries: Rc<[MenuEntry]>, label: SharedString, cx: &App) -> Self {
         Self {
+            id: NEXT_LEVEL.fetch_add(1, Ordering::Relaxed),
             entries,
             label,
             focus: cx.focus_handle(),
@@ -467,6 +477,8 @@ pub struct ContextMenu {
     position: Point<Pixels>,
     levels: Vec<Level>,
     timer: Option<Task<()>>,
+    /// The level that the last touch began in.
+    touched: Option<usize>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -482,6 +494,7 @@ impl ContextMenu {
             position: Point::default(),
             levels: Vec::new(),
             timer: None,
+            touched: None,
             _subscriptions: subscriptions,
         }
     }
@@ -792,6 +805,13 @@ impl ContextMenu {
         }
     }
 
+    /// Whether a click began in the level it ends in, with the left button. GPUI sends the press of
+    /// a tap only once the touch ends, when other entries may be under it.
+    fn takes_click(&self, level: usize, click: &ClickEvent, window: &Window) -> bool {
+        let tapped = window.last_input_was_touch() && !matches!(click, ClickEvent::Keyboard(_));
+        click.standard_click() && (!tapped || self.touched == Some(level))
+    }
+
     fn activate(
         this: &Entity<Self>,
         action: &Action,
@@ -912,6 +932,10 @@ fn submenu_trigger(
                     cx.stop_propagation();
                     let keyboard = matches!(event, ClickEvent::Keyboard(_));
                     menu.update(cx, |menu, cx| {
+                        let id = menu.levels.get(level).map(|level| level.id);
+                        if !id.is_some_and(|id| menu.takes_click(id, event, window)) {
+                            return;
+                        }
                         menu.open_submenu(level, row, keyboard, window, cx);
                     })
                     .ok();
@@ -957,6 +981,7 @@ impl ContextMenu {
         let this = cx.entity();
         let entry = self.levels[level].entries[row].clone();
         let open = self.levels[level].hover.active() == Some(row);
+        let id = self.levels[level].id;
         match entry {
             MenuEntry::Divider => div()
                 .my_1()
@@ -989,7 +1014,10 @@ impl ContextMenu {
                     .when(item.danger, |item| item.text_color(danger))
                     .when(!item.disabled, |item| {
                         item.when_some(focus, |item, focus| item.track_focus(&focus))
-                            .on_click(move |_, window, cx| {
+                            .on_click(move |click: &ClickEvent, window, cx| {
+                                if !this.read(cx).takes_click(id, click, window) {
+                                    return;
+                                }
                                 Self::activate(&this, &action, keep, window, cx);
                             })
                     })
@@ -1117,7 +1145,10 @@ impl ContextMenu {
                             .border_color(palette.border)
                             .when(!button.disabled, |item| {
                                 item.when_some(focus, |item, focus| item.track_focus(&focus))
-                                    .on_click(move |_, window, cx| {
+                                    .on_click(move |click: &ClickEvent, window, cx| {
+                                        if !this.read(cx).takes_click(id, click, window) {
+                                            return;
+                                        }
                                         Self::activate(&this, &action, false, window, cx);
                                     })
                             })
@@ -1208,7 +1239,7 @@ impl ContextMenu {
             submenu_max_height(rect(bounds), MARGIN, self.levels[index].search.is_some());
         let (this, pressed) = (cx.entity(), cx.weak_entity());
         let panel = div()
-            .id(("level", index))
+            .id(("level", level.id))
             .debug_selector(move || format!("menu-level-{index}"))
             .track_focus(&level.focus)
             .role(Role::Menu)
@@ -1220,6 +1251,18 @@ impl ContextMenu {
             .child(list);
 
         let position_at = self.position;
+        let (menu, id) = (cx.weak_entity(), level.id);
+        let panel = panel.relative().child(watch_touch(move |inside, _, cx| {
+            menu.update(cx, |menu, _| {
+                // Every level reports, so clear only what this one noted.
+                if inside {
+                    menu.touched = Some(id);
+                } else if menu.touched == Some(id) {
+                    menu.touched = None;
+                }
+            })
+            .ok();
+        }));
         let level_panel = floating(&self.layer, panel, move |measured, window, cx| {
             let bounds = rect(floating_bounds(window, cx));
             let size = extent(measured);
@@ -1283,6 +1326,16 @@ impl Render for ContextMenu {
             && let Some(focus) = self.set_submenu(level, None, window, cx)
         {
             // Focus cannot change while drawing.
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+        // Search or a host callback may hide the row that a submenu belongs to.
+        let orphaned = self.levels.iter().position(|level| {
+            let row = level.hover.active();
+            row.is_some_and(|row| !level.shown(cx).contains(&row))
+        });
+        if let Some(level) = orphaned
+            && let Some(focus) = self.set_submenu(level, None, window, cx)
+        {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
         // A control that a host callback hid or disabled can no longer hold focus.

@@ -100,6 +100,12 @@ impl Record {
 }
 
 impl Layer {
+    /// Whether focus is inside this surface.
+    pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        let focused = window.focused(cx);
+        focused.is_some_and(|focus| self.record.holds(&focus, window))
+    }
+
     /// Names what takes focus each time this dialog appears.
     pub fn with_first_focus(self, focus: &FocusHandle) -> Self {
         *self.record.first_focus.borrow_mut() = Some(focus.clone());

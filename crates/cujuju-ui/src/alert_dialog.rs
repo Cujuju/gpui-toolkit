@@ -2,8 +2,8 @@
 
 use crate::{
     layer::{
-        Layer, LayerKind, Overlay, Page, floating, mark_page, overlay_probe, watch_escape,
-        watch_release,
+        Layer, LayerKind, Overlay, Page, floating, is_activation, key_releases, mark_page,
+        overlay_probe, watch_escape, watch_release, watch_touch,
     },
     theme::theme,
 };
@@ -121,6 +121,13 @@ enum Button {
     Confirm,
 }
 
+/// A key that is down, as long as no release of Enter or Space has been seen since.
+#[derive(PartialEq, Eq)]
+struct SpentKey {
+    key: String,
+    releases: usize,
+}
+
 /// Shortcuts the system handles, such as Alt+F4. A dialog lets them through.
 fn is_system_shortcut(keystroke: &Keystroke) -> bool {
     let (key, modifiers) = (keystroke.key.as_str(), keystroke.modifiers);
@@ -158,6 +165,10 @@ pub struct AlertDialog {
     session: usize,
     /// The button that the pointer went down on, in this opening and while it could act.
     pressed: Option<Button>,
+    /// The same for a touch. GPUI sends its press only once it ends.
+    touched: Option<Button>,
+    /// The last Enter or Space to go down here. Its repeats do nothing.
+    spent: Option<SpentKey>,
     /// Keeps focus inside, in the window that shows the dialog.
     _containment: Subscription,
     _subscriptions: Vec<Subscription>,
@@ -191,6 +202,8 @@ impl AlertDialog {
             error: None,
             session: 0,
             pressed: None,
+            touched: None,
+            spent: None,
             _containment: Self::contain_focus(&scope, window, cx),
             _subscriptions: subscriptions,
         }
@@ -202,6 +215,10 @@ impl AlertDialog {
         cx: &mut Context<Self>,
     ) -> Subscription {
         cx.on_focus_out(scope, window, |this, event, window, cx| {
+            if !window.is_window_active() {
+                // The key is released where this window cannot see it.
+                this.spent = None;
+            }
             // Focus may move to a surface opened later. Focus events also fire when the window
             // itself is deactivated.
             if this.is_in_front(window)
@@ -246,13 +263,23 @@ impl AlertDialog {
         self.layer.is_drawn() && self.confirm_visible.get()
     }
 
-    fn press(&mut self, button: Button) {
-        let acts = !self.pending
+    fn can_act(&self, button: Button) -> bool {
+        !self.pending
             && match button {
                 Button::Cancel => self.layer.is_drawn(),
                 Button::Confirm => self.is_readable(),
-            };
-        self.pressed = acts.then_some(button);
+            }
+    }
+
+    fn press(&mut self, button: Button, window: &Window) {
+        let touched = self.touched.take();
+        let began_here = !window.last_input_was_touch() || touched == Some(button);
+        self.pressed = (began_here && self.can_act(button)).then_some(button);
+    }
+
+    fn forget_presses(&mut self) {
+        self.pressed = None;
+        self.touched = None;
     }
 
     /// GPUI keeps a press while the dialog closes, reopens or waits, and any button may end it.
@@ -274,7 +301,8 @@ impl AlertDialog {
         }
         self.options = options;
         self.error = None;
-        self.pressed = None;
+        self.forget_presses();
+        self.spent = None;
         self.scroll.set_offset(Point::default());
         self.follow_window(window, cx);
         self.layer.open(window, cx);
@@ -331,7 +359,7 @@ impl AlertDialog {
         if current {
             this.update(cx, |dialog, cx| {
                 dialog.pending = true;
-                dialog.pressed = None;
+                dialog.forget_presses();
                 dialog.error = None;
                 cx.notify();
             });
@@ -399,24 +427,57 @@ impl AlertDialog {
         }
     }
 
+    fn focused_button(&self, window: &Window) -> Option<Button> {
+        if self.cancel.is_focused(window) {
+            Some(Button::Cancel)
+        } else {
+            self.confirm.is_focused(window).then_some(Button::Confirm)
+        }
+    }
+
+    /// The button that this key presses. GPUI does not say here whether a key repeats, so one that
+    /// was not seen to be released does nothing.
+    fn key_press(&mut self, keystroke: &Keystroke, window: &Window, cx: &App) -> Option<Button> {
+        if !is_activation(&keystroke.key) {
+            return None;
+        }
+        let key = SpentKey {
+            key: keystroke.key.clone(),
+            releases: key_releases(cx),
+        };
+        let repeats = self.spent.as_ref() == Some(&key);
+        self.spent = Some(key);
+        self.focused_button(window)
+            .filter(|button| !repeats && !keystroke.modifiers.modified() && self.can_act(*button))
+    }
+
     /// Handles every key itself while the dialog is in front. This runs before key bindings, so
     /// a shortcut of the page cannot act behind the dialog.
     fn contain_key(this: &Entity<Self>, event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
-        let dialog = this.read(cx);
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
-        if window.default_prevented()
-            || !dialog.is_in_front(window)
-            || is_system_shortcut(keystroke)
-        {
+        let handled = window.default_prevented();
+        let (in_front, contains, pressed) = this.update(cx, |dialog, cx| {
+            if !dialog.layer.is_in(window) || !dialog.is_shown() {
+                return (false, false, None);
+            }
+            let pressed = dialog.key_press(keystroke, window, cx);
+            // Beneath a surface that did not take focus, keys still belong to the dialog.
+            let contains = dialog.layer.holds_focus(window, cx);
+            (dialog.is_in_front(window), contains, pressed)
+        });
+        if handled || is_system_shortcut(keystroke) || !(in_front || contains) {
             return;
         }
-        // Nothing can be chosen before the dialog has been on screen.
-        let drawn = dialog.layer.is_drawn();
-        let (on_cancel, on_confirm) = (
-            drawn && dialog.cancel.is_focused(window),
-            drawn && dialog.confirm.is_focused(window),
-        );
+        if !in_front {
+            // Escape is for the surface above.
+            if keystroke.key != "escape" {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
+        let dialog = this.read(cx);
         match keystroke.key.as_str() {
             "escape" if !modifiers.modified() => {
                 // A tooltip above the dialog may be the one to close.
@@ -433,12 +494,10 @@ impl AlertDialog {
                 };
                 window.focus(&next, cx);
             }
-            "enter" | "space" if !modifiers.modified() && on_cancel => {
+            _ if pressed == Some(Button::Cancel) => {
                 this.update(cx, |dialog, cx| dialog.request_close(window, cx));
             }
-            "enter" | "space" if !modifiers.modified() && on_confirm => {
-                Self::run_confirm(this, window, cx);
-            }
+            _ if pressed == Some(Button::Confirm) => Self::run_confirm(this, window, cx),
             _ => {}
         }
         window.prevent_default();
@@ -550,6 +609,18 @@ impl Render for AlertDialog {
         };
         let this = cx.entity();
         let visible = self.confirm_visible.clone();
+        let touch = |button| {
+            let dialog = this.clone();
+            watch_touch(move |inside, _, cx| {
+                dialog.update(cx, |dialog, _| {
+                    if !inside {
+                        dialog.touched = None;
+                    } else if dialog.can_act(button) {
+                        dialog.touched = Some(button);
+                    }
+                });
+            })
+        };
         let probe = overlay_probe(move |bounds, window, _| {
             visible.set(bounds.is_contained_within(&window.content_mask().bounds));
         });
@@ -562,10 +633,12 @@ impl Render for AlertDialog {
                 button("cancel", &options.cancel_label, &self.cancel)
                     .border_color(palette.border)
                     .bg(palette.surface_2)
+                    .relative()
+                    .child(touch(Button::Cancel))
                     .child(options.cancel_label.clone())
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|dialog, _, _, _| dialog.press(Button::Cancel)),
+                        cx.listener(|dialog, _, window, _| dialog.press(Button::Cancel, window)),
                     )
                     .on_click(cx.listener(|dialog, click, window, cx| {
                         if dialog.takes_click(Button::Cancel, click) {
@@ -580,11 +653,12 @@ impl Render for AlertDialog {
                     .text_color(white())
                     .relative()
                     .child(probe)
+                    .child(touch(Button::Confirm))
                     .when(pending, |button| button.child(spinner(cx)))
                     .child(options.confirm_label.clone())
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|dialog, _, _, _| dialog.press(Button::Confirm)),
+                        cx.listener(|dialog, _, window, _| dialog.press(Button::Confirm, window)),
                     )
                     .on_click(move |click, window, cx| {
                         let takes = |dialog: &mut Self, _: &mut Context<Self>| {
@@ -608,6 +682,7 @@ impl Render for AlertDialog {
             .gap_3()
             .child(
                 div()
+                    .debug_selector(|| "alert-dialog-title".into())
                     .flex_none()
                     .text_base()
                     .line_height(rems(TITLE_LINE_HEIGHT))

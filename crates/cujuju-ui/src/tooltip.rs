@@ -39,7 +39,7 @@ const MAX_WIDTH: f32 = 300.;
 const ANCHOR_GAP: f32 = 4.;
 
 pub type Entries = Vec<(SharedString, SharedString)>;
-type Extra = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+type Extra = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
 
 /// Wraps the builder given to GPUI's `.tooltip(..)` so that a dialog opening later covers it.
 /// GPUI paints tooltips above everything and leaves them there until the pointer moves.
@@ -413,9 +413,12 @@ impl KvTooltip {
         self
     }
 
-    /// Adds content below the rows.
-    pub fn extra(mut self, extra: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
-        self.extra = Some(Rc::new(extra));
+    /// Adds content below the rows. Without rows, `None` keeps the panel closed.
+    pub fn extra<E: Into<Option<AnyElement>>>(
+        mut self,
+        extra: impl Fn(&mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        self.extra = Some(Rc::new(move |window, cx| extra(window, cx).into()));
         self
     }
 
@@ -543,7 +546,10 @@ impl RenderOnce for KvTooltip {
             .filter(|text| !text.trim().is_empty())
             .unwrap_or_else(|| describe_entries(&entries));
         let describe = self.config.describe && !description.is_empty();
-        let has_extra = self.extra.is_some();
+        let visible = state.read(cx).intent.visible();
+        let extra = self.extra.filter(|_| visible);
+        let extra = extra.and_then(|extra| extra(window, cx));
+        let has_extra = extra.is_some();
         let requested = match (self.anchor, self.placement) {
             (Some(anchor), _) => Some(Some(anchor)),
             (None, TooltipPlacement::Cursor) => None,
@@ -591,7 +597,6 @@ impl RenderOnce for KvTooltip {
                 Some(frozen) if config.freeze => &frozen.entries,
                 _ => &entries,
             };
-            let extra = self.extra.as_ref().map(|extra| extra(window, cx));
             let interactive = config.rules.interactive;
             let content = panel(rows, extra)
                 .id("panel")

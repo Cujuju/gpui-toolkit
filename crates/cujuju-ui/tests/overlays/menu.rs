@@ -642,3 +642,21 @@ fn a_menu_opened_over_a_dialog_works_by_keyboard(cx: &mut TestAppContext) {
     cx.press("enter");
     assert!(!dialog.read_with(cx, |dialog, _| dialog.is_open()));
 }
+
+#[gpui::test]
+fn filtering_out_a_row_closes_its_submenu(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let (menu, _, cx) = page(cx);
+    let older = Submenu::new("Older", [item(&log, "Three").into()]);
+    let rows = [older.into(), item(&log, "Newer").into()];
+    let options = ContextMenuOptions::new([Submenu::new("Recent", rows).searchable().into()]);
+    open_at(&menu, 100., 100., options, cx);
+    cx.hover("menu-Recent");
+    cx.hover("menu-Older");
+    assert!(cx.shows("menu-Three"));
+    cx.simulate_input("new");
+    assert!(!cx.shows("menu-Older") && !cx.shows("menu-Three"));
+    // The submenu does not come back with its row.
+    cx.press("backspace backspace backspace");
+    assert!(cx.shows("menu-Older") && !cx.shows("menu-Three"));
+}

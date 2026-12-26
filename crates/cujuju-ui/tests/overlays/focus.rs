@@ -213,3 +213,122 @@ fn focus_skips_a_popover_that_stays_hidden(cx: &mut TestAppContext) {
         assert!(!stage.asks(cx) && cx.has_focus(&page), "{closes}");
     }
 }
+
+/// Two popovers, one opened from the other's field, and a dialog opened from the second.
+#[gpui::test]
+fn focus_returns_through_popovers_hidden_in_any_order(cx: &mut TestAppContext) {
+    let orders: [&[usize]; 5] = [&[0], &[1], &[0, 1], &[1, 0], &[]];
+    for first in [0, 1] {
+        for returning in orders {
+            let mut cx = cx.new_app();
+            let hidden = Rc::new([Cell::new(false), Cell::new(false)]);
+            let hide = hidden.clone();
+            let ((stage, page, fields), _, cx) = host(
+                &mut cx,
+                |window, cx| {
+                    let fields = [cx.focus_handle(), cx.focus_handle()];
+                    (Stage::new(&[1, 1], window, cx), cx.focus_handle(), fields)
+                },
+                move |(stage, page, fields), _, _| {
+                    let part = |i: usize| {
+                        let state = &stage.chains[i][0];
+                        let field = div().size(px(40.)).track_focus(&fields[i]);
+                        div()
+                            .when(hide[i].get(), |part| part.hidden())
+                            .child(popover_anchor(state, div().size(px(15.))))
+                            .child(anchored_popover(state, field))
+                    };
+                    div()
+                        .size_full()
+                        .track_focus(page)
+                        .child(part(0))
+                        .child(part(1))
+                        .child(stage.dialog.clone())
+                },
+            );
+            cx.move_focus(&page);
+            for (chain, field) in stage.chains.iter().zip(&fields) {
+                cx.update(|window, cx| chain[0].update(cx, |state, cx| state.open(window, cx)));
+                cx.run_until_parked();
+                cx.move_focus(field);
+            }
+            stage.ask(cx);
+            cx.run_until_parked();
+            for i in [first, 1 - first] {
+                hidden[i].set(true);
+                cx.redraw();
+            }
+            for i in returning {
+                hidden[*i].set(false);
+                cx.redraw();
+            }
+            cx.press("escape");
+            let expected = returning.iter().max().map_or(&page, |i| &fields[*i]);
+            assert!(cx.has_focus(expected), "{first} first, then {returning:?}");
+        }
+    }
+}
+
+/// Clips a popover that holds focus. In the same update another field takes focus, if there is one,
+/// which is first drawn a frame later.
+#[gpui::test]
+fn a_new_field_keeps_focus_when_a_popover_is_hidden_with_it(cx: &mut TestAppContext) {
+    for drawn in [true, false] {
+        let mut cx = cx.new_app();
+        let step = Rc::new(Cell::new(0));
+        let at_step = step.clone();
+        let ((state, trigger, inside, field), page, cx) = host(
+            &mut cx,
+            |window, cx| {
+                let state = cx.new(|cx| PopoverState::new(window, cx));
+                (
+                    state,
+                    cx.focus_handle(),
+                    cx.focus_handle(),
+                    cx.focus_handle(),
+                )
+            },
+            move |(state, trigger, inside, field), window, _| {
+                if at_step.get() == 1 {
+                    let next = at_step.clone();
+                    window.on_next_frame(move |window, _| {
+                        next.set(2);
+                        window.refresh();
+                    });
+                }
+                let anchor = popover_anchor(state, div().size(px(20.)));
+                let panel = div().size(px(40.)).track_focus(inside);
+                div()
+                    .size_full()
+                    .child(place(20., 20., 20., 20.).track_focus(trigger))
+                    .child(
+                        div()
+                            .when(at_step.get() > 0, |part| part.hidden())
+                            .child(anchor)
+                            .child(anchored_popover(state, panel)),
+                    )
+                    .when(drawn && at_step.get() == 2, |page| {
+                        page.child(place(200., 20., 20., 20.).track_focus(field))
+                    })
+            },
+        );
+        cx.move_focus(&trigger);
+        cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
+        cx.run_until_parked();
+        cx.move_focus(&inside);
+        cx.update(|window, cx| {
+            step.set(1);
+            page.update(cx, |_, cx| cx.notify());
+            window.focus(&field, cx);
+        });
+        cx.run_until_parked();
+        for _ in 0..3 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+        assert!(
+            cx.has_focus(if drawn { &field } else { &trigger }),
+            "{drawn}"
+        );
+    }
+}

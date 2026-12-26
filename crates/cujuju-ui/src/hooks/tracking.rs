@@ -1,5 +1,5 @@
 use super::{DragEnd, DragReason, PointerDrag, escape_pressed};
-use crate::layer::{Page, mark_page, overlay_probe};
+use crate::layer::{ModalOpened, Page, mark_page, modal_open, overlay_probe};
 use gpui::{
     App, Context, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, Pixels, Point, Styled, TouchDragEvent, TouchPhase, Window, canvas,
@@ -36,6 +36,14 @@ pub fn observe_drag<T: DragTarget>(window: &mut Window, cx: &mut Context<T>) {
     cx.observe_window_activation(window, |s, w, cx| {
         if !w.is_window_active() {
             s.cancel(DragReason::Blur, w, cx);
+            cx.notify();
+        }
+    })
+    .detach();
+    // A dialog keeps the release of a touch from the page beneath it.
+    cx.observe_global_in::<ModalOpened>(window, |s, w, cx| {
+        if s.drag().active() && modal_open(w, cx) {
+            s.cancel(DragReason::LostCapture, w, cx);
             cx.notify();
         }
     })

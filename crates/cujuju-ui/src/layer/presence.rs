@@ -89,6 +89,33 @@ impl Record {
         (!self.is_hint() || self.holds_focus.get()) && !focus.is_rendered(window)
     }
 
+    /// Whether focus went, since this was last drawn, to something that no frame has shown.
+    fn is_ahead(&self, focus: &FocusHandle, window: &Window) -> bool {
+        let last = self
+            .last_focus
+            .borrow()
+            .as_ref()
+            .and_then(|last| last.upgrade());
+        last.as_ref() != Some(focus) && !focus.is_rendered(window) && !self.holds(focus, window)
+    }
+
+    /// Gives surfaces that would have returned focus through this hidden one its new target.
+    fn pass_on_return(&self) {
+        let released = self.released.borrow();
+        for redirected in released.iter().flat_map(|released| &released.redirected) {
+            if let Some(newer) = redirected.record.upgrade()
+                && newer.session.get() == redirected.session
+                && newer.order > self.order
+            {
+                newer
+                    .return_focus
+                    .borrow_mut()
+                    .clone_from(&self.return_focus.borrow());
+                newer.pass_on_return();
+            }
+        }
+    }
+
     /// Makes newer surfaces return focus to where this hidden one would. Returns what it changed.
     fn redirect_newer(&self, open: &[Rc<Record>], window: &Window) -> Vec<Redirected> {
         let mut redirected = Vec::new();
@@ -136,6 +163,19 @@ pub(super) fn release_focus(window: &mut Window, cx: &mut App) {
     hidden.retain(|record| record.holds_back_focus());
     if hidden.is_empty() {
         return;
+    }
+    // A field that has just taken focus may first be drawn in the next frame.
+    let ahead = window
+        .focused(cx)
+        .is_some_and(|focus| hidden.iter().all(|record| record.is_ahead(&focus, window)));
+    if ahead && hidden.iter().any(|record| !record.waited.replace(true)) {
+        // These callbacks run before a frame is drawn, so the second one follows the next frame.
+        window.on_next_frame(|window, _| window.on_next_frame(release_focus));
+        window.refresh();
+        return;
+    }
+    for record in &hidden {
+        record.waited.set(false);
     }
     let mut held = Vec::new();
     // Newest first: focus in a nested surface returns to the one around it, then to the page.
@@ -216,6 +256,8 @@ fn finish_return(window: &mut Window, cx: &mut App) {
             let mut target = newer.return_focus.borrow_mut();
             if !target.is_above(&record) && !redirected.target.is_lost(window) {
                 *target = redirected.target;
+                drop(target);
+                newer.pass_on_return();
             }
         }
         let held = released.held.and_then(|focus| focus.upgrade());
@@ -281,6 +323,7 @@ impl Layer {
         let focused = window.focused(cx);
         let inside = focused.is_some_and(|focus| self.record.holds(&focus, window));
         self.record.holds_focus.set(inside);
+        *self.record.last_focus.borrow_mut() = window.focused(cx).map(|focus| focus.downgrade());
         self.record.drawn.set(true);
         self.record.placement.suspended.set(false);
         match self.record.stage.get() {

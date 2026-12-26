@@ -176,16 +176,17 @@ fn check_reuse(window: &Window, cx: &mut App) {
     window.defer(cx, move |window, cx| {
         let layers = cx.global_mut::<Layers>();
         layers.rounds.checks.retain(|window| *window != id);
-        let (mut open, mut reused) = (0, false);
+        let (mut open, mut reused, mut waits) = (0, false, false);
         for (_, record) in layers.all_in(id) {
             let declared = record.placement.declared_now.replace(false);
             if record.drawn.get() || record.placement.suspended.get() {
                 open += 1;
                 reused |= !declared;
+                waits |= !declared && record.placement.suspended.get();
             }
         }
-        // A single surface has no other to be ordered against.
-        if reused && open > 1 {
+        // A single one has no other to be ordered against, but may have room now.
+        if waits || (reused && open > 1) {
             window.refresh();
         }
     });
