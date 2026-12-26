@@ -2,7 +2,7 @@ use super::*;
 use crate::hooks::floating_bounds;
 use gpui::{
     AnyWindowHandle, Div, Entity, Hitbox, HitboxBehavior, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Size, WeakEntity, WindowId, canvas, div, px, size,
+    MouseUpEvent, Pixels, Size, Subscription, WeakEntity, WindowId, canvas, div, px, size,
 };
 
 pub(super) const GAP: f32 = 8.;
@@ -29,6 +29,7 @@ pub(super) struct Mount {
     /// Held by the painted listeners, so GPUI releases it once a frame leaves the center out.
     painted: WeakEntity<()>,
     pointer: Pointer,
+    _visible: Subscription,
 }
 
 /// Whether the pointer is in a window. GPUI keeps its last position after it leaves, so a later
@@ -77,6 +78,9 @@ impl NoticeCenter {
     }
 
     fn leave(&mut self, window: WindowId, cx: &mut Context<Self>) {
+        if let Some(m) = self.mounts.get_mut(&window) {
+            m.pointer.inside = false;
+        }
         let before = self.hovered.len();
         self.hovered.retain(|(_, w, _)| w.window_id() != window);
         if self.hovered.len() != before {
@@ -86,7 +90,8 @@ impl NoticeCenter {
 
     /// Forgets the window once its painted listeners go. An inline center then waits for a
     /// move or hover report. A new popup trusts the pointer position it starts with.
-    fn mount(&mut self, id: WindowId, native: bool, cx: &mut Context<Self>) -> Entity<()> {
+    fn mount(&mut self, native: bool, w: &mut Window, cx: &mut Context<Self>) -> Entity<()> {
+        let id = w.window_handle().window_id();
         if let Some(painted) = self.mounts.get(&id).and_then(|m| m.painted.upgrade()) {
             return painted;
         }
@@ -102,7 +107,16 @@ impl NoticeCenter {
             }
         })
         .detach();
+        // A popup can be painted before it is shown, so read the pointer again then.
+        let visible = cx.observe_window_visibility(w, move |s, _, w, cx| {
+            if w.is_visible() {
+                cx.notify();
+            } else {
+                s.leave(id, cx);
+            }
+        });
         let mount = Mount {
+            _visible: visible,
             painted: painted.downgrade(),
             pointer: Pointer {
                 inside: native,
@@ -114,7 +128,7 @@ impl NoticeCenter {
     }
 
     fn pointer_over(&mut self, w: &Window, cx: &App) -> bool {
-        if cx.has_active_drag() {
+        if cx.has_active_drag() || !w.is_visible() {
             return false;
         }
         self.mounts
@@ -134,7 +148,7 @@ impl NoticeCenter {
             |_, _, _| (),
             move |_, _, w, cx| {
                 let id = w.window_handle().window_id();
-                let Ok(painted) = weak.update(cx, |s, cx| s.mount(id, native, cx)) else {
+                let Ok(painted) = weak.update(cx, |s, cx| s.mount(native, w, cx)) else {
                     return;
                 };
                 let center = weak.clone();
@@ -172,9 +186,6 @@ impl NoticeCenter {
                 w.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
                     if phase.capture() {
                         weak.update(cx, |s, cx| {
-                            if let Some(m) = s.mounts.get_mut(&id) {
-                                m.pointer.inside = false;
-                            }
                             s.leave(id, cx);
                         })
                         .ok();

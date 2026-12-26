@@ -1,7 +1,7 @@
 use super::*;
 use gpui::{
     Entity, FileDropEvent, Modifiers, MouseExitEvent, Pixels, Point, TestAppContext,
-    VisualTestContext, canvas, div, point, px,
+    VisualTestContext, WindowVisibility, canvas, div, point, px,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -711,6 +711,49 @@ fn a_file_dropped_on_a_card_pauses_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!paused(cx));
     cx.simulate_event(FileDropEvent::Submit { position: card });
+    cx.run_until_parked();
+    assert!(paused(cx));
+}
+
+#[gpui::test]
+fn hiding_the_hovered_window_resumes(cx: &mut TestAppContext) {
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let card = hover_card(&center, cx);
+    let paused = |cx: &mut VisualTestContext| center.read_with(cx, |s, _| s.queue.paused());
+    for visibility in [WindowVisibility::Hidden, WindowVisibility::Visible] {
+        cx.simulate_visibility_change(visibility);
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        assert!(!paused(cx), "the pointer may have left: {visibility:?}");
+    }
+    cx.simulate_mouse_move(card, None, Modifiers::none());
+    assert!(paused(cx));
+}
+
+#[gpui::test]
+fn a_popup_reads_the_pointer_once_it_is_shown(cx: &mut TestAppContext) {
+    let center = cx.new(NoticeCenter::new);
+    center.update(cx, |s, cx| {
+        cx.set_reduce_motion(true);
+        s.native = Some(Default::default());
+        _ = s.show(input(), cx);
+    });
+    cx.run_until_parked();
+    let popup = cx.read(|cx| cx.windows()[0]);
+    let cx = &mut VisualTestContext::from_window(popup, cx);
+    let card = cx.debug_bounds("card-1").unwrap().center();
+    cx.simulate_mouse_move(card, None, Modifiers::none());
+    cx.simulate_visibility_change(WindowVisibility::Hidden);
+    // macOS and X11 popups are first painted while hidden, so paint this one as if new.
+    center.update(cx, |s, cx| {
+        s.mounts.clear();
+        s.hovered.clear();
+        s.refresh(cx);
+    });
+    cx.run_until_parked();
+    let paused = |cx: &mut VisualTestContext| center.read_with(cx, |s, _| s.queue.paused());
+    assert!(!paused(cx));
+    cx.simulate_visibility_change(WindowVisibility::Visible);
     cx.run_until_parked();
     assert!(paused(cx));
 }
