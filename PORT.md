@@ -95,7 +95,10 @@ Call `track_activation_keys` while the app starts, and wrap each window's root i
 `drag_click_guard` there also notes when the window is left, for dialogs created later. Detached
 dock panels do both themselves. Without these, or after the window was left, a dialog cannot know whether a key is still down. It then relies on the
 platform to mark repeats. X11 does not, and a page binding for the key would run first, so in those
-two cases the dialog ignores the key once, until it sees a release. A run of the Surfaces page of
+two cases the dialog ignores the key once, until it sees a release. If the key went down before the
+app started and nothing has cast doubt on it, those two cases have no sign of it, so its first repeat
+acts. Elsewhere the platform's mark stops it. A dialog reads that mark in a key listener, so capture
+listeners around it see Enter and Space first and can stop them. A run of the Surfaces page of
 `0a9c5a3` on Debian X11 (`Xvfb`, openbox) held each key while a dialog closed and reopened. More than
 50 repeats on either button did nothing, the next press acted once, and no first press was lost. X11
 with a page binding, and Wayland, were not run. GPUI 0.3.0 sends no touch events on

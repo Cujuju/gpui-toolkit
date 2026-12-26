@@ -141,7 +141,8 @@ fn is_system_shortcut(keystroke: &Keystroke) -> bool {
 ///
 /// While it is in front, key bindings, `on_key_down`, `on_key_up` and pointer listeners of the
 /// page do not run. GPUI has no way to hold back capture listeners, such as `capture_key_down`
-/// on the root view or `Window::on_mouse_event`. Those must check `is_shown` themselves.
+/// on the root view or `Window::on_mouse_event`. Those must check `is_shown` themselves. They see
+/// Enter and Space before the buttons do, so stopping those keys there keeps a button from acting.
 pub struct AlertDialog {
     layer: Layer,
     options: AlertDialogOptions,
@@ -502,8 +503,8 @@ impl AlertDialog {
             _ => {
                 if let Some(button) = target {
                     let press = current_press(cx);
-                    let asks = press == KeyPress::Unsure && marks_repeats(cx);
-                    // A binding would run before the listener, so such a press does nothing.
+                    let asks = press != KeyPress::Repeat && marks_repeats(cx);
+                    // A binding would run before the listener, so only what was seen counts.
                     if asks && !is_bound(event, window, cx) {
                         this.update(cx, |dialog, _| dialog.unsure = Some(button));
                         return;

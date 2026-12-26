@@ -1,5 +1,5 @@
 //! Space held as a modifier for a drag, tracked per window.
-use crate::layer::release_key;
+use crate::layer::{modal_open, release_key};
 use gpui::{App, AppContext, Context, Entity, InteractiveElement, Subscription, Window, WindowId};
 use std::collections::HashMap;
 
@@ -27,7 +27,9 @@ impl gpui::Global for HeldSpace {}
 pub fn track_held_space<E: InteractiveElement>(root: E) -> E {
     root.capture_key_down(|event, window, cx| {
         let stroke = &event.keystroke;
-        if stroke.key == SPACE && !event.is_held && !stroke.modifiers.modified() {
+        let is_new = stroke.key == SPACE && !event.is_held && !stroke.modifiers.modified();
+        // Space in a dialog presses its button.
+        if is_new && !modal_open(window, cx) {
             press(window, cx);
         }
     })

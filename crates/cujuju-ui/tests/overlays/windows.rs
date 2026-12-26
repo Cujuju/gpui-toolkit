@@ -136,6 +136,36 @@ fn a_key_held_since_the_window_was_left_does_not_act_in_a_new_dialog(cx: &mut Te
     }
 }
 
+/// The key went down before the app started, so no release or window change tells of it.
+#[gpui::test]
+fn a_key_held_since_before_the_app_started_does_not_act(cx: &mut TestAppContext) {
+    for key in ["enter", "space"] {
+        for (on_confirm, is_guarded) in [(true, true), (true, false), (false, true), (false, false)]
+        {
+            for is_held in [true, false] {
+                let case = format!("{key} {on_confirm} {is_guarded} {is_held}");
+                let mut cx = cx.new_app();
+                track(None, &mut cx);
+                let (lazy, cx) = Lazy::new(is_guarded, &mut cx);
+                let log = Log::default();
+                lazy.ask(&log, cx);
+                if on_confirm {
+                    cx.press("tab");
+                }
+                key_down(key, is_held, cx);
+                if is_held {
+                    key_down(key, true, cx);
+                    assert!(cx.shows(CONFIRM) && taken(&log).is_empty(), "{case}");
+                    key_up(key, cx);
+                    cx.press(key);
+                }
+                assert!(!cx.shows(CONFIRM), "{case}");
+                assert_eq!(taken(&log).len(), usize::from(on_confirm), "{case}");
+            }
+        }
+    }
+}
+
 /// The window was watched from its start, so nothing can have been missed.
 #[gpui::test]
 fn the_first_press_in_a_new_dialog_acts_despite_a_page_binding(cx: &mut TestAppContext) {

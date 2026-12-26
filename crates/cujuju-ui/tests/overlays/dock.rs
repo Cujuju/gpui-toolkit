@@ -150,6 +150,16 @@ fn the_space_that_answers_a_dialog_leaves_no_pan(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_space_that_answers_a_dialog_does_not_pan_while_down(cx: &mut TestAppContext) {
+    let (page, cx) = page(cx);
+    open_dialog(&page, cx);
+    key_down("space", cx);
+    assert!(!dialog_is_open(&page, cx));
+    cx.hover(BUTTON);
+    assert_eq!(pan(&page, cx), 0.);
+}
+
+#[gpui::test]
 fn space_held_across_a_popover_leaves_no_pan(cx: &mut TestAppContext) {
     let (page, cx) = page(cx);
     let toggle = |cx: &mut VisualTestContext| {

@@ -13,9 +13,10 @@ pub enum KeyPress {
 impl KeyPress {
     /// `is_held` is what the platform says, or `None` where it does not mark repeats. An unsure
     /// press then counts as a repeat, since ignoring a key is safer than confirming with it.
+    /// A new one can be a repeat too, if the key went down before this app saw any.
     pub fn is_repeat(self, is_held: Option<bool>) -> bool {
         match self {
-            Self::New => false,
+            Self::New => is_held.unwrap_or(false),
             Self::Repeat => true,
             Self::Unsure => is_held.unwrap_or(true),
         }
@@ -91,6 +92,16 @@ mod tests {
         assert_eq!(keys.press("enter", true), KeyPress::Unsure);
         keys.release("enter");
         assert_eq!(keys.press("enter", true), KeyPress::New);
+    }
+
+    #[test]
+    fn the_first_press_seen_can_be_a_marked_repeat() {
+        let mut keys = HeldKeys::default();
+        let press = keys.press("enter", true);
+        assert_eq!(press, KeyPress::New);
+        assert!(press.is_repeat(Some(true)));
+        assert!(!press.is_repeat(Some(false)) && !press.is_repeat(None));
+        assert!(keys.press("enter", true).is_repeat(Some(true)));
     }
 
     /// X11 reports every repeat as a new press.
