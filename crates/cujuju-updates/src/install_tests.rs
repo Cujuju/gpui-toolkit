@@ -80,7 +80,7 @@ fn only_a_file_is_replaced_as_the_app_image() {
     let refused = |launches: usize| {
         for result in [
             install_target(&linux, "App").map(drop),
-            apply(&update, None, PID, &launcher),
+            apply(&update, dir.path(), None, PID, &launcher),
         ] {
             assert!(result.unwrap_err().to_string().contains("not an AppImage"));
         }
@@ -189,11 +189,11 @@ fn os(args: &[&str]) -> Vec<OsString> {
 
 #[test]
 fn installers_run_silently_and_forward_flags_only_when_relaunching() {
-    let (_dir, update) = installer(b"installer");
+    let (dir, update) = installer(b"installer");
     let launcher = FakeLauncher::default();
     let flags = os(&["--user-data-dir=C:\\User profile"]);
-    apply(&update, Some(&flags), PID, &launcher).unwrap();
-    apply(&update, None, PID, &launcher).unwrap();
+    apply(&update, dir.path(), Some(&flags), PID, &launcher).unwrap();
+    apply(&update, dir.path(), None, PID, &launcher).unwrap();
     let path = update.rebuilt.path.clone();
     let relaunch = [
         "--updated",
@@ -212,12 +212,12 @@ fn installers_run_silently_and_forward_flags_only_when_relaunching() {
 
 #[test]
 fn a_per_machine_installer_retries_with_elevation() {
-    let (_dir, update) = installer(b"installer");
+    let (dir, update) = installer(b"installer");
     let launcher = FakeLauncher {
         fail_start: Some(ELEVATION_REQUIRED),
         ..Default::default()
     };
-    apply(&update, None, PID, &launcher).unwrap();
+    apply(&update, dir.path(), None, PID, &launcher).unwrap();
     let args = os(&["--updated", "/S"]);
     let path = update.rebuilt.path.clone();
     let expected = [(false, path.clone(), args.clone()), (true, path, args)];
@@ -228,7 +228,7 @@ fn a_per_machine_installer_retries_with_elevation() {
 fn failed_and_declined_launches_are_reported() {
     const NOT_FOUND: i32 = 2;
     const DECLINED: i32 = 1223;
-    let (_dir, update) = installer(b"installer");
+    let (dir, update) = installer(b"installer");
     let cases = [
         (NOT_FOUND, None, NOT_FOUND, 1),
         (ELEVATION_REQUIRED, Some(DECLINED), DECLINED, 2),
@@ -239,7 +239,7 @@ fn failed_and_declined_launches_are_reported() {
             fail_elevated: elevated,
             ..Default::default()
         };
-        let Err(Error::Io(error)) = apply(&update, None, PID, &launcher) else {
+        let Err(Error::Io(error)) = apply(&update, dir.path(), None, PID, &launcher) else {
             panic!("the launch must fail");
         };
         assert_eq!(error.raw_os_error(), Some(expected));
@@ -249,13 +249,13 @@ fn failed_and_declined_launches_are_reported() {
 
 #[test]
 fn installers_are_rechecked_before_each_launch() {
-    let (_dir, update) = installer(b"installer");
+    let (dir, update) = installer(b"installer");
     let launcher = FakeLauncher {
         fail_start: Some(ELEVATION_REQUIRED),
         tamper: Some(update.rebuilt.path.clone()),
         ..Default::default()
     };
-    let error = apply(&update, None, PID, &launcher).unwrap_err();
+    let error = apply(&update, dir.path(), None, PID, &launcher).unwrap_err();
     assert!(error.to_string().contains("signed index"));
     assert_eq!(launcher.count(), 1, "no elevated launch");
 }
@@ -277,10 +277,10 @@ fn changed_truncated_missing_and_replaced_installers_never_start() {
         },
     ];
     for change in changes {
-        let (_dir, update) = installer(&vec![0; BEYOND_ONE_BUFFER]);
+        let (dir, update) = installer(&vec![0; BEYOND_ONE_BUFFER]);
         change(&update.rebuilt.path);
         let launcher = FakeLauncher::default();
-        apply(&update, None, PID, &launcher).unwrap_err();
+        apply(&update, dir.path(), None, PID, &launcher).unwrap_err();
         assert_eq!(launcher.count(), 0);
     }
 }
@@ -402,12 +402,12 @@ fn an_app_changed_since_launch_is_never_replaced() {
             let (_dir, rebuilt) = bundle("1.2.3");
             let update = StagedUpdate { rebuilt, target };
             let launcher = FakeLauncher::default();
-            apply(&update, None, PID, &launcher).unwrap();
+            apply(&update, dir.path(), None, PID, &launcher).unwrap();
             if !in_place {
                 fs::remove_dir_all(&installed).unwrap();
             }
             write_bundle(&installed, &text);
-            let error = apply(&update, None, PID, &launcher).unwrap_err();
+            let error = apply(&update, dir.path(), None, PID, &launcher).unwrap_err();
             assert!(error.to_string().contains("changed while"), "{error}");
             assert_eq!(launcher.count(), 1);
         }
@@ -446,14 +446,14 @@ fn a_bundle_that_cannot_start_or_replace_the_app_is_refused() {
     let update = staged().unwrap();
     let launcher = FakeLauncher::default();
     fs::remove_file(&exe).unwrap();
-    let error = apply(&update, None, PID, &launcher).unwrap_err();
+    let error = apply(&update, installed_dir.path(), None, PID, &launcher).unwrap_err();
     assert!(
         error.to_string().contains("not this app's bundle"),
         "{error}"
     );
     fs::remove_dir_all(&installed.path).unwrap();
     fs::create_dir(installed_dir.path().join("App.app")).unwrap();
-    apply(&update, None, PID, &launcher).unwrap_err();
+    apply(&update, installed_dir.path(), None, PID, &launcher).unwrap_err();
     assert_eq!(launcher.count(), 0);
 
     let executable = rebuilt.path.join("Contents/MacOS/App");
@@ -539,9 +539,9 @@ fn an_app_image_that_lost_its_permission_never_replaces_the_app() {
     let rebuilt = RebuiltUpdate { path, entries };
     let update = stage(&target, rebuilt, "1.2.3", Path::new("/app")).unwrap();
     let launcher = FakeLauncher::default();
-    apply(&update, None, PID, &launcher).unwrap();
+    apply(&update, dir.path(), None, PID, &launcher).unwrap();
     set_mode(&update.rebuilt.path, 0o644).unwrap();
-    apply(&update, None, PID, &launcher).unwrap_err();
+    apply(&update, dir.path(), None, PID, &launcher).unwrap_err();
     assert_eq!(launcher.count(), 1);
 }
 
@@ -567,15 +567,15 @@ fn changed_bundle_entries_prevent_the_swap() {
     ];
     for change in changes {
         let (_dir, rebuilt) = bundle("1.2.3");
-        let (_installed, installed) = bundle("1.0.0");
+        let (installed_dir, installed) = bundle("1.0.0");
         let update = StagedUpdate {
             rebuilt,
             target: mac_target(installed.path),
         };
         let launcher = FakeLauncher::default();
-        apply(&update, None, PID, &launcher).unwrap();
+        apply(&update, installed_dir.path(), None, PID, &launcher).unwrap();
         change(&update.rebuilt.path.join("Contents"));
-        let error = apply(&update, None, PID, &launcher).unwrap_err();
+        let error = apply(&update, installed_dir.path(), None, PID, &launcher).unwrap_err();
         assert!(!error.to_string().is_empty());
         assert_eq!(launcher.count(), 1, "only the unchanged bundle starts");
     }
@@ -593,7 +593,8 @@ fn swaps_pass_paths_as_arguments_not_shell_text() {
     };
     let launcher = FakeLauncher::default();
     let flags = os(&["--user-data-dir=/tmp/Owner's profile"]);
-    apply(&update, Some(&flags), PID, &launcher).unwrap();
+    let record_dir = tempfile::tempdir().unwrap();
+    apply(&update, record_dir.path(), Some(&flags), PID, &launcher).unwrap();
     let launches = launcher.launches.lock().unwrap();
     let (_, program, args) = &launches[0];
     assert_eq!(program, Path::new("/bin/sh"));
@@ -606,10 +607,16 @@ fn swaps_pass_paths_as_arguments_not_shell_text() {
     let contents = app.verified_contents().unwrap();
     let executable = "Contents/MacOS/App";
     let expected = [
-        "/bin/sh", "42", target, staged, "darwin", executable, &inode, &contents, "relaunch",
+        "/bin/sh", "42", target, staged, "darwin", executable, &inode, &contents,
     ];
-    assert_eq!(args[2..11], os(&expected));
-    assert_eq!(args[11..], flags);
+    assert_eq!(args[2..10], os(&expected));
+    let aside = args[10].to_string_lossy();
+    assert!(aside.starts_with(&format!("{target}.old.")), "{aside}");
+    let record = record_dir.path().join(SWAP_RECORD_NAME);
+    assert_eq!(args[11], OsString::from(&record));
+    assert!(record.is_file());
+    assert_eq!(args[12], OsString::from("relaunch"));
+    assert_eq!(args[13..], flags);
     #[cfg(unix)]
     {
         let stdin = launcher.stdin.lock().unwrap();

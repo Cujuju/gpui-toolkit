@@ -465,7 +465,13 @@ impl Updater {
             }
         };
         let flags = relaunch.then_some(options.relaunch_args.as_slice());
-        if let Err(error) = apply(&staged, flags, std::process::id(), &*options.launcher) {
+        if let Err(error) = apply(
+            &staged,
+            &options.dir,
+            flags,
+            std::process::id(),
+            &*options.launcher,
+        ) {
             let message = format!("The update couldn't start: {}", error.first_line());
             self.state().set(UpdateStatus::Error { message });
         }

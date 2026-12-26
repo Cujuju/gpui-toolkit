@@ -140,7 +140,8 @@ Other platforms and physical IME testing remain in [phase 8](https://github.com/
 - [x] `electron-updates` — automatic and manual downloads, scheduled checks after sleep, channel switches mid-operation, two staging slots, a ready update kept through failed refreshes and one-line errors. [Updater](crates/cujuju-updates/src/updater.rs), [schedule](crates/cujuju-updates/src/schedule.rs) and [lifecycle tests](crates/cujuju-updates/src/updater_tests.rs)
 - [x] `electron-updates` — staged contents rechecked before each launch, elevated retry on Windows, refusal of translocated, unbundled and unwritable installs, swaps that replace only the app that was running, rollback and relaunch. Bundle versions, executables and identifiers come from the top-level XML or binary plist entries. [Install](crates/cujuju-updates/src/install.rs), [identity](crates/cujuju-updates/src/installed.rs), [swap](crates/cujuju-updates/src/swap.rs), [install tests](crates/cujuju-updates/src/install_tests.rs) and [swap tests](crates/cujuju-updates/src/swap_tests.rs)
 - [x] `electron-updates` — key generation, signing, per-OS nightly uploads with the manifest last, retry that skips identical files, uploads that never replace a file even when publishers overlap, one command per output folder, refusal of files repackaged after signing, refused drafts, promotion only after checking the published manifests and indexes as an app would, and dry runs. [Release tool](crates/cujuju-updates/src/release/mod.rs) and [release tests](crates/cujuju-updates/src/release/tests.rs)
-- [ ] `electron-updates` — a real UAC prompt, NSIS and AppImage updates, Developer ID and notarized Gatekeeper acceptance, and OS-triggered App Translocation.
+- [x] `electron-updates` — packaged Linux Type 2 AppImage update and relaunch, atomic exchange where supported, and journaled recovery from interrupted Unix swaps. [Swap](crates/cujuju-updates/src/swap.rs), [recovery](crates/cujuju-updates/src/recovery.rs) and [recovery tests](crates/cujuju-updates/src/recovery_tests.rs)
+- [ ] `electron-updates` — a real UAC prompt, NSIS updates, Developer ID and notarized Gatekeeper acceptance, and OS-triggered App Translocation.
 - [x] `electron-demo-screenshots` — seeded scenes, one launch or one per scheme, readiness and exit reasons, layout settling, growth, restored viewport and cleanup after failure. [Capture](crates/cujuju-capture/src/capture.rs), [stage](crates/cujuju-capture/src/stage.rs) and [pixel tests](crates/cujuju-capture/src/capture_tests.rs)
 - [x] `electron-demo-screenshots` — release promotion from an up-to-date main, unchanged images, generated branch, reused pull request and merge fallback. [Promotion](crates/cujuju-capture/src/promote.rs) and [command tests](crates/cujuju-capture/src/promote_tests.rs)
 - [x] [Updates page](playground/src/updates.rs) and [capture command](playground/src/capture.rs) — every playground page in both themes. Tests cover recovery from a damaged download, a dry-run install and identical repeat captures.
@@ -162,11 +163,22 @@ On macOS and Linux the updater records the installed app when it is created and 
 the swap ends. An app that was replaced since then stays, even with the same identifier. So does a
 bundle whose executable or Info.plist was rewritten. If the running bundle has an identifier, the
 update must carry exactly that one, so an app that changes its identifier needs a manual install.
-Bundles without one rely on name, executable and version. The old app waits in a new `<name>.old.*`
-folder, so existing files stay untouched.
+Bundles without one rely on name, executable and version. Where supported (Linux with GNU coreutils
+`mv -T --exchange`), the swap helper atomically exchanges the staged app and target with no
+missing-app window; otherwise it sets the old app aside in a recorded `<name>.old.*` folder and
+writes `pending-swap.json` in the updater directory. `recover_interrupted_swap` restores only the
+verified recorded backup via no-overwrite rename (`RENAME_NOREPLACE` / `RENAME_EXCL`), never scans
+for arbitrary `.old.*` backups, and preserves existing targets, newer installations and user files.
+
+On Debian (x86_64, FUSE 3), disposable 2.2 MB Type 2 AppImages built with `appimagetool` updated
+from 1.0.0 to 1.0.1 over local HTTP (fetching 277 KB of delta chunks), swapped atomically and
+relaunched into a fresh FUSE mount with forwarded flags; a `SIGKILL`-interrupted two-rename swap
+was recovered via `recover_interrupted_swap` and relaunched v1.0.0 via FUSE. Real macOS `renamex_np`
+recovery verification is coordinated on macOS under [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
 
 Known limits: a process running as the user can change files between the last check and the rename or
-launch. A crash between the two renames leaves the old app in its `.old.*` folder. On Windows a
+launch. On filesystems or platforms without atomic exchange, a crash between the two renames leaves
+the old app in its recorded `.old.*` folder until `recover_interrupted_swap` runs. On Windows a
 manual reinstall that closes the app can be followed by an older staged installer. On macOS the
 helper always starts a new copy, because LaunchServices can still pick the one that just quit. An app
 that allows only one copy must check for another when it starts.
@@ -195,8 +207,8 @@ Checks rejected a modified stage, manual replacement while running, mismatched b
 version or identifier, wrong signing context and altered manifest version. Unbundled,
 unwritable and simulated `/AppTranslocation/` paths were refused. Gatekeeper rejected
 the ad hoc bundles (`spctl --assess --type exec` exited 3). Developer ID signing,
-notarized acceptance, actual OS translocation, Windows UAC and NSIS checks, and the
-Linux AppImage update remain open in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
+notarized acceptance, actual OS translocation, and Windows UAC and NSIS checks remain open in
+[#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
 
 ## [8. Verification](https://github.com/Cujuju/gpui-toolkit/issues/9)
 

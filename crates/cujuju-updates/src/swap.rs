@@ -3,12 +3,15 @@
 /// Asks the script to start the app again.
 pub(crate) const RELAUNCH: &str = "relaunch";
 
-/// The update is copied into a new folder beside the app, so a failed copy leaves the app alone. The
-/// app is then set aside there. Only the app that was running is deleted or started again.
-/// Arguments: pid, target, staged, platform, a bundle's executable, the target's inode and checksums,
-/// relaunch or empty, then flags. Standard input holds the target open, so its inode isn't reused.
-pub(crate) const SWAP_SCRIPT: &str = r#"pid=$1 target=$2 staged=$3 platform=$4 executable=$5 installed=$6 seen=$7 relaunch=$8
-shift 8
+/// The update is moved into a recorded folder beside the app, so a failed move leaves the app
+/// alone. Where supported, an atomic exchange replaces the app with no missing-app window;
+/// otherwise the app is set aside there and the record allows safe recovery after interruption.
+/// Only the app that was running is deleted or started again.
+/// Arguments: pid, target, staged, platform, a bundle's executable, the target's inode and
+/// checksums, aside folder, swap record file, relaunch or empty, then flags. Standard input holds
+/// the target open, so its inode isn't reused.
+pub(crate) const SWAP_SCRIPT: &str = r#"pid=$1 target=$2 staged=$3 platform=$4 executable=$5 installed=$6 seen=$7 aside=$8 record=$9 relaunch=${10}
+shift 10
 is_app() {
     case $platform in
     linux) [ -f "$1" ] && ! [ -L "$1" ] ;;
@@ -29,40 +32,62 @@ is_same() {
     else [ -z "$link" ] && is_app "$1"
     fi
 }
+matches_seen() {
+    is_same "$1" || return 1
+    [ -n "$link" ] || [ "$(contents "$1")" = "$seen" ]
+}
 is_free() { ! [ -e "$target" ] && ! [ -L "$target" ]; }
 restore() { is_free && mv "$old" "$target"; }
+clear_record() { [ -z "$record" ] || rm -f "$record"; }
 clean() {
     [ -z "$copied" ] || mv "$new" "$staged"
-    rmdir "$aside"
+    rm -f "$aside/pid"
+    if rmdir "$aside" 2>/dev/null; then
+        clear_record
+    fi
 }
 # Bundles can hold read-only folders. find doesn't follow links.
 discard() {
-    rm -rf "$aside" 2>/dev/null && return
-    find "$aside" -type d -exec chmod u+rwx {} \;
-    rm -rf "$aside"
+    rm -rf "$aside" 2>/dev/null || {
+        find "$aside" -type d -exec chmod u+rwx {} \;
+        rm -rf "$aside"
+    }
+    clear_record
 }
+exchange() { mv -T --exchange -- "$1" "$2" 2>/dev/null; }
 
-is_app "$target" || exit 1
+is_app "$target" || { clear_record; exit 1; }
 link=
 [ ! -L "$target" ] || link=$(readlink "$target")
-is_same "$target" || exit 1
+is_same "$target" || { clear_record; exit 1; }
 while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
-aside=$(mktemp -d "$target.old.XXXXXX") || exit 1
+mkdir -m 0700 "$aside" || { clear_record; exit 1; }
+printf '%s\n' "$$" > "$aside/pid"
 old=$aside/app new=$aside/new copied=yes
 if ! mv "$staged" "$new"; then
     copied=
     rm -rf "$new"
 fi
-if ! is_same "$target" || [ "$(contents "$target")" != "$seen" ]; then
+if ! matches_seen "$target"; then
     clean
     exit 1
 fi
 if [ -z "$copied" ]; then
     clean
+elif exchange "$new" "$target"; then
+    if matches_seen "$new"; then
+        discard
+    elif exchange "$target" "$new"; then
+        clean
+        exit 1
+    else
+        rm -f "$aside/pid"
+        exit 1
+    fi
 elif ! mv "$target" "$old"; then
     clean
     exit 1
-elif ! is_same "$old"; then
+elif ! matches_seen "$old"; then
     restore
     clean
     exit 1

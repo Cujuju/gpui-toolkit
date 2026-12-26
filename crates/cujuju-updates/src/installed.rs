@@ -149,6 +149,10 @@ impl InstalledApp {
         self.seen.path.inode
     }
 
+    pub fn link(&self) -> Option<&Path> {
+        self.seen.link.as_deref()
+    }
+
     /// For the helper to keep open after this process ends.
     pub fn hold(&self) -> Result<Option<File>> {
         #[cfg(unix)]
