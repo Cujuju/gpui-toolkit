@@ -117,7 +117,7 @@ Each case failed on 5055808 before the fix.
 Review of those fixes found four more, each reproduced by a test before its fix:
 
 - **A log hidden or removed during a pan stayed in scrolling mode.** It never saw the release. It
-  now lets go when it is painted again. Moving it to another parent keeps the pan.
+  now lets go when its window stops painting it. Moving it to another parent keeps the pan.
 - **Mouse and touch released each other.** A stray mouse move ended another log's pan. Each log
   now tracks the two separately.
 - **A notice stayed paused after the pointer left its window.** GPUI keeps the last position, so
@@ -140,7 +140,7 @@ A third review found four more:
 - **A row that captured the release kept the log in scrolling mode.** The log now listens first.
 - **A tap, or another mouse button, released a mouse held on a log.**
 - **Notices stayed paused after the notice center was removed under the pointer.** An inline
-  center that returns now waits for the pointer to move before it pauses.
+  center that returns now waits for the pointer to move, or for GPUI to report the window hovered.
 - **On Windows, a pointer that left before the first notice still paused it.** A unit test covers
   the decision. The Windows hover report itself has no automated test.
 
@@ -170,10 +170,22 @@ An eighth review found one more. It also found gaps in the fix for moved logs:
   X11 itself was not run. GPUI's position is out of date if the pointer moved in the other window,
   so the notice can pause or run wrongly until the next move.
 
-One limit remains in the log: an element painted before every log can capture these events
-first. If it hides only a tap's press, the tap's release ends the mouse's hold. If it hides a real
-release, the log stays held until a log hears a later end: a mouse move with no button pressed, or
-another pan's end. The hold also ends when the window loses focus or stops showing the log.
+A ninth review found two more:
+
+- **A scrolling log shown in two windows stalled when one was minimized.** The other window now
+  runs its frames.
+- **A file dragged across a notice left it paused.** Notices now ignore the pointer during a drag,
+  as upstream's hover events do.
+
+Two limits remain in the log:
+
+- **Wayland:** GPUI forgets that the left button is down once another button is released, so the
+  next move ends the mouse's hold. This comes from reading the source. Tracked in
+  [#49](https://github.com/Cujuju/gpui-toolkit/issues/49).
+- **Elements painted before every log** can capture these events first. If one hides only a tap's
+  press, the tap's release ends the mouse's hold. If it hides a real release, the log stays held
+  until a log hears a later end: a mouse move with no button pressed, or another pan's end. The
+  hold also ends when the window loses focus or stops showing the log.
 
 The dock audit found these:
 
