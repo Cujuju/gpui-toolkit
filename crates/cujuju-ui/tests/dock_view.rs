@@ -1171,3 +1171,15 @@ fn a_space_held_before_the_dock_mounts_is_still_let_go(cx: &mut TestAppContext) 
     let first = dock.read_with(cx, |dock, _| dock.state().order().next().map(str::to_owned));
     assert_eq!(first.as_deref(), Some("b"), "an ordinary drag reorders");
 }
+
+#[gpui::test]
+fn a_repeat_that_looks_like_a_press_keeps_space_spent(cx: &mut TestAppContext) {
+    let (host, cx) = panning(cx);
+    space_down(cx);
+    assert_eq!(drag_rail(&host, cx), px(-40.));
+    // X11 reports key repeats as new presses.
+    space_down(cx);
+    space_up(cx);
+    let clicks = host.read_with(cx, |host, _| host.outside_clicks.get());
+    assert_eq!(clicks, 0);
+}

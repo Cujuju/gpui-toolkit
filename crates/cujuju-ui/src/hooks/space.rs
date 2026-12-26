@@ -52,8 +52,9 @@ fn press(window: &mut Window, cx: &mut App) {
         .detach();
     }
     let known = change(window, cx, |hold| {
+        // X11 reports key repeats as new presses, which must not renew a spent one.
+        hold.spent &= hold.down;
         hold.down = true;
-        hold.spent = false;
     });
     if known.is_none() {
         let hold = Hold {
