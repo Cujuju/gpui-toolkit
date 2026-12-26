@@ -69,6 +69,7 @@ fn write_sources(config: &ReleaseConfig, platform: UpdatePlatform, bytes: &[u8])
 struct FakeGitHubCli {
     public_key: String,
     exists: Cell<bool>,
+    draft: Cell<bool>,
     prerelease: Cell<bool>,
     dirty: Cell<bool>,
     pushed: Cell<bool>,
@@ -85,6 +86,7 @@ impl FakeGitHubCli {
         Self {
             public_key,
             exists: Cell::new(exists),
+            draft: Cell::new(false),
             prerelease: Cell::new(true),
             dirty: Cell::new(false),
             pushed: Cell::new(true),
@@ -180,7 +182,12 @@ impl FakeGitHubCli {
             })
             .collect();
         let prerelease = self.prerelease.get();
-        let view = json!({"isPrerelease": prerelease, "tagName": tag, "assets": assets});
+        let view = json!({
+            "isDraft": self.draft.get(),
+            "isPrerelease": prerelease,
+            "tagName": tag,
+            "assets": assets,
+        });
         Ok(view.to_string())
     }
 }
@@ -201,8 +208,9 @@ impl CommandRunner for FakeGitHubCli {
             ("gh", ["release", "view", tag, ..]) => self.view(Some(tag)),
             ("gh", ["release", "create", _, ..]) => {
                 assert!(args.contains(&"--prerelease") && args.ends_with(&["--target", "abc123"]));
+                assert!(files(3).is_empty(), "gh would make a draft first");
                 self.exists.set(true);
-                self.upload(files(3), false).map(|()| String::new())
+                Ok(String::new())
             }
             ("gh", ["release", "upload", _, ..]) => {
                 let clobber = args.contains(&"--clobber");
@@ -344,7 +352,10 @@ fn a_finished_platform_keeps_its_files() {
 fn paths_that_gh_would_misread_are_never_uploaded() {
     let platform = UpdatePlatform::Win32;
     let (dir, mut config, gh) = fixture(platform, false);
-    for name in ["update-linux.json#notes", "update-[l]inux.json", "-extra"] {
+    // GitHub and gh turn repeated dots into one, which would replace the shorter name.
+    let aliases = ["App-x64..exe", "update-linux..json"];
+    let syntax = ["update-linux.json#notes", "update-[l]inux.json", "-extra"];
+    for name in aliases.into_iter().chain(syntax) {
         fs::write(config.dist.join(name), "extra").unwrap();
         config.extra_files = Box::new(move |_, _| vec![name.into()]);
         let error = message(nightly(&config, platform, &gh, false));
@@ -384,6 +395,10 @@ fn promotion_needs_a_complete_newer_nightly() {
         assert!(message(attempt(VERSION)).contains("is not newer"));
     }
     gh.stable.set(Some("v1.2.2"));
+    gh.draft.set(true);
+    assert!(message(attempt(VERSION)).contains("unpublished draft"));
+    assert!(message(nightly(&config, platform, &gh, false)).contains("unpublished draft"));
+    gh.draft.set(false);
     // A failed lookup must not read as "no stable release".
     gh.offline.set(true);
     assert!(message(attempt(VERSION)).contains("could not resolve host"));
@@ -452,7 +467,17 @@ fn unusable_sources_are_refused() {
     assert!(build(&config, UpdatePlatform::Win32).contains("GitHub renames assets"));
     config.archs[0].1.clear();
     assert!(build(&config, UpdatePlatform::Win32).contains("lists no architectures"));
-    config.archs[0].1.push("x64".into());
+    for archs in [&["x64", ""][..], &["x64", "x64"]] {
+        config.archs[0].1 = archs.iter().map(|&arch| arch.into()).collect();
+        let error = build(&config, UpdatePlatform::Win32);
+        assert!(error.contains("empty or repeated architecture"), "{error}");
+    }
+    config.archs[0].1 = vec!["x64/../arm".into()];
+    assert!(build(&config, UpdatePlatform::Win32).contains("GitHub renames assets"));
+    config.archs[0].1 = vec!["x64".into()];
+    fs::write(config.dist.join("App.exe"), "").unwrap();
+    config.update_source = Box::new(|_, _, _| "App.exe".into());
+    assert!(build(&config, UpdatePlatform::Win32).contains("is empty"));
     config.version = "1.2.3-beta".into();
     assert!(build(&config, UpdatePlatform::Win32).contains("dotted number"));
 }

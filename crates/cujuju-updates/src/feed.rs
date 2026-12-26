@@ -2,7 +2,7 @@
 use crate::{
     Error, Result,
     error::bail,
-    manifest::{UpdateFile, UpdatePlatform, parse_manifest},
+    manifest::{ASSET_UPLOADED, UpdateFile, UpdatePlatform, parse_manifest},
     signing::SignedFields,
     version::Version,
 };
@@ -92,6 +92,15 @@ struct GitHubRelease {
 struct GitHubAsset {
     name: String,
     browser_download_url: String,
+    state: Option<String>,
+    size: Option<u64>,
+}
+
+impl GitHubAsset {
+    /// False only when GitHub says so.
+    fn finished(&self) -> bool {
+        self.state.as_deref().is_none_or(|s| s == ASSET_UPLOADED) && self.size != Some(0)
+    }
 }
 
 impl GitHubRelease {
@@ -104,6 +113,7 @@ impl GitHubRelease {
             assets: self
                 .assets
                 .into_iter()
+                .filter(GitHubAsset::finished)
                 .map(|asset| (asset.name, asset.browser_download_url))
                 .collect(),
         })

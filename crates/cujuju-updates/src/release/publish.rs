@@ -1,6 +1,9 @@
 use super::{ReleaseConfig, UpdateManifest, build_manifest, check_asset_name};
 use crate::{
-    Error, Result, UpdatePlatform, error::bail, index::parse_index, manifest::UPDATE_PLATFORMS,
+    Error, Result, UpdatePlatform,
+    error::bail,
+    index::parse_index,
+    manifest::{ASSET_UPLOADED, UPDATE_PLATFORMS},
     version::Version,
 };
 use cujuju_core::process::{CommandError, CommandRunner, display_command};
@@ -13,14 +16,13 @@ use std::{
 
 /// What gh prints when a release does not exist. Any other failure is a real one.
 const RELEASE_NOT_FOUND: &str = "release not found";
-/// GitHub's state for a finished upload. A failed one can leave an empty asset behind.
-const UPLOADED: &str = "uploaded";
 /// gh reads labels and patterns from these characters in upload paths, not file names.
 const GH_PATH_SYNTAX: [char; 4] = ['#', '*', '?', '['];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReleaseView {
+    is_draft: bool,
     is_prerelease: bool,
     tag_name: String,
     assets: Vec<Asset>,
@@ -40,8 +42,16 @@ impl ReleaseView {
     fn completed(&self, platform: UpdatePlatform) -> bool {
         let name = platform.manifest_name();
         let mut assets = self.assets.iter().filter(|asset| asset.name == name);
-        assets.any(|asset| asset.state == UPLOADED && asset.size > 0)
+        assets.any(|asset| asset.state == ASSET_UPLOADED && asset.size > 0)
     }
+}
+
+/// Uploads to a draft reach nobody, and whoever is making it may still delete it.
+fn refuse_draft(release: &ReleaseView, tag: &str) -> Result<()> {
+    if release.is_draft {
+        bail!("{tag} is an unpublished draft; publish or delete it on GitHub first");
+    }
+    Ok(())
 }
 
 fn failed(error: CommandError) -> Error {
@@ -56,7 +66,12 @@ fn view(
 ) -> Result<Option<ReleaseView>> {
     let mut args = vec!["release", "view"];
     args.extend(tag);
-    args.extend(["--repo", repo, "--json", "isPrerelease,tagName,assets"]);
+    args.extend([
+        "--repo",
+        repo,
+        "--json",
+        "isDraft,isPrerelease,tagName,assets",
+    ]);
     match commands.run("gh", &args) {
         Ok(json) => serde_json::from_str(&json)
             .map(Some)
@@ -224,6 +239,7 @@ pub fn nightly(
     let existing = view(commands, repo, Some(&tag))?;
     check_owners(config, platform, &assets, existing.as_ref())?;
     if let Some(release) = &existing {
+        refuse_draft(release, &tag)?;
         if !release.is_prerelease {
             bail!("{tag} is already stable; nightlies never change a stable release");
         }
@@ -233,16 +249,12 @@ pub fn nightly(
                 platform.as_str()
             );
         }
-        let mut args = vec!["release", "upload", &tag];
-        args.extend(paths);
-        args.extend(["--repo", repo, "--clobber"]);
-        write(commands, &args, dry_run)?;
     } else {
         let title = format!("{} {version}", config.app_name);
         let notes = format!("{title} nightly");
         let head;
+        // Given files, gh makes a draft first, and an interruption would leave it behind.
         let mut args = vec!["release", "create", &tag];
-        args.extend(paths);
         args.extend(["--repo", repo, "--prerelease", "--title", &title]);
         args.extend(["--notes", &notes]);
         if config.tag_source_commit {
@@ -253,6 +265,10 @@ pub fn nightly(
         }
         write(commands, &args, dry_run)?;
     }
+    let mut args = vec!["release", "upload", &tag];
+    args.extend(paths);
+    args.extend(["--repo", repo, "--clobber"]);
+    write(commands, &args, dry_run)?;
     // The manifest marks completion, so it goes last, after every payload.
     let mut args = vec!["release", "upload", &tag, manifest_path, "--repo", repo];
     if existing.is_some_and(|release| release.has(&manifest_name)) {
@@ -278,6 +294,7 @@ pub fn promote(
     let Some(release) = view(commands, repo, Some(&tag))? else {
         bail!("{tag} does not exist in {repo}");
     };
+    refuse_draft(&release, &tag)?;
     if !release.is_prerelease {
         bail!("{tag} is already stable");
     }

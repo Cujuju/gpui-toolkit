@@ -58,7 +58,7 @@ fn run_script(target: &Path, staged: &Path) -> ExitStatus {
     Command::new(SHELL)
         .args(["-c", SWAP_SCRIPT, SHELL, &pid])
         .args([target, staged])
-        .arg("")
+        .args(["linux", ""])
         .status()
         .unwrap()
 }
@@ -86,6 +86,23 @@ fn files_next_to_the_app_survive_the_swap() {
     assert_eq!(fs::read_to_string(path("App")).unwrap(), "2");
     assert!(path("App.old").join("theirs").exists());
     assert_eq!(names(dir.path()), ["App", "App.old"]);
+}
+
+/// Something else can take the app's place while it quits.
+#[test]
+fn folders_and_links_in_place_of_the_app_are_put_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    fs::write(path("New"), "2").unwrap();
+    fs::create_dir(path("App")).unwrap();
+    fs::write(path("App").join("theirs"), "0").unwrap();
+    run_script(&path("App"), &path("New"));
+    assert_eq!(fs::read_to_string(path("App").join("theirs")).unwrap(), "0");
+    assert_eq!(names(dir.path()), ["App", "New"]);
+    std::os::unix::fs::symlink("App", path("Link")).unwrap();
+    run_script(&path("Link"), &path("New"));
+    assert!(path("Link").is_symlink());
+    assert_eq!(names(dir.path()), ["App", "Link", "New"]);
 }
 
 #[cfg(target_os = "linux")]

@@ -31,16 +31,25 @@ const ELEVATION_REQUIRED: i32 = 740;
 /// Owner rwx, others rx: an AppImage must be executable.
 const EXECUTABLE_MODE: u32 = 0o755;
 const SHELL: &str = "/bin/sh";
+const RELAUNCH: &str = "relaunch";
 /// Waits for the app to exit, then swaps. The old app is set aside in a new folder next to it,
-/// which can't collide with the user's files, and restored on failure.
-/// Arguments: pid, target, staged, relaunch platform or empty, then relaunch flags.
-const SWAP_SCRIPT: &str = r#"pid=$1 target=$2 staged=$3 relaunch=$4
-shift 4
+/// which can't collide with the user's files. Anything but an app there is put back, not deleted.
+/// Arguments: pid, target, staged, platform, relaunch or empty, then relaunch flags.
+const SWAP_SCRIPT: &str = r#"pid=$1 target=$2 staged=$3 platform=$4 relaunch=$5
+shift 5
 while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
 aside=$(mktemp -d "$target.old.XXXXXX") || exit 1
 if ! mv "$target" "$aside/app"; then rmdir "$aside"; exit 1; fi
-if mv "$staged" "$target"; then rm -rf "$aside"; else mv "$aside/app" "$target" && rmdir "$aside"; fi
-case $relaunch in
+old=$aside/app
+if case $platform in
+    linux) [ -f "$old" ] && ! [ -L "$old" ] ;;
+    *) [ -d "$old" ] || [ -L "$old" ] ;;
+    esac && mv "$staged" "$target"
+then rm -rf "$aside"
+else mv "$old" "$target" && rmdir "$aside"
+fi
+[ -n "$relaunch" ] || exit 0
+case $platform in
 darwin) if [ $# -gt 0 ]; then open "$target" --args "$@"; else open "$target"; fi ;;
 linux) nohup "$target" "$@" >/dev/null 2>&1 & ;;
 esac
@@ -62,6 +71,14 @@ pub(crate) enum InstallTarget {
 fn app_bundle(exe: &str) -> Option<&str> {
     let at = exe.find(BUNDLE_EXECUTABLES)?;
     Some(&exe[..at + ".app".len()])
+}
+
+/// The swap deletes what it replaces, so a folder or link must never pass for the AppImage.
+fn check_app_image(path: &Path) -> Result<()> {
+    if !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+        bail!("{} is not an AppImage file", path.display());
+    }
+    Ok(())
 }
 
 /// Creates and removes a probe file: mode bits alone miss ACLs and read-only mounts.
@@ -91,7 +108,10 @@ pub(crate) fn install_target(host: &Host, app: &str) -> Result<InstallTarget> {
             (PathBuf::from(bundle), "it")
         }
         Some(UpdatePlatform::Linux) => match &host.appimage {
-            Some(image) => (image.clone(), "the AppImage"),
+            Some(image) => {
+                check_app_image(image)?;
+                (image.clone(), "the AppImage")
+            }
             None => bail!("Updates need the AppImage build of {app}."),
         },
     };
@@ -131,6 +151,16 @@ pub(crate) fn stage(
     version: &str,
     exe: &Path,
 ) -> Result<StagedUpdate> {
+    let bundle = matches!(
+        target,
+        InstallTarget::Swap {
+            platform: UpdatePlatform::Darwin,
+            ..
+        }
+    );
+    if !bundle && is_empty_file(&rebuilt.path) {
+        bail!("the download is empty");
+    }
     if let InstallTarget::Swap { platform, path } = target {
         if *platform == UpdatePlatform::Linux {
             set_mode(&rebuilt.path, EXECUTABLE_MODE)?;
@@ -150,6 +180,10 @@ pub(crate) fn stage(
     })
 }
 
+fn is_empty_file(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == 0)
+}
+
 fn check_bundle(bundle: &Path, installed: &Path, version: &str, exe: &Path) -> Result<()> {
     if bundle.file_name() != installed.file_name() {
         bail!("the download isn't this app's bundle");
@@ -158,7 +192,7 @@ fn check_bundle(bundle: &Path, installed: &Path, version: &str, exe: &Path) -> R
     let executable = contents
         .join("MacOS")
         .join(exe.file_name().unwrap_or_default());
-    if !executable.is_file() {
+    if !executable.is_file() || is_empty_file(&executable) {
         bail!("the download lacks this app's executable");
     }
     if !plist_names_version(&contents, version) {
@@ -204,9 +238,13 @@ pub(crate) fn apply(
             }
         }
         InstallTarget::Swap { platform, path } => {
+            if *platform == UpdatePlatform::Linux {
+                check_app_image(path)?;
+            }
             let mut args: Vec<OsString> = vec!["-c".into(), SWAP_SCRIPT.into(), SHELL.into()];
             args.extend([pid.to_string().into(), path.into(), staged.into()]);
-            args.push(relaunch.map_or("", |_| platform.as_str()).into());
+            args.push(platform.as_str().into());
+            args.push(relaunch.map_or("", |_| RELAUNCH).into());
             args.extend_from_slice(relaunch.unwrap_or_default());
             launcher.start(Path::new(SHELL), &args)
         }

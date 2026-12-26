@@ -57,8 +57,12 @@ const ASSET_NAME_PUNCTUATION: [char; 4] = ['.', '-', '_', '+'];
 
 fn check_asset_name(name: &str) -> Result<()> {
     let kept = |c: char| c.is_ascii_alphanumeric() || ASSET_NAME_PUNCTUATION.contains(&c);
-    if !name.chars().all(kept) || name.starts_with(['.', '-']) || name.ends_with('.') {
-        bail!("{name}: GitHub renames assets like this; use letters, digits, '.', '-', '_' or '+'");
+    // Repeated dots become one, so such a name could replace another asset.
+    let dots = name.contains("..") || name.ends_with('.');
+    if !name.chars().all(kept) || name.starts_with(['.', '-']) || dots {
+        bail!(
+            "{name}: GitHub renames assets like this; use letters, digits, single dots, '-', '_' or '+'"
+        );
     }
     Ok(())
 }
@@ -109,6 +113,12 @@ pub fn build_manifest(config: &ReleaseConfig, platform: UpdatePlatform) -> Resul
             "the release config lists no architectures for {}",
             platform.as_str()
         );
+    }
+    for (i, arch) in archs.iter().enumerate() {
+        if arch.is_empty() || archs[..i].contains(arch) {
+            bail!("the release config lists an empty or repeated architecture: {arch:?}");
+        }
+        check_asset_name(&platform.index_name(arch))?;
     }
     let version = &config.version;
     if Version::parse(version).is_none() {
@@ -173,6 +183,9 @@ fn check_source(source: &Path, platform: UpdatePlatform, arch: &str, version: &s
     };
     if !right_kind || source.extension().is_none_or(|e| e != extension) {
         bail!("{shown}: {platform_name} updates require .{extension}");
+    }
+    if metadata.is_file() && metadata.len() == 0 {
+        bail!("{shown} is empty");
     }
     if platform == UpdatePlatform::Darwin && !plist_names_version(&source.join("Contents"), version)
     {

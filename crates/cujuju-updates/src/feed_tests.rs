@@ -58,6 +58,35 @@ fn releases_without_this_build_and_drafts_are_skipped() {
 }
 
 #[test]
+fn an_unfinished_upload_never_hides_an_older_update() {
+    let releases = ["0.2.0", "0.3.0"].map(|version| FakeRelease::nightly(version, version));
+    let github = FakeGitHub::new(&releases);
+    let current = Version::parse("0.1.0").unwrap();
+    let find = |state: &'static str, size: u64| {
+        let transport = |request: &Request<'_>| {
+            let answer = github.get(request)?;
+            if !request.url.contains("per_page") {
+                return Ok(answer);
+            }
+            let body = answer.bytes().unwrap();
+            let mut list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            for asset in list[0]["assets"].as_array_mut().unwrap() {
+                if asset["name"] == "update-win32.json" {
+                    asset["state"] = state.into();
+                    asset["size"] = size.into();
+                }
+            }
+            Ok(response(HTTP_OK, None, serde_json::to_vec(&list).unwrap()))
+        };
+        let found = feed(&transport, NIGHTLY).find(&current).unwrap().unwrap();
+        found.release.version.as_str().to_owned()
+    };
+    assert_eq!(find("uploaded", 100), "0.3.0");
+    assert_eq!(find("starter", 100), "0.2.0");
+    assert_eq!(find("uploaded", 0), "0.2.0");
+}
+
+#[test]
 fn listings_signed_for_another_app_are_rejected() {
     let foreign = FakeRelease {
         context: "other-app-v1",

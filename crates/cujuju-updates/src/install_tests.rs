@@ -38,13 +38,61 @@ fn each_platform_finds_what_it_replaces() {
     assert_eq!(seeds(&target, &mac), [PathBuf::from(bundle)]);
 
     let image = dir.path().join("App.AppImage");
+    fs::write(&image, "image").unwrap();
     let linux = Host {
         appimage: Some(image.clone()),
         ..host(UpdatePlatform::Linux, "/tmp/mount/app")
     };
     let target = install_target(&linux, "App").unwrap();
     assert_eq!(seeds(&target, &linux), [image]);
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0, "probe files");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "probe files");
+}
+
+#[test]
+fn only_a_file_is_replaced_as_the_app_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = dir.path().join("App.AppImage");
+    let linux = Host {
+        appimage: Some(installed.clone()),
+        ..host(UpdatePlatform::Linux, "/tmp/mount/app")
+    };
+    fs::write(&installed, "old").unwrap();
+    let target = install_target(&linux, "App").unwrap();
+    let path = dir.path().join("New.AppImage");
+    let staged = |text: &str| {
+        fs::write(&path, text).unwrap();
+        let index = build_index(&path, UpdatePlatform::Linux, "x64", dir.path()).unwrap();
+        let entries = index.entries;
+        let path = path.clone();
+        stage(
+            &target,
+            RebuiltUpdate { path, entries },
+            "1.2.3",
+            &linux.exe,
+        )
+    };
+    assert!(staged("").unwrap_err().to_string().contains("is empty"));
+    let update = staged("new").unwrap();
+    let launcher = FakeLauncher::default();
+    let refused = |launches: usize| {
+        for result in [
+            install_target(&linux, "App").map(drop),
+            apply(&update, None, PID, &launcher),
+        ] {
+            assert!(result.unwrap_err().to_string().contains("not an AppImage"));
+        }
+        assert_eq!(launcher.count(), launches);
+    };
+    fs::remove_file(&installed).unwrap();
+    refused(0);
+    fs::create_dir(&installed).unwrap();
+    refused(0);
+    #[cfg(unix)]
+    {
+        fs::remove_dir(&installed).unwrap();
+        std::os::unix::fs::symlink("New.AppImage", &installed).unwrap();
+        refused(0);
+    }
 }
 
 #[test]
@@ -338,6 +386,7 @@ fn an_app_image_that_lost_its_permission_never_replaces_the_app() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("New.AppImage");
     fs::write(&path, "image").unwrap();
+    fs::write(dir.path().join("App.AppImage"), "installed").unwrap();
     set_mode(&path, 0o644).unwrap();
     let index = build_index(&path, UpdatePlatform::Linux, "x64", dir.path()).unwrap();
     let entries = index.entries;
@@ -403,9 +452,16 @@ fn swaps_pass_paths_as_arguments_not_shell_text() {
     let (_, program, args) = &launches[0];
     assert_eq!(program, Path::new("/bin/sh"));
     let staged = update.rebuilt.path.to_str().unwrap();
-    let expected = ["/bin/sh", "42", "/Apps/It's.app", staged, "darwin"];
-    assert_eq!(args[2..7], os(&expected));
-    assert_eq!(args[7..], flags);
+    let expected = [
+        "/bin/sh",
+        "42",
+        "/Apps/It's.app",
+        staged,
+        "darwin",
+        "relaunch",
+    ];
+    assert_eq!(args[2..8], os(&expected));
+    assert_eq!(args[8..], flags);
 }
 
 #[cfg(unix)]

@@ -499,6 +499,15 @@ fn rejected_and_abandoned_updates_leave_no_files() {
     let files = |f: &Fixture| fs::read_dir(f.dir.path().join("updates")).unwrap().count();
     assert_eq!(files(&f), 0);
 
+    // A signed but empty file never displaces a ready update.
+    let f = Fixture::new().automatic();
+    f.set_channel(NIGHTLY);
+    f.updater.check();
+    f.publish(&[FakeRelease::nightly("0.4.0", "")]);
+    f.updater.check();
+    assert_eq!(f.updater.status(), ready("0.3.0", true));
+    assert_eq!(files(&f), 1);
+
     let f = Fixture::new().automatic();
     let world = f.world.clone();
     f.hook(move |url| {

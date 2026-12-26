@@ -13,6 +13,9 @@ pub enum UpdatePlatform {
     Linux,
 }
 
+/// GitHub's state for a finished upload. A failed one can leave an empty asset behind.
+pub(crate) const ASSET_UPLOADED: &str = "uploaded";
+
 pub(crate) const UPDATE_PLATFORMS: [UpdatePlatform; 3] = [
     UpdatePlatform::Win32,
     UpdatePlatform::Darwin,
