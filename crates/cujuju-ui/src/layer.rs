@@ -1,12 +1,11 @@
 //! Shared ordering, ownership and dismissal for floating surfaces.
 //!
-//! GPUI prepaints nested deferred elements in later rounds but paints them by priority. Each
-//! layer therefore takes its priority from its opening order and waits until older layers are
-//! placed, which keeps painting and hit testing in the same order.
+//! `rounds` decides when each surface is placed, and `presence` follows what is on screen.
 
 mod presence;
+mod rounds;
 
-use crate::{hooks::EscapeOwner, popup_menu::MENU_PRIORITY};
+use crate::hooks::EscapeOwner;
 use cujuju_core::overlay::Rect;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AvailableSpace, Bounds, Context, DispatchPhase, Element,
@@ -15,7 +14,8 @@ use gpui::{
     Position, Size, Style, Subscription, WeakFocusHandle, Window, WindowId, canvas, point,
     prelude::*, px, size,
 };
-use presence::{Released, Stage, end_gestures, release_focus};
+use presence::{Released, Stage, end_gestures, release_focus, take_back_focus};
+use rounds::{Placement, Rounds, Turn};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -31,12 +31,6 @@ pub(crate) enum LayerKind {
     /// A hint that only its host can remove, so it takes no Escape.
     Label,
 }
-
-/// GPUI places queued elements in at most ten rounds, one for each level of nesting. Waiting for
-/// older surfaces stops at these rounds, which leaves the rest for nested ones. A dialog waits
-/// longest, since what it covers must not take its presses.
-const LAST_PANEL_WAIT: usize = 5;
-const LAST_DIALOG_WAIT: usize = 7;
 
 type Close = Box<dyn Fn(&mut Window, &mut App)>;
 
@@ -55,10 +49,12 @@ struct Record {
     kind: LayerKind,
     /// Opening order. `None` while closed.
     order: Cell<Option<usize>>,
-    /// Prepaint rounds it last needed. Views that GPUI reuses do not report `pending`.
-    round: Cell<usize>,
-    /// The same, counted from the page instead of the surface around it.
-    depth: Cell<usize>,
+    /// Changes with each opening and each window, unlike `order`, which also changes when a
+    /// dialog comes to the front.
+    session: Cell<usize>,
+    /// Set once a frame has shown which surface is around it.
+    in_tree: Cell<bool>,
+    placement: Placement,
     /// Cloned by each part that GPUI has queued and not yet placed.
     pending: Rc<()>,
     bounds: RefCell<Vec<Bounds<Pixels>>>,
@@ -74,7 +70,7 @@ struct Record {
     released: RefCell<Option<Released>>,
     /// Takes focus each time a dialog appears.
     first_focus: RefCell<Option<FocusHandle>>,
-    /// The panel of a hint, whose controls may hold focus.
+    /// The part that may hold focus.
     scope: RefCell<Option<FocusHandle>>,
     /// Whether focus was in `scope` when the hint was last drawn.
     holds_focus: Cell<bool>,
@@ -103,6 +99,7 @@ impl Record {
 #[derive(Default)]
 struct Layers {
     last_order: usize,
+    rounds: Rounds,
     records: Vec<Weak<Record>>,
     /// Layers whose content is being laid out, outermost first.
     nesting: Vec<Rc<Record>>,
@@ -221,8 +218,9 @@ impl Layer {
             drawn: Cell::default(),
             kind,
             order: Cell::default(),
-            round: Cell::default(),
-            depth: Cell::default(),
+            session: Cell::default(),
+            in_tree: Cell::default(),
+            placement: Placement::default(),
             pending: Rc::default(),
             bounds: RefCell::default(),
             return_focus: RefCell::default(),
@@ -259,7 +257,8 @@ impl Layer {
         self.record.set_stage(Stage::Opened);
         self.record.released.take();
         self.register(cx);
-        self.record.round.set(0);
+        self.record.new_session();
+        self.record.placement.reset();
         self.record.pointer_moved.set(false);
         self.record.holds_focus.set(false);
         let focused = window.focused(cx).map(|focus| focus.downgrade());
@@ -289,10 +288,11 @@ impl Layer {
             return;
         }
         self.owner().close();
+        self.leave_window(cx);
         self.record.window.set(window.window_handle());
         *self.record.owner.borrow_mut() = EscapeOwner::new(window, cx);
         self.record.bounds.borrow_mut().clear();
-        self.record.return_focus.take();
+        self.record.new_session();
         self.record.set_stage(Stage::Opened);
         self.record.released.take();
         if !self.is_open() {
@@ -305,6 +305,25 @@ impl Layer {
             *self.record.return_focus.borrow_mut() = focused;
             window.defer(cx, move |window, cx| window.focus(&first, cx));
         }
+    }
+
+    /// Gives focus back in the window that showed this surface so far.
+    fn leave_window(&self, cx: &mut App) {
+        let source = self.record.window.get();
+        let previous = self.record.return_focus.take();
+        let scope = self.record.scope.borrow().clone();
+        let Some(scope) = scope.filter(|_| self.is_open()) else {
+            return;
+        };
+        // Another window is being drawn now.
+        cx.defer(move |cx| {
+            let previous = previous.and_then(|focus| focus.upgrade());
+            source
+                .update(cx, |_, window, cx| {
+                    take_back_focus(&scope, previous.as_ref(), window, cx);
+                })
+                .ok();
+        });
     }
 
     /// True while a dialog covers the surface around this one, or the page.
@@ -364,6 +383,10 @@ impl Layer {
             None => outer.clone(),
         };
         *self.record.outer.borrow_mut() = outer;
+        if !self.record.in_tree.replace(true) && self.is_open() {
+            // Its place decides how long others may wait.
+            rounds::refresh(window, cx);
+        }
         if self.is_open() && self.record.stage.get() == Stage::Opened {
             let layer = self.clone();
             window.defer(cx, move |window, cx| layer.check_drawn(window, cx));
@@ -376,20 +399,9 @@ impl Layer {
         let Some(previous) = previous.and_then(|focus| focus.upgrade()) else {
             return;
         };
-        self.redirect_into(scope, &previous, window, cx);
+        redirect_into(scope, &previous, window, cx);
         if window.focused(cx).is_none() || scope.contains_focused(window, cx) {
             window.focus(&previous, cx);
-        }
-    }
-
-    /// A surface opened from this one can no longer return focus into `scope`.
-    fn redirect_into(&self, scope: &FocusHandle, to: &FocusHandle, window: &Window, cx: &App) {
-        for (_, record) in cx.global::<Layers>().all_in(self.window_id()) {
-            let mut inherited = record.return_focus.borrow_mut();
-            let target = inherited.as_ref().and_then(|focus| focus.upgrade());
-            if target.is_some_and(|target| scope.contains(&target, window)) {
-                *inherited = Some(to.downgrade());
-            }
         }
     }
 
@@ -401,10 +413,16 @@ impl Layer {
         self.window_id() == window.window_handle().window_id()
     }
 
+    /// The window that shows the surface now. It may have closed.
+    pub fn window(&self) -> AnyWindowHandle {
+        self.record.window.get()
+    }
+
     /// Runs in the window that shows the surface now, unless that window has closed.
     pub fn update_window(&self, cx: &mut App, update: impl FnOnce(&mut Window, &mut App)) {
-        let window = self.record.window.get();
-        window.update(cx, |_, window, cx| update(window, cx)).ok();
+        self.window()
+            .update(cx, |_, window, cx| update(window, cx))
+            .ok();
     }
 
     pub fn owner(&self) -> EscapeOwner {
@@ -441,32 +459,46 @@ impl Layer {
         })
     }
 
-    /// Opening order of the topmost layer covering a point.
-    fn top_order_at(&self, position: Point<Pixels>, cx: &App) -> Option<usize> {
+    /// Rank of the topmost layer covering a point.
+    fn top_rank_at(&self, position: Point<Pixels>, cx: &App) -> Option<usize> {
         cx.try_global::<Layers>()?
             .open_in(self.window_id())
             .filter(|(_, record)| {
                 let bounds = record.bounds.borrow();
                 bounds.iter().any(|bounds| bounds.contains(&position))
             })
-            .map(|(order, _)| order)
+            .map(|(_, record)| record.placement.rank())
             .max()
     }
 
     /// True when a point belongs to this layer or to a layer opened from it.
     pub fn owns(&self, position: Point<Pixels>, cx: &App) -> bool {
-        let top = self.top_order_at(position, cx);
+        let top = self.top_rank_at(position, cx);
         cx.global::<Layers>()
             .open_in(self.window_id())
             .filter(|(_, record)| {
                 Rc::ptr_eq(record, &self.record) || record.opened_from(&self.record)
             })
-            .any(|(order, record)| top == Some(order) || record.owner.borrow().owns_above(position))
+            .any(|(_, record)| {
+                top == Some(record.placement.rank()) || record.owner.borrow().owns_above(position)
+            })
     }
 
     /// True when no layer above this one covers the point.
     pub fn is_uncovered(&self, position: Point<Pixels>, cx: &App) -> bool {
-        self.top_order_at(position, cx) <= self.record.order.get()
+        self.top_rank_at(position, cx) <= Some(self.record.placement.rank())
+    }
+}
+
+/// Surfaces of this window can no longer return focus into `scope`.
+fn redirect_into(scope: &FocusHandle, to: &FocusHandle, window: &Window, cx: &App) {
+    let id = window.window_handle().window_id();
+    for (_, record) in cx.global::<Layers>().all_in(id) {
+        let mut inherited = record.return_focus.borrow_mut();
+        let target = inherited.as_ref().and_then(|focus| focus.upgrade());
+        if target.is_some_and(|target| scope.contains(&target, window)) {
+            *inherited = Some(to.downgrade());
+        }
     }
 }
 
@@ -547,11 +579,10 @@ type Press = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 /// hidden when `place` returns `None`.
 pub(crate) struct Floating {
     layer: Layer,
+    /// The round it is queued for.
     round: usize,
-    /// Rounds needed by the surface around this one.
-    outer_depth: usize,
     /// Held while queued.
-    pending: Option<Rc<()>>,
+    pending: Option<[Rc<()>; 2]>,
     presses: bool,
     part: usize,
     content: Option<AnyElement>,
@@ -568,8 +599,7 @@ pub(crate) fn floating(
 ) -> Floating {
     Floating {
         layer: layer.clone(),
-        round: 1,
-        outer_depth: 0,
+        round: 0,
         pending: None,
         presses: !layer.record.is_hint(),
         part: 0,
@@ -602,39 +632,11 @@ impl Floating {
         self
     }
 
-    fn order(&self) -> usize {
-        self.layer.record.order.get().unwrap_or_default()
-    }
-
-    /// Paints over the page's own deferred content, whatever its opening order.
-    fn priority(&self) -> usize {
-        MENU_PRIORITY + self.order()
-    }
-
-    fn depth(&self) -> usize {
-        self.outer_depth + self.round
-    }
-
-    /// True until every older layer in this frame has been placed, as far as rounds allow. Past
-    /// that, overlapping panels may take each other's presses, but GPUI does not panic.
-    fn must_wait(&self, cx: &App) -> bool {
-        let order = self.order();
-        let last = match self.layer.record.kind {
-            LayerKind::Modal => LAST_DIALOG_WAIT,
-            _ => LAST_PANEL_WAIT,
-        };
-        let is_early = self.round < self.layer.record.round.get()
-            || cx
-                .global::<Layers>()
-                .open_in(self.layer.window_id())
-                .any(|(other, record)| other < order && record.is_pending());
-        is_early && self.depth() < last
-    }
-
-    /// Draws this in the next round. Newer layers wait until it is placed.
-    fn queue(mut self, window: &mut Window, cx: &mut App) {
-        let priority = self.priority();
-        self.pending = Some(self.layer.record.pending.clone());
+    /// Draws this in `round`, which must be the next one. Newer layers wait until it is placed.
+    fn queue(mut self, round: usize, window: &mut Window, cx: &mut App) {
+        let priority = rounds::priority(&self.layer.record, round);
+        self.round = round;
+        self.pending = Some([self.layer.record.pending.clone(), rounds::queue(window, cx)]);
         let mut element = FloatingElement(self).into_any_element();
         element.layout_as_root(AvailableSpace::min_size(), window, cx);
         window.defer_draw(element, Point::default(), priority, None);
@@ -702,13 +704,12 @@ impl Element for Declared {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(mut floating) = self.floating.take() {
-            let outer = cx.global::<Layers>().nesting.last();
-            floating.outer_depth = outer.map_or(0, |outer| outer.depth.get());
+        if let Some(floating) = self.floating.take() {
             if let Some(id) = id {
                 floating.layer.track(id, window, cx);
             }
-            floating.queue(window, cx);
+            let round = rounds::declare(&floating.layer.record, cx);
+            floating.queue(round, window, cx);
         }
     }
 
@@ -762,11 +763,10 @@ impl Element for FloatingElement {
         let (Some(mut content), Some(place)) = (this.content.take(), this.place.take()) else {
             return;
         };
-        if this.must_wait(cx) {
+        if let Turn::Wait(round) = rounds::take_turn(&this.layer.record, this.round, window, cx) {
             let later = Floating {
                 layer: this.layer.clone(),
-                round: this.round + 1,
-                outer_depth: this.outer_depth,
+                round,
                 pending: None,
                 presses: this.presses,
                 part: this.part,
@@ -775,14 +775,12 @@ impl Element for FloatingElement {
                 on_outside_press: this.on_outside_press.take(),
                 visible: false,
             };
-            later.queue(window, cx);
+            later.queue(round, window, cx);
             this.pending = None;
             return;
         }
 
         this.pending = None;
-        this.layer.record.round.set(this.round);
-        this.layer.record.depth.set(this.depth());
         let layers = cx.global_mut::<Layers>();
         layers.nesting.push(this.layer.record.clone());
         layers.owners.push(this.layer.owner());

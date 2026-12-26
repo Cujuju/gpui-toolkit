@@ -8,6 +8,7 @@ mod hint;
 mod menu;
 mod popover;
 mod returning;
+mod rounds;
 mod tooltip;
 
 use gpui::{

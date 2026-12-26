@@ -518,3 +518,24 @@ fn a_closed_dialog_forgets_its_callbacks(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert_eq!(Rc::strong_count(&held), 1);
 }
+
+#[gpui::test]
+fn the_buttons_stay_in_view_below_a_long_description(cx: &mut TestAppContext) {
+    let (dialog, _, cx) = page(cx);
+    cx.simulate_resize(size(px(320.), px(200.)));
+    let log = Log::default();
+    let confirmed = log.clone();
+    let text = "A long explanation of what will be lost. ".repeat(20);
+    let options = delete().description(text).on_confirm(move |_, _| {
+        note(&confirmed, "confirmed");
+        Confirm::Done
+    });
+    open(&dialog, options, cx);
+    let panel = cx.bounds("alert-dialog");
+    for button in [CANCEL, CONFIRM] {
+        let bounds = cx.bounds(button);
+        assert!(panel.contains(&bounds.origin) && panel.contains(&bounds.bottom_right()));
+    }
+    cx.press("tab enter");
+    assert_eq!(taken(&log), ["confirmed"]);
+}

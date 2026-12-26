@@ -3,7 +3,7 @@
 //! A surface stays open inside a hidden parent, or while its anchor is clipped. Until it is drawn
 //! again it takes no keys, blocks nothing and holds no focus.
 
-use super::{Layer, LayerKind, Layers, ModalOpened, Record};
+use super::{Layer, LayerKind, Layers, ModalOpened, Record, redirect_into};
 use gpui::{App, AsyncWindowContext, FocusHandle, GlobalElementId, WeakFocusHandle, Window};
 use std::rc::{Rc, Weak};
 
@@ -25,8 +25,16 @@ pub(super) struct Released {
     held: Option<WeakFocusHandle>,
     /// Where it went.
     left: Option<WeakFocusHandle>,
-    /// Newer surfaces that would have returned focus into this one, and to what.
-    redirected: Vec<(Weak<Record>, Option<WeakFocusHandle>)>,
+    /// Newer surfaces that would have returned focus into this one.
+    redirected: Vec<Redirected>,
+}
+
+struct Redirected {
+    record: Weak<Record>,
+    /// The opening of `record` that this belongs to.
+    session: usize,
+    /// Where it would have returned focus.
+    target: Option<WeakFocusHandle>,
 }
 
 /// GPUI drops this element state after the first frame without the surface. Reused views keep it.
@@ -63,6 +71,11 @@ impl Record {
         self.owner.borrow().set_suspended(stage == Stage::Hidden);
     }
 
+    /// Starts an opening, or a stay in another window.
+    pub(super) fn new_session(&self) {
+        self.session.set(self.session.get() + 1);
+    }
+
     /// Open, but not in the last completed frame.
     fn is_absent(&self) -> bool {
         matches!(self.stage.get(), Stage::Hidden | Stage::Returning)
@@ -74,17 +87,17 @@ impl Record {
     }
 
     /// Makes newer surfaces return focus to where this hidden one would. Returns what it changed.
-    fn redirect_newer(
-        &self,
-        open: &[Rc<Record>],
-        window: &Window,
-    ) -> Vec<(Weak<Record>, Option<WeakFocusHandle>)> {
+    fn redirect_newer(&self, open: &[Rc<Record>], window: &Window) -> Vec<Redirected> {
         let mut redirected = Vec::new();
         for record in open.iter().filter(|record| record.order > self.order) {
             let mut target = record.return_focus.borrow_mut();
             let focus = target.as_ref().and_then(|focus| focus.upgrade());
             if focus.is_some_and(|focus| !focus.is_rendered(window)) {
-                redirected.push((Rc::downgrade(record), target.take()));
+                redirected.push(Redirected {
+                    record: Rc::downgrade(record),
+                    session: record.session.get(),
+                    target: target.take(),
+                });
                 target.clone_from(&self.return_focus.borrow());
             }
         }
@@ -171,9 +184,12 @@ fn finish_return(window: &mut Window, cx: &mut App) {
             continue;
         };
         // A dialog has come to the front, so only what opened from it is still newer.
-        for (newer, target) in released.redirected {
-            if let Some(newer) = newer.upgrade().filter(|newer| newer.order > record.order) {
-                *newer.return_focus.borrow_mut() = target;
+        for redirected in released.redirected {
+            let newer = redirected.record.upgrade().filter(|newer| {
+                newer.order > record.order && newer.session.get() == redirected.session
+            });
+            if let Some(newer) = newer {
+                *newer.return_focus.borrow_mut() = redirected.target;
             }
         }
         let held = released.held.and_then(|focus| focus.upgrade());
@@ -194,6 +210,27 @@ fn finish_return(window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
+/// Moves focus out of a surface that has gone to another window.
+pub(super) fn take_back_focus(
+    scope: &FocusHandle,
+    previous: Option<&FocusHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let left = window
+        .focused(cx)
+        .is_some_and(|focus| scope.contains(&focus, window) || !focus.is_rendered(window));
+    if let Some(previous) = previous {
+        redirect_into(scope, previous, window, cx);
+    }
+    if left {
+        match previous {
+            Some(previous) => window.focus(previous, cx),
+            None => window.blur(cx),
+        }
+    }
+}
+
 /// Ends drags and other gestures, which must not go on beneath a dialog.
 pub(super) fn end_gestures(window: &mut Window, cx: &mut App) {
     cx.set_global(ModalOpened);
@@ -208,7 +245,7 @@ impl Layer {
         self
     }
 
-    /// Names the panel of a hint, so that focus inside it is returned.
+    /// Names the part that may hold focus, so that focus inside it is returned.
     pub fn with_scope(self, scope: &FocusHandle) -> Self {
         *self.record.scope.borrow_mut() = Some(scope.clone());
         self
@@ -236,7 +273,7 @@ impl Layer {
         let previous = record.return_focus.borrow().clone();
         let previous = previous.and_then(|focus| focus.upgrade());
         if let Some(previous) = &previous {
-            self.redirect_into(&scope, previous, window, cx);
+            redirect_into(&scope, previous, window, cx);
         }
         let layer = self.clone();
         // The panel may be closing in the middle of a frame.

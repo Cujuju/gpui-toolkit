@@ -474,9 +474,10 @@ impl ContextMenu {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::from(watch_escape(cx));
         subscriptions.push(watch_release(cx));
+        let focus = cx.focus_handle();
         Self {
-            layer: Layer::new(LayerKind::Panel, window, cx),
-            focus: cx.focus_handle(),
+            layer: Layer::new(LayerKind::Panel, window, cx).with_scope(&focus),
+            focus,
             options: ContextMenuOptions::new([]),
             position: Point::default(),
             levels: Vec::new(),

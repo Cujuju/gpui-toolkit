@@ -64,6 +64,18 @@ impl EscapeOwner {
             parent.map(|p| Rc::downgrade(&p.entry)).unwrap_or_default();
     }
 
+    /// False once the owner it was linked to has closed. True without a link.
+    pub(crate) fn is_parent_open(&self) -> bool {
+        let parent = self.entry.parent.borrow();
+        parent.ptr_eq(&Weak::new())
+            || self
+                .stack
+                .entries
+                .borrow()
+                .iter()
+                .any(|entry| entry.strong_count() > 0 && entry.ptr_eq(&parent))
+    }
+
     pub(crate) fn set_suspended(&self, suspended: bool) {
         self.entry.suspended.set(suspended);
     }

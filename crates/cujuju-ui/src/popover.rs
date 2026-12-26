@@ -32,7 +32,7 @@ type Veto = Rc<dyn Fn(DismissReason, &mut Window, &mut App) -> bool>;
 type OnDismiss = Rc<dyn Fn(DismissReason, &mut Window, &mut App)>;
 type OnShown = Rc<dyn Fn(&mut Window, &mut App)>;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Anchor {
     mark: EntityId,
     bounds: Bounds<Pixels>,
@@ -40,13 +40,17 @@ struct Anchor {
     visible: Option<Bounds<Pixels>>,
 }
 
-/// Open state for one popover. Closing returns focus to where it was before opening. It also
-/// closes when its `anchored_popover` is no longer rendered.
+/// Open state for one popover. Closing returns focus to where it was before opening.
+///
+/// While its `anchored_popover` is hidden or not rendered it stays open, but takes no keys and
+/// gives focus back to the page. It closes with whatever it was opened from.
 pub struct PopoverState {
     layer: Layer,
     focus: FocusHandle,
     anchor_focus: FocusHandle,
     anchor: Option<Anchor>,
+    /// The anchor that the panel was last placed for.
+    placed_for: Option<Anchor>,
     side_anchor: Option<Bounds<Pixels>>,
     /// The view that draws the panel. A cached view redraws only when notified itself.
     view: Option<EntityId>,
@@ -63,11 +67,13 @@ impl PopoverState {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::from(watch_escape(cx));
         subscriptions.push(watch_release(cx));
+        let focus = cx.focus_handle();
         Self {
-            layer: Layer::new(LayerKind::Panel, window, cx),
-            focus: cx.focus_handle(),
+            layer: Layer::new(LayerKind::Panel, window, cx).with_scope(&focus),
+            focus,
             anchor_focus: cx.focus_handle(),
             anchor: None,
+            placed_for: None,
             side_anchor: None,
             view: None,
             panel: None,
@@ -114,6 +120,23 @@ impl PopoverState {
         if let Some(view) = self.view {
             App::notify(cx, view);
         }
+    }
+
+    /// Call while drawing. The panel may be in a view that does not redraw with the anchor.
+    fn anchor_measured(&mut self, anchor: Anchor, window: &Window, cx: &mut Context<Self>) {
+        if self.anchor.replace(anchor) == Some(anchor) || !self.is_open() {
+            return;
+        }
+        let state = cx.weak_entity();
+        window.defer(cx, move |_, cx| {
+            state
+                .update(cx, |state, cx| {
+                    if state.is_open() && state.placed_for != state.anchor {
+                        state.redraw(cx);
+                    }
+                })
+                .ok();
+        });
     }
 
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -188,7 +211,7 @@ fn is_visible(start: Pixels, end: Pixels, from: Pixels, to: Pixels) -> bool {
     if start == end {
         from <= start && start <= to
     } else {
-        start < to && end > from
+        from < to && start < to && end > from
     }
 }
 
@@ -246,13 +269,12 @@ impl RenderOnce for PopoverAnchor {
                 .use_keyed_state(key, cx, |_, cx| AnchorMark::new(&state, cx))
                 .entity_id();
             let visible = visible_part(bounds, window);
-            state.update(cx, |state, _| {
-                state.anchor = Some(Anchor {
-                    mark,
-                    bounds,
-                    visible,
-                });
-            });
+            let anchor = Anchor {
+                mark,
+                bounds,
+                visible,
+            };
+            state.update(cx, |state, cx| state.anchor_measured(anchor, window, cx));
         };
         div()
             .relative()
@@ -262,8 +284,8 @@ impl RenderOnce for PopoverAnchor {
     }
 }
 
-/// Lives as long as an `AnchoredPopover` is rendered. The popover closes with it, so one that is
-/// off the page holds neither Escape nor its place.
+/// Lives as long as an `AnchoredPopover` is rendered. GPUI does not tell a hidden view from a
+/// removed one, so the popover closes with it only if the surface around it has closed.
 struct PanelMark;
 
 impl PanelMark {
@@ -272,7 +294,7 @@ impl PanelMark {
         cx.on_release_in(window, move |_, window, cx| {
             state
                 .update(cx, |state, cx| {
-                    if state.panel == Some(mark) {
+                    if state.panel == Some(mark) && !state.layer.owner().is_parent_open() {
                         state.close(window, cx);
                     }
                 })
@@ -439,6 +461,7 @@ impl RenderOnce for AnchoredPopover {
             let bounds = rect(floating_bounds(window, cx));
             state.update(cx, |this, cx| {
                 let anchor = this.anchor;
+                this.placed_for = anchor;
                 let shown = anchor.is_some_and(|anchor| anchor.visible.is_some());
                 if this.shown != shown {
                     this.shown = shown;

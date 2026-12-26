@@ -1,15 +1,16 @@
 //! A modal confirmation for actions that destroy data or cannot be undone.
 
 use crate::{
-    layer::{Layer, LayerKind, Overlay, floating, watch_escape, watch_release},
+    layer::{Layer, LayerKind, Overlay, floating, overlay_probe, watch_escape, watch_release},
+    popover::visible_part,
     theme::theme,
 };
 use gpui::{
-    Animation, AnimationExt, App, Context, Entity, FocusHandle, Focusable, FontWeight, Keystroke,
-    KeystrokeEvent, Point, Rgba, Role, SharedString, Subscription, Task, Window, black, div,
-    prelude::*, px, rgb, white,
+    Animation, AnimationExt, AnyWindowHandle, App, Context, Entity, FocusHandle, Focusable,
+    FontWeight, Keystroke, KeystrokeEvent, Point, Rgba, Role, ScrollHandle, SharedString,
+    Subscription, Task, WeakEntity, Window, black, div, prelude::*, px, rgb, white,
 };
-use std::{rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 const WIDTH: f32 = 420.;
 const WINDOW_MARGIN: f32 = 16.;
@@ -33,6 +34,7 @@ pub enum Confirm {
 type OnConfirm = Rc<dyn Fn(&mut Window, &mut App) -> Confirm>;
 type OnError = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
+type Settle = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct AlertDialogOptions {
@@ -118,7 +120,8 @@ fn is_system_shortcut(keystroke: &Keystroke) -> bool {
     }
 }
 
-/// Render this entity as a child of the root view. It draws only while open.
+/// Render this entity as a child of the root view, in one window at a time. It draws only while
+/// open.
 ///
 /// Inside a hidden parent it stays open, but takes no keys and gives focus back to the page. It
 /// starts on Cancel again when it is shown.
@@ -132,7 +135,13 @@ pub struct AlertDialog {
     scope: FocusHandle,
     cancel: FocusHandle,
     confirm: FocusHandle,
+    /// Whether part of the confirm button was inside the window and the panel when last drawn.
+    confirm_visible: Rc<Cell<bool>>,
+    /// Scrolls the text above the buttons.
+    scroll: ScrollHandle,
     pending: bool,
+    /// The end of a confirmation whose window had closed. It runs in the next window.
+    unsettled: Option<Settle>,
     error: Option<SharedString>,
     /// Changes on every close, so a late result cannot affect a dialog opened since.
     session: usize,
@@ -154,12 +163,17 @@ impl AlertDialog {
         subscriptions.push(watch_release(cx));
         let cancel = cx.focus_handle().tab_stop(true);
         Self {
-            layer: Layer::new(LayerKind::Modal, window, cx).with_first_focus(&cancel),
+            layer: Layer::new(LayerKind::Modal, window, cx)
+                .with_first_focus(&cancel)
+                .with_scope(&scope),
             options: AlertDialogOptions::new(""),
             scope: scope.clone(),
             cancel,
             confirm: cx.focus_handle().tab_stop(true),
+            confirm_visible: Rc::default(),
+            scroll: ScrollHandle::new(),
             pending: false,
+            unsettled: None,
             error: None,
             session: 0,
             _containment: Self::contain_focus(&scope, window, cx),
@@ -188,6 +202,9 @@ impl AlertDialog {
     fn follow_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.layer.is_in(window) {
             self._containment = Self::contain_focus(&self.scope.clone(), window, cx);
+        }
+        if let Some(settle) = self.unsettled.take() {
+            window.defer(cx, settle);
         }
     }
 
@@ -221,6 +238,7 @@ impl AlertDialog {
         }
         self.options = options;
         self.error = None;
+        self.scroll.set_offset(Point::default());
         self.follow_window(window, cx);
         self.layer.open(window, cx);
         window.focus(&self.cancel, cx);
@@ -281,31 +299,66 @@ impl AlertDialog {
             });
         }
         let this = this.downgrade();
+        let source = window.window_handle();
+        // The dialog may move while it waits, so this must not end with the window.
+        cx.spawn(async move |cx| {
+            let result = task.await;
+            let dialog = this.clone();
+            let settle: Settle = Box::new(move |window, cx| {
+                let settled = result.clone();
+                let shows_error = on_error.is_none();
+                dialog
+                    .update(cx, |dialog, cx| {
+                        if dialog.session == session {
+                            dialog.settle(settled, shows_error, window, cx);
+                        }
+                    })
+                    .ok();
+                if let (Err(error), Some(on_error)) = (result, on_error) {
+                    on_error(error, window, cx);
+                }
+            });
+            cx.update(|cx| Self::run_in_window(this, source, settle, cx));
+        })
+        .detach();
+    }
+
+    /// Runs in the window that shows the dialog, or `source` once the dialog is gone.
+    fn run_in_window(this: WeakEntity<Self>, source: AnyWindowHandle, run: Settle, cx: &mut App) {
+        let dialog = this.upgrade();
+        let window = dialog
+            .as_ref()
+            .map_or(source, |dialog| dialog.read(cx).layer.window());
+        let mut run = Some(run);
         window
-            .spawn(cx, async move |cx| {
-                let result = task.await;
-                cx.update(|window, cx| {
-                    let settle = |dialog: &mut Self, cx: &mut Context<Self>| {
-                        if dialog.session != session {
-                            return;
-                        }
-                        match &result {
-                            Ok(()) => dialog.close(window, cx),
-                            Err(error) => {
-                                dialog.pending = false;
-                                dialog.error = on_error.is_none().then(|| error.clone());
-                                cx.notify();
-                            }
-                        }
-                    };
-                    this.update(cx, settle).ok();
-                    if let (Err(error), Some(on_error)) = (result, on_error) {
-                        on_error(error, window, cx);
-                    }
-                })
-                .ok();
+            .update(cx, |_, window, cx| {
+                if let Some(run) = run.take() {
+                    run(window, cx);
+                }
             })
-            .detach();
+            .ok();
+        if let (Some(run), Some(dialog)) = (run, dialog) {
+            dialog.update(cx, |dialog, _| dialog.unsettled = Some(run));
+        }
+    }
+
+    fn settle(
+        &mut self,
+        result: Result<(), SharedString>,
+        shows_error: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(()) => self.close(window, cx),
+            Err(error) => {
+                self.pending = false;
+                self.error = shows_error.then_some(error);
+                // The message is the last of the text.
+                self.scroll.scroll_to_bottom();
+                cx.notify();
+            }
+        }
     }
 
     /// Handles every key itself while the dialog is in front. This runs before key bindings, so
@@ -324,7 +377,7 @@ impl AlertDialog {
         let drawn = dialog.layer.is_drawn();
         let (on_cancel, on_confirm) = (
             drawn && dialog.cancel.is_focused(window),
-            drawn && dialog.confirm.is_focused(window),
+            drawn && dialog.confirm_visible.get() && dialog.confirm.is_focused(window),
         );
         match keystroke.key.as_str() {
             "escape" if !modifiers.modified() => {
@@ -335,7 +388,7 @@ impl AlertDialog {
             }
             // Tab moves between the two buttons and never leaves the dialog.
             "tab" if !(modifiers.control || modifiers.alt || modifiers.platform) => {
-                let next = if on_cancel {
+                let next = if dialog.cancel.is_focused(window) {
                     dialog.confirm.clone()
                 } else {
                     dialog.cancel.clone()
@@ -457,8 +510,13 @@ impl Render for AlertDialog {
                 .focus(move |style| style.border_color(palette.text))
         };
         let this = cx.entity();
+        let visible = self.confirm_visible.clone();
+        let probe = overlay_probe(move |bounds, window, _| {
+            visible.set(visible_part(bounds, window).is_some());
+        });
         let actions = div()
             .flex()
+            .flex_none()
             .justify_end()
             .gap_2()
             .child(
@@ -475,10 +533,44 @@ impl Render for AlertDialog {
                     .border_color(fill)
                     .bg(fill)
                     .text_color(white())
+                    .relative()
+                    .child(probe)
                     .when(pending, |button| button.child(spinner(cx)))
                     .child(options.confirm_label.clone())
                     .on_click(move |_, window, cx| Self::run_confirm(&this, window, cx)),
             );
+
+        // Only the text scrolls, so the buttons stay in view.
+        let text = div()
+            .id("text")
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex_none()
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(options.title.clone()),
+            )
+            .children(
+                options
+                    .description
+                    .clone()
+                    .map(|text| div().flex_none().text_color(palette.muted).child(text)),
+            )
+            .children(self.error.clone().map(|error| {
+                div()
+                    .id("error")
+                    .flex_none()
+                    .role(Role::Alert)
+                    .aria_label(error.clone())
+                    .text_color(palette.red)
+                    .child(error)
+            }));
 
         let panel = div()
             .id("alert-dialog")
@@ -498,7 +590,7 @@ impl Render for AlertDialog {
             })
             .w(px(WIDTH).min(viewport.width - px(WINDOW_MARGIN * 2.)))
             .max_h(viewport.height - px(WINDOW_MARGIN * 2.))
-            .overflow_y_scroll()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .gap_3()
@@ -510,26 +602,7 @@ impl Render for AlertDialog {
             .shadow_xl()
             .text_sm()
             .text_color(palette.text)
-            .child(
-                div()
-                    .text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(options.title.clone()),
-            )
-            .children(
-                options
-                    .description
-                    .clone()
-                    .map(|text| div().text_color(palette.muted).child(text)),
-            )
-            .children(self.error.clone().map(|error| {
-                div()
-                    .id("error")
-                    .role(Role::Alert)
-                    .aria_label(error.clone())
-                    .text_color(palette.red)
-                    .child(error)
-            }))
+            .child(text)
             .child(actions);
 
         let backdrop = div()
