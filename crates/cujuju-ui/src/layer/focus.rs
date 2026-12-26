@@ -1,99 +1,8 @@
 //! Returns focus to where it was before a surface opened.
 
-use super::{KeyClaim, Layer, LayerKind, Layers, Record, surfaces};
-use gpui::{App, FocusHandle, WeakFocusHandle, Window};
-use std::rc::{Rc, Weak};
-
-/// Where focus goes once a surface closes, or nowhere.
-#[derive(Clone, Default)]
-pub(super) struct ReturnFocus {
-    focus: Option<WeakFocusHandle>,
-    /// The surface that held it. GPUI cannot tell once that surface is off screen.
-    within: Weak<Record>,
-    /// Whether `within` is final, once a frame has shown what has focus.
-    located: bool,
-    /// Set when it came from an older surface that closed, whose opening order this is. Surfaces
-    /// that share it hand the keyboard to each other before it returns.
-    inherited: Option<usize>,
-}
-
-impl ReturnFocus {
-    /// What has focus now, before `record` takes it.
-    pub fn current(record: &Rc<Record>, window: &Window, cx: &App) -> Self {
-        let Some(focus) = window.focused(cx) else {
-            return Self::default();
-        };
-        let mut current = Self {
-            focus: Some(focus.downgrade()),
-            ..Self::default()
-        };
-        current.locate(record, window, cx);
-        current
-    }
-
-    /// Finds the surface around a target of `record`. A field can have focus before it is drawn,
-    /// and only a frame tells what is around it.
-    fn locate(&mut self, record: &Rc<Record>, window: &Window, cx: &App) {
-        let Some(focus) = self.handle() else { return };
-        let within = cx
-            .global::<Layers>()
-            .all_in(window.window_handle().window_id())
-            .filter(|(_, other)| !Rc::ptr_eq(other, record) && other.holds(&focus, window))
-            .max_by_key(|(order, _)| *order);
-        self.located = focus.is_rendered(window);
-        // Off screen, a surface found earlier still counts.
-        if self.located || within.is_some() {
-            self.within = within.map_or_else(Weak::new, |(_, holder)| Rc::downgrade(&holder));
-        }
-    }
-
-    /// Leads to `to` instead. It stays in its group unless `to` brings another.
-    pub fn redirect(&mut self, to: &Self) {
-        *self = Self {
-            inherited: to.inherited.or(self.inherited),
-            ..to.clone()
-        };
-    }
-
-    fn is_within(&self, record: &Rc<Record>) -> bool {
-        let within = self.within.upgrade();
-        within.is_some_and(|within| Rc::ptr_eq(&within, record))
-    }
-
-    pub fn handle(&self) -> Option<FocusHandle> {
-        self.focus.as_ref()?.upgrade()
-    }
-
-    /// The surfaces it leads through, starting with the one that held it.
-    fn path(&self) -> Vec<Rc<Record>> {
-        let mut path: Vec<Rc<Record>> = Vec::new();
-        let mut next = self.within.upgrade();
-        while let Some(holder) = next.filter(|next| !path.iter().any(|seen| Rc::ptr_eq(seen, next)))
-        {
-            next = holder.return_focus.borrow().within.upgrade();
-            path.push(holder);
-        }
-        path
-    }
-
-    /// Where focus can go now. While the surface that held it is hidden, that is where the hidden
-    /// one returns focus. The target itself stays, since the surface may be back before it is used.
-    pub fn destination(&self) -> Option<FocusHandle> {
-        let path = self.path();
-        let hidden = path.iter().take_while(|holder| holder.passes_focus_on());
-        match hidden.last() {
-            Some(last) => last.return_focus.borrow().handle(),
-            None => self.handle(),
-        }
-    }
-
-    pub fn apply(&self, window: &mut Window, cx: &mut App) {
-        match self.destination() {
-            Some(focus) => window.focus(&focus, cx),
-            None => window.blur(cx),
-        }
-    }
-}
+use super::{KeyClaim, Layer, LayerKind, Layers, Record, return_focus::ReturnFocus, surfaces};
+use gpui::{App, FocusHandle, Window};
+use std::rc::Rc;
 
 /// `part` is going away, and `next` stands in for it in the same surface or on the page. Surfaces
 /// that would return focus into `part` return it there.
@@ -121,36 +30,12 @@ impl Record {
     pub(super) fn redirect_to(self: &Rc<Self>, to: &ReturnFocus, window: &Window, cx: &App) {
         let id = window.window_handle().window_id();
         for (_, other) in cx.global::<Layers>().all_in(id) {
-            let mut target = other.return_focus.borrow_mut();
+            let target = other.return_focus.borrow().clone();
             let holds = |focus: FocusHandle| self.holds(&focus, window);
-            let is_inside = target.is_within(self) || target.handle().is_some_and(holds);
-            if is_inside {
-                target.redirect(to);
+            if target.is_within(self) || target.handle().is_some_and(holds) {
+                other.take_over(to, window);
             }
         }
-    }
-
-    /// Returns focus to `to` from now on. A surface on the way there that would return focus into
-    /// this one returns it to where this one did so far, so that they do not lead to each other.
-    pub(super) fn return_to(self: &Rc<Self>, to: ReturnFocus) {
-        for holder in to.path() {
-            let mut target = holder.return_focus.borrow_mut();
-            if target.is_within(self) {
-                target.redirect(&self.return_focus.borrow());
-                break;
-            }
-        }
-        *self.return_focus.borrow_mut() = to;
-    }
-
-    pub(super) fn needs_locating(&self) -> bool {
-        let target = self.return_focus.borrow();
-        !target.located && target.handle().is_some()
-    }
-
-    /// Finds the surface around its return target. Call after a frame.
-    pub(super) fn locate_return(self: &Rc<Self>, window: &Window, cx: &App) {
-        self.return_focus.borrow_mut().locate(self, window, cx);
     }
 
     /// Moves focus out of a surface that has gone to another window.
@@ -197,24 +82,22 @@ impl Layer {
         let closed_order = record.closed_order.get();
         record.redirect_to(&returns, window, cx);
         let (previous, inherited) = (returns.handle(), returns.inherited);
-        let destination = returns.destination();
+        let destination = returns.resolved();
         if let Some(previous) = &previous {
-            let shared = ReturnFocus {
-                inherited: inherited.or(Some(closed_order)),
-                ..returns
-            };
+            let mut shared = returns;
+            shared.inherited = inherited.or(Some(closed_order));
             // Hidden ones too, since they may return.
             for (order, newer) in cx.global::<Layers>().all_in(self.window_id()) {
                 if order <= closed_order || newer.is_hint() {
                     continue;
                 }
-                let mut target = newer.return_focus.borrow_mut();
+                let target = newer.return_focus.borrow().clone();
                 let shares = target.inherited.is_some() || newer.key_claim.get() == KeyClaim::List;
-                if target
+                let takes_over = target
                     .handle()
-                    .is_none_or(|focus| shares && focus == *previous)
-                {
-                    target.clone_from(&shared);
+                    .is_none_or(|focus| shares && focus == *previous);
+                if takes_over && !shared.leads_into(&newer, window) {
+                    *newer.return_focus.borrow_mut() = shared.clone();
                 }
             }
         }
@@ -231,10 +114,11 @@ impl Layer {
             let had_keys = inherited.is_some() && is_shared && takes_keys;
             had_keys || unfocused && (is_newer || other.key_claim.get() == KeyClaim::Waiting)
         };
-        match destination.filter(|_| !surfaces(window, cx).iter().any(is_owed)) {
-            Some(previous) => window.focus(&previous, cx),
-            None if unfocused => {}
-            None => window.blur(cx),
+        let is_kept = surfaces(window, cx).iter().any(is_owed);
+        if !is_kept && destination.handle().is_some() {
+            destination.apply(window, cx);
+        } else if !unfocused {
+            window.blur(cx);
         }
     }
 
@@ -256,7 +140,8 @@ impl Layer {
                 return;
             }
             match previous
-                .destination()
+                .resolved()
+                .handle()
                 .filter(|focus| focus.is_rendered(window))
             {
                 Some(previous) => window.focus(&previous, cx),

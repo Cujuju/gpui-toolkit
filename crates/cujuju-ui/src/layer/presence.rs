@@ -4,7 +4,7 @@
 //! again it takes no keys, blocks nothing and holds no focus.
 
 use super::{
-    Layer, LayerKind, Layers, ModalOpened, Record, focus::ReturnFocus, lose_sight_of_keys,
+    Layer, LayerKind, Layers, ModalOpened, Record, lose_sight_of_keys, return_focus::ReturnFocus,
     watch_window,
 };
 use gpui::{App, AsyncWindowContext, FocusHandle, GlobalElementId, WeakFocusHandle, Window};

@@ -1,16 +1,16 @@
 //! Shared ordering, ownership and dismissal for floating surfaces.
 //!
 //! `rounds` decides when each surface is placed, `presence` follows what is on screen, and `focus`
-//! returns focus. `keys` tells a new key press from a held one.
+//! returns focus to what `return_focus` works out. `keys` tells a new key press from a held one.
 
 mod focus;
 mod keys;
 mod presence;
+mod return_focus;
 mod rounds;
 
 use crate::hooks::EscapeOwner;
 use cujuju_core::overlay::Rect;
-use focus::ReturnFocus;
 pub(crate) use focus::replace_part;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AvailableSpace, Bounds, Context, DispatchPhase, Element,
@@ -27,6 +27,7 @@ pub(crate) use keys::{
     watch_keys, watch_window,
 };
 use presence::{Released, Stage, end_gestures, release_focus};
+use return_focus::ReturnFocus;
 pub(crate) use rounds::{Page, mark_page};
 use rounds::{Placement, Rounds, Turn};
 use std::{
