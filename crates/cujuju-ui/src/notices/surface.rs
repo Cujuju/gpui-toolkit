@@ -1,6 +1,9 @@
 use super::*;
 use crate::hooks::floating_bounds;
-use gpui::{Div, Pixels, Size, canvas, div, px, size};
+use gpui::{
+    AnyWindowHandle, Div, Hitbox, HitboxBehavior, MouseExitEvent, MouseMoveEvent, Pixels, Size,
+    canvas, div, px, size,
+};
 
 pub(super) const GAP: f32 = 8.;
 pub(super) const INSET: f32 = 12.;
@@ -18,7 +21,92 @@ pub(super) enum Panel {
     Warm,
 }
 
+/// A panel, its window and whether that window is a native popup.
+pub(super) type Hover = (Panel, AnyWindowHandle, bool);
+
+/// Whether the pointer is still in a window. GPUI keeps its last position after it leaves, so a
+/// later frame would hover the panel again.
+#[derive(Default)]
+pub(super) struct Pointer {
+    exited: bool,
+    /// Windows and Linux report the window under the pointer. Trust its loss only after a report.
+    reported: bool,
+}
+
+impl Pointer {
+    fn inside(&mut self, w: &Window) -> bool {
+        // On macOS this reads window activation, which popups never have.
+        if cfg!(target_os = "macos") {
+            return !self.exited;
+        }
+        let hovered = w.is_window_hovered();
+        self.reported |= hovered;
+        !self.exited && (hovered || !self.reported)
+    }
+}
+
 impl NoticeCenter {
+    pub(super) fn shows(&self, &(panel, handle, native): &Hover) -> bool {
+        self.owns(handle, native) && self.panels(false).contains(&panel)
+    }
+
+    fn hover(&mut self, hover: Hover, over: bool, cx: &mut Context<Self>) {
+        let was = !self.hovered.is_empty();
+        if over && self.shows(&hover) {
+            self.hovered.insert(hover);
+        } else {
+            self.hovered.remove(&hover);
+        }
+        let paused = !self.hovered.is_empty();
+        if was != paused {
+            self.queue_mut(cx).pause(paused, now(cx));
+            self.refresh(cx);
+        }
+    }
+
+    /// Reads the hit test instead of `on_hover`, which misses the pointer leaving the window.
+    fn track_hover(
+        &mut self,
+        panel: Panel,
+        hitbox: Hitbox,
+        native: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = w.window_handle();
+        let id = handle.window_id();
+        let hover = (panel, handle, native);
+        let over = self.pointers.entry(id).or_default().inside(w) && hitbox.should_handle_scroll(w);
+        if over != self.hovered.contains(&hover) {
+            let weak = cx.weak_entity();
+            cx.defer(move |cx| {
+                weak.update(cx, |s, cx| s.hover(hover, over, cx)).ok();
+            });
+        }
+        let weak = cx.weak_entity();
+        w.on_mouse_event(move |_: &MouseMoveEvent, phase, w, cx| {
+            if phase.capture() {
+                weak.update(cx, |s, cx| {
+                    let pointer = s.pointers.entry(id).or_default();
+                    pointer.exited = false;
+                    let over = pointer.inside(w) && hitbox.should_handle_scroll(w);
+                    s.hover(hover, over, cx);
+                })
+                .ok();
+            }
+        });
+        let weak = cx.weak_entity();
+        w.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+            if phase.capture() {
+                weak.update(cx, |s, cx| {
+                    s.pointers.entry(id).or_default().exited = true;
+                    s.hover(hover, false, cx);
+                })
+                .ok();
+            }
+        });
+    }
+
     pub(super) fn panels(&self, top: bool) -> Vec<Panel> {
         let config = self.queue.config();
         let items = self.queue.items();
@@ -137,66 +225,53 @@ impl NoticeCenter {
             .w_full()
             .relative()
             .child(child)
-            .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
-            .on_hover(cx.listener(move |s, over: &bool, _, cx| {
-                if s.owns(handle, native) {
-                    if *over {
-                        s.hovered = Some((panel, handle, native));
-                    } else if s.hovered == Some((panel, handle, native)) {
-                        s.hovered = None;
-                    } else {
-                        return;
-                    }
-                    s.queue_mut(cx).pause(*over, now(cx));
-                    s.refresh(cx);
-                }
-            }))
-            .when(native || !ids.is_empty(), |root| {
-                root.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, _, w, cx| {
-                            if bounds.size.height <= px(0.) || bounds.size.width <= px(0.) {
-                                return;
-                            }
-                            w.defer(cx, move |_, cx| {
-                                weak.update(cx, |s, cx| {
-                                    if !s.owns(handle, native) {
-                                        return;
-                                    }
-                                    if let Some(windows) = &mut s.native
-                                        && windows.measure(panel, bounds.size.height)
-                                    {
-                                        s.refresh(cx);
-                                        return;
-                                    }
-                                    if !ids.is_empty() {
-                                        for id in ids {
-                                            s.queue_mut(cx).painted(id, now(cx));
-                                        }
-                                        if let Some(windows) = &mut s.native
-                                            && windows.measure(panel, bounds.size.height)
-                                        {
-                                            s.refresh(cx);
-                                            return;
-                                        }
-                                        if !ids.is_empty() {
-                                            for id in ids {
-                                                s.queue.painted(id, now(cx));
-                                            }
-                                            s.refresh(cx);
-                                        }
-                                    })
-                                    .ok();
+            .child(
+                canvas(
+                    |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds, hitbox, w, cx| {
+                        weak.update(cx, |s, cx| {
+                            s.track_hover(panel, hitbox, native, w, cx);
+                            // Nothing else reports a preference change while a transition runs.
+                            if s.reduce_motion != cx.reduce_motion() {
+                                let weak = cx.weak_entity();
+                                cx.defer(move |cx| {
+                                    weak.update(cx, |s, cx| s.refresh(cx)).ok();
                                 });
-                            },
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
-                })
-                .into_any_element(),
-        )
+                            }
+                        })
+                        .ok();
+                        if bounds.size.height <= px(0.)
+                            || bounds.size.width <= px(0.)
+                            || (!native && ids.is_empty())
+                        {
+                            return;
+                        }
+                        w.defer(cx, move |_, cx| {
+                            weak.update(cx, |s, cx| {
+                                if !s.owns(handle, native) {
+                                    return;
+                                }
+                                if let Some(windows) = &mut s.native
+                                    && windows.measure(panel, bounds.size.height)
+                                {
+                                    s.refresh(cx);
+                                    return;
+                                }
+                                if !ids.is_empty() {
+                                    for id in ids {
+                                        s.queue_mut(cx).painted(id, now(cx));
+                                    }
+                                    s.refresh(cx);
+                                }
+                            })
+                            .ok();
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .into_any_element()
     }
 
     pub(super) fn stack(

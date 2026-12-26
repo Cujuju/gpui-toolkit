@@ -93,7 +93,10 @@ pub struct NoticeCenter {
     _observers: Vec<Subscription>,
     scroll: gpui::ScrollHandle,
     last_tail: Option<(bool, u64)>,
-    hovered: Option<(surface::Panel, gpui::AnyWindowHandle, bool)>,
+    /// Every popup window tracks its own pointer, so more than one can report it for a moment.
+    hovered: HashSet<surface::Hover>,
+    pointers: HashMap<gpui::WindowId, surface::Pointer>,
+    reduce_motion: bool,
     morph: motion::Morph,
 }
 impl EventEmitter<Event> for NoticeCenter {}
@@ -110,7 +113,11 @@ impl NoticeCenter {
         });
         let weak = cx.weak_entity();
         let close = cx.on_window_closed(move |cx, id| {
-            weak.update(cx, |s, cx| s.closed(id, cx)).ok();
+            weak.update(cx, |s, cx| {
+                s.pointers.remove(&id);
+                s.closed(id, cx);
+            })
+            .ok();
         });
         let observe = cx.observe_self(|s, cx| s.probe_empty(cx));
         cx.on_release(|s, cx| {
@@ -128,7 +135,9 @@ impl NoticeCenter {
             _observers: vec![display, close, observe],
             scroll: gpui::ScrollHandle::new(),
             last_tail: None,
-            hovered: None,
+            hovered: HashSet::new(),
+            pointers: HashMap::new(),
+            reduce_motion: cx.reduce_motion(),
             morph: Default::default(),
         }
     }
@@ -189,6 +198,7 @@ impl NoticeCenter {
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let time = now(cx);
+        self.reduce_motion = cx.reduce_motion();
         let mut delay = self.queue_mut(cx).advance(time);
         let config = self.queue.config();
         let top = config.style == Style::Top && config.delivery != Delivery::System;
@@ -199,10 +209,11 @@ impl NoticeCenter {
             !top || config.reduced_motion || cx.reduce_motion(),
         );
         self.sync_windows(cx);
-        if let Some((panel, handle, native)) = self.hovered
-            && (!self.owns(handle, native) || !self.panels(false).contains(&panel))
-        {
-            self.hovered = None;
+        let mut hovered = std::mem::take(&mut self.hovered);
+        let was = !hovered.is_empty();
+        hovered.retain(|hover| self.shows(hover));
+        self.hovered = hovered;
+        if was && self.hovered.is_empty() {
             self.queue_mut(cx).pause(false, time);
             delay = self.queue_mut(cx).advance(time);
         }

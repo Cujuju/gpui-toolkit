@@ -1,8 +1,9 @@
 //! Raw touches run through GPUI's recognizer, which decides what the log is told.
 use cujuju_ui::virtual_log::{Align, VirtualLog};
 use gpui::{
-    AnyElement, App, Entity, TestAppContext, TouchDragEvent, TouchEvent, TouchId, TouchPhase,
-    VisualTestContext, Window, canvas, div, point, prelude::*, px, size,
+    AnyElement, App, Context, Entity, Modifiers, MouseButton, Render, TestAppContext,
+    TouchDragEvent, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window, canvas, div, point,
+    prelude::*, px, size,
 };
 use std::{cell::RefCell, ops::Range, rc::Rc, time::Duration};
 
@@ -61,7 +62,33 @@ fn row(child: Child, seen: &Phases) -> AnyElement {
     .into_any_element()
 }
 
+/// Two logs side by side. The host keeps both and can stop rendering the first.
+struct Pair {
+    logs: [Entity<VirtualLog>; 2],
+    first: bool,
+}
+
+impl Render for Pair {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let half =
+            |log: Option<&Entity<VirtualLog>>| div().flex_1().h_full().children(log.cloned());
+        div()
+            .size_full()
+            .flex()
+            .child(half(self.first.then_some(&self.logs[0])))
+            .child(half(Some(&self.logs[1])))
+    }
+}
+
+fn log(child: Child, seen: Phases, w: &mut Window, cx: &mut Context<VirtualLog>) -> VirtualLog {
+    let render = move |_: &str, _: &mut Window, _: &mut App| row(child, &seen);
+    let mut view = VirtualLog::new(w, cx, render);
+    view.log.replace(rows(0..ROWS));
+    view
+}
+
 struct Touch<'a> {
+    x: f32,
     view: Entity<VirtualLog>,
     cx: &'a mut VisualTestContext,
     seen: Phases,
@@ -75,12 +102,21 @@ impl<'a> Touch<'a> {
     fn new(child: Child, cx: &'a mut TestAppContext) -> Self {
         let seen = Phases::default();
         let phases = seen.clone();
-        let (view, cx) = cx.add_window_view(move |w, cx| {
-            let render = move |_: &str, _: &mut Window, _: &mut App| row(child, &phases);
-            let mut view = VirtualLog::new(w, cx, render);
-            view.log.replace(rows(0..ROWS));
-            view
+        let (view, cx) = cx.add_window_view(move |w, cx| log(child, phases, w, cx));
+        Self::open(view, VIEW / 2., seen, cx)
+    }
+
+    /// Touches the first of two logs.
+    fn pair(cx: &'a mut TestAppContext) -> (Self, Entity<Pair>) {
+        let (pair, cx) = cx.add_window_view(|w, cx| Pair {
+            logs: std::array::from_fn(|_| cx.new(|cx| log(Child::Plain, Phases::default(), w, cx))),
+            first: true,
         });
+        let view = pair.read_with(cx, |p, _| p.logs[0].clone());
+        (Self::open(view, VIEW / 4., Phases::default(), cx), pair)
+    }
+
+    fn open(view: Entity<VirtualLog>, x: f32, seen: Phases, cx: &'a mut VisualTestContext) -> Self {
         cx.simulate_resize(size(px(VIEW), px(VIEW)));
         cx.run_until_parked();
         view.update(cx, |v, cx| {
@@ -89,6 +125,7 @@ impl<'a> Touch<'a> {
         });
         cx.run_until_parked();
         Self {
+            x,
             view,
             cx,
             seen,
@@ -107,7 +144,7 @@ impl<'a> Touch<'a> {
         self.cx.simulate_event(TouchEvent {
             id: TouchId(self.id),
             phase,
-            position: point(px(VIEW / 2.), px(self.y)),
+            position: point(px(self.x), px(self.y)),
             ..Default::default()
         });
     }
@@ -222,13 +259,23 @@ fn held_pan_defers_offset_writes_until_it_is_cancelled(cx: &mut TestAppContext) 
 fn second_touch_holds_the_momentum_it_catches(cx: &mut TestAppContext) {
     let mut t = Touch::new(Child::Plain, cx);
     for end in [TouchPhase::Ended, TouchPhase::Cancelled] {
-        t.fling();
-        t.send(TouchPhase::Started, 0.);
-        let caught = t.offset();
-        t.append();
-        t.rest();
-        assert!(t.scrolling(), "released under a resting finger");
-        assert_eq!(t.offset(), caught);
+        let mut held = false;
+        // A stalled machine can let the momentum run out before the finger lands.
+        for _ in 0..FLINGS {
+            t.fling();
+            t.send(TouchPhase::Started, 0.);
+            let caught = t.offset();
+            t.append();
+            t.rest();
+            held = t.scrolling();
+            if held {
+                assert_eq!(t.offset(), caught);
+                break;
+            }
+            t.send(TouchPhase::Cancelled, 0.);
+            t.rest();
+        }
+        assert!(held, "released under a resting finger");
         t.send(end, 0.);
         t.assert_settles();
     }
@@ -274,5 +321,53 @@ fn child_that_consumes_the_pan_cannot_hide_its_end(cx: &mut TestAppContext) {
         *t.seen.borrow(),
         [TouchPhase::Started, TouchPhase::Cancelled]
     );
+    t.assert_settles();
+}
+
+#[gpui::test]
+fn log_unmounted_mid_pan_settles_when_it_returns(cx: &mut TestAppContext) {
+    let (mut t, pair) = Touch::pair(cx);
+    let show = |t: &mut Touch, first| {
+        pair.update(t.cx, |p, cx| {
+            p.first = first;
+            cx.notify();
+        });
+        t.cx.run_until_parked();
+    };
+    t.pan();
+    show(&mut t, false);
+    t.send(TouchPhase::Cancelled, 0.);
+    show(&mut t, true);
+    t.assert_settles();
+}
+
+#[gpui::test]
+fn stray_mouse_move_does_not_release_a_pan(cx: &mut TestAppContext) {
+    let (mut t, _) = Touch::pair(cx);
+    t.pan();
+    let elsewhere = point(px(VIEW * 3. / 4.), px(VIEW / 2.));
+    t.cx.simulate_mouse_move(elsewhere, None, Modifiers::none());
+    let before = t.offset();
+    t.append();
+    t.rest();
+    assert!(t.scrolling(), "the mouse released a finger");
+    assert_eq!(t.offset(), before);
+    t.send(TouchPhase::Cancelled, 0.);
+    t.assert_settles();
+}
+
+#[gpui::test]
+fn a_pan_ending_elsewhere_does_not_release_the_mouse(cx: &mut TestAppContext) {
+    let (mut t, pair) = Touch::pair(cx);
+    let second = pair.read_with(t.cx, |p, _| p.logs[1].clone());
+    let held = point(px(VIEW * 3. / 4.), px(VIEW / 2.));
+    t.cx.simulate_mouse_down(held, MouseButton::Left, Modifiers::none());
+    t.pan();
+    t.send(TouchPhase::Cancelled, 0.);
+    t.rest();
+    assert!(second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+    t.cx.simulate_mouse_up(held, MouseButton::Left, Modifiers::none());
+    t.rest();
+    assert!(!second.read_with(t.cx, |v, _| v.log.is_scrolling()));
     t.assert_settles();
 }

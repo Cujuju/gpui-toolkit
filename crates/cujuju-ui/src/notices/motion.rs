@@ -35,6 +35,11 @@ impl Morph {
         }
     }
 
+    #[cfg(test)]
+    pub fn moving(&self) -> bool {
+        self.start.is_some()
+    }
+
     fn current(&self, time: Instant) -> (f32, f32) {
         let Some(start) = self.start else {
             return self.to;

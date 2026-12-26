@@ -3,8 +3,8 @@ mod draw;
 use crate::hooks::{AfterFrame, Hotkey};
 pub use cujuju_core::virtual_log::*;
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, HitboxBehavior, KeyDownEvent, MouseButton,
-    Role, ScrollEvent, ScrollSource, TouchPhase, Window, canvas, div, prelude::*,
+    AnyElement, App, Context, EntityId, EventEmitter, FocusHandle, HitboxBehavior, KeyDownEvent,
+    MouseButton, Role, ScrollEvent, ScrollSource, TouchPhase, Window, canvas, div, prelude::*,
 };
 
 pub struct RowMenu(pub String);
@@ -12,6 +12,24 @@ impl EventEmitter<RowMenu> for VirtualLog {}
 impl EventEmitter<PageRequest> for VirtualLog {}
 
 type Renderer = dyn Fn(&str, &mut Window, &mut App) -> AnyElement;
+
+#[derive(Clone, Copy)]
+enum Contact {
+    Mouse,
+    Touch,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Contacts {
+    mouse: bool,
+    touch: bool,
+}
+
+impl Contacts {
+    fn held(self) -> bool {
+        self.mouse || self.touch
+    }
+}
 
 pub struct VirtualLog {
     pub log: Log,
@@ -21,7 +39,9 @@ pub struct VirtualLog {
     focus: FocusHandle,
     current: Option<String>,
     frame: AfterFrame,
-    pressed: bool,
+    contacts: Contacts,
+    /// Changes when the log returns after frames without it, where it saw no release.
+    mount: Option<EntityId>,
 }
 
 impl VirtualLog {
@@ -32,13 +52,13 @@ impl VirtualLog {
     ) -> Self {
         cx.observe_window_activation(window, |s, w, cx| {
             if !w.is_window_active() {
-                s.pointer(false, w, cx)
+                s.release(w, cx)
             }
         })
         .detach();
         cx.observe_window_visibility(window, |s, _, w, cx| {
             if !w.is_visible() {
-                s.pointer(false, w, cx)
+                s.release(w, cx)
             }
         })
         .detach();
@@ -49,7 +69,8 @@ impl VirtualLog {
             focus: cx.focus_handle().tab_stop(true),
             current: None,
             frame: AfterFrame::default(),
-            pressed: false,
+            contacts: Contacts::default(),
+            mount: None,
         }
     }
 
@@ -67,7 +88,7 @@ impl VirtualLog {
 
     fn tick(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
-        if self.pressed || !self.log.is_scrolling() {
+        if self.contacts.held() || !self.log.is_scrolling() {
             return;
         }
         let weak = cx.weak_entity();
@@ -80,13 +101,26 @@ impl VirtualLog {
         });
     }
 
-    fn pointer(&mut self, pressed: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self.pressed == pressed {
-            return;
+    fn contact(&mut self, by: Contact, down: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let mut next = self.contacts;
+        match by {
+            Contact::Mouse => next.mouse = down,
+            Contact::Touch => next.touch = down,
         }
-        self.pressed = pressed;
-        self.log.pointer(pressed, cx.background_executor().now());
-        self.tick(w, cx);
+        self.set_contacts(next, w, cx);
+    }
+
+    fn release(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.set_contacts(Contacts::default(), w, cx);
+    }
+
+    fn set_contacts(&mut self, next: Contacts, w: &mut Window, cx: &mut Context<Self>) {
+        let (was, held) = (self.contacts.held(), next.held());
+        self.contacts = next;
+        if was != held {
+            self.log.pointer(held, cx.background_executor().now());
+            self.tick(w, cx);
+        }
     }
 
     fn scroll(&mut self, delta: f64, w: &mut Window, cx: &mut Context<Self>) {
@@ -147,9 +181,16 @@ impl VirtualLog {
 }
 
 impl Render for VirtualLog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let key = ("log-mount", cx.entity_id());
+        let mount = w.use_keyed_state(key, cx, |_, _| ()).entity_id();
+        if self.mount.replace(mount) != Some(mount) && self.contacts.held() {
+            cx.defer_in(w, |s, w, cx| s.release(w, cx));
+        }
         let weak = cx.weak_entity();
-        let pointer = cx.listener(|s, down: &bool, w, cx| s.pointer(*down, w, cx));
+        let contact = cx.listener(|s, (by, down): &(Contact, bool), w, cx| {
+            s.contact(*by, *down, w, cx);
+        });
         div()
             .id("log")
             .role(Role::ListBox)
@@ -167,7 +208,7 @@ impl Render for VirtualLog {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|s, _, w, cx| s.pointer(true, w, cx)),
+                cx.listener(|s, _, w, cx| s.contact(Contact::Mouse, true, w, cx)),
             )
             .on_key_down(cx.listener(Self::keys))
             .child(
@@ -183,17 +224,17 @@ impl Render for VirtualLog {
                         for mut row in rows {
                             row.paint(w, cx);
                         }
-                        let pointer = std::rc::Rc::new(pointer);
-                        let release = pointer.clone();
+                        let contact = std::rc::Rc::new(contact);
+                        let release = contact.clone();
                         w.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, w, cx| {
                             if phase.capture() {
-                                release(&false, w, cx)
+                                release(&(Contact::Mouse, false), w, cx)
                             }
                         });
-                        let lost = pointer.clone();
+                        let lost = contact.clone();
                         w.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, w, cx| {
                             if phase.capture() && e.pressed_button.is_none() {
-                                lost(&false, w, cx)
+                                lost(&(Contact::Mouse, false), w, cx)
                             }
                         });
                         // GPUI reports no end for a touch cancelled before it pans, so contact starts
@@ -204,9 +245,11 @@ impl Render for VirtualLog {
                             }
                             match e.touch_phase {
                                 TouchPhase::Started if hitbox.should_handle_scroll(w) => {
-                                    pointer(&true, w, cx)
+                                    contact(&(Contact::Touch, true), w, cx)
                                 }
-                                TouchPhase::Ended | TouchPhase::Cancelled => pointer(&false, w, cx),
+                                TouchPhase::Ended | TouchPhase::Cancelled => {
+                                    contact(&(Contact::Touch, false), w, cx)
+                                }
                                 _ => {}
                             }
                         });

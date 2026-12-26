@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{Modifiers, TestAppContext, VisualTestContext, div, point, px};
+use gpui::{Modifiers, MouseExitEvent, TestAppContext, VisualTestContext, div, point, px};
 use std::{cell::RefCell, rc::Rc};
 
 fn input() -> Input {
@@ -344,10 +344,10 @@ fn preference_change_ends_a_fade_already_running(cx: &mut TestAppContext) {
     center.update(cx, |s, cx| {
         s.clear(cx);
         assert_eq!(s.queue.items().len(), 1);
-        cx.set_reduce_motion(true);
-        s.refresh(cx);
-        assert!(s.queue.items().is_empty());
     });
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.run_until_parked();
+    center.read_with(cx, |s, _| assert!(s.queue.items().is_empty()));
 }
 
 #[gpui::test]
@@ -390,4 +390,49 @@ fn key_press_keeps_the_pause_under_a_still_pointer(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(point(px(0.), px(0.)), None, Modifiers::none());
     cx.run_until_parked();
     center.read_with(cx, |s, _| assert!(!s.queue.paused()));
+}
+
+#[gpui::test]
+fn preference_change_ends_a_morph_already_running(cx: &mut TestAppContext) {
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    center.update(cx, |s, cx| {
+        s.configure(
+            Config {
+                style: Style::Top,
+                ..Default::default()
+            },
+            cx,
+        );
+        _ = s.show(input(), cx);
+    });
+    cx.run_until_parked();
+    center.read_with(cx, |s, _| assert!(s.morph.moving()));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.run_until_parked();
+    center.read_with(cx, |s, _| assert!(!s.morph.moving()));
+}
+
+#[gpui::test]
+fn leaving_the_window_resumes_until_the_pointer_returns(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    center.update(cx, |s, cx| _ = s.show(input(), cx));
+    cx.run_until_parked();
+    let card = cx.debug_bounds("card-1").unwrap().center();
+    let paused = |cx: &mut VisualTestContext| center.read_with(cx, |s, _| s.queue.paused());
+    cx.simulate_mouse_move(card, None, Modifiers::none());
+    assert!(paused(cx));
+    cx.simulate_event(MouseExitEvent {
+        position: card,
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert!(!paused(cx));
+    // GPUI still remembers the last position inside the window when it draws again.
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(!paused(cx));
+    cx.simulate_mouse_move(card, None, Modifiers::none());
+    cx.run_until_parked();
+    assert!(paused(cx));
 }
