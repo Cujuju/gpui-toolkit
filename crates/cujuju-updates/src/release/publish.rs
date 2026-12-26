@@ -1,5 +1,7 @@
 use super::{
-    ReleaseConfig, SignedUpdates, check_platforms, lock_dist,
+    ReleaseConfig, SignedUpdates, check_platforms,
+    github::{ReleaseView, failed, view, view_again},
+    lock_dist,
     published::Published,
     read_key, sign_updates,
     uploads::{Uploads, asset_name},
@@ -8,86 +10,16 @@ use crate::{
     Error, Result, UpdatePlatform,
     error::bail,
     hash::{github_digest, github_file_digest},
-    manifest::{ASSET_UPLOADED, UPDATE_PLATFORMS},
+    manifest::UPDATE_PLATFORMS,
     version::Version,
 };
-use cujuju_core::process::{CommandError, CommandRunner, display_command};
-use serde::Deserialize;
+use cujuju_core::process::{CommandRunner, display_command};
 use sha2::{Digest, Sha256};
 use std::fs;
 
-/// What gh prints when a release does not exist. Any other failure is a real one.
-const RELEASE_NOT_FOUND: &str = "release not found";
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ReleaseView {
-    is_draft: bool,
-    is_prerelease: bool,
-    pub tag_name: String,
-    assets: Vec<Asset>,
-}
-#[derive(Deserialize)]
-pub(super) struct Asset {
-    name: String,
-    state: String,
-    pub size: u64,
-    digest: Option<String>,
-}
-
-impl Asset {
-    pub fn finished(&self) -> bool {
-        self.state == ASSET_UPLOADED && self.size > 0
-    }
-    fn holds(&self, digest: &str) -> bool {
-        self.finished() && self.digest.as_deref() == Some(digest)
-    }
-}
-
-impl ReleaseView {
-    pub fn asset(&self, name: &str) -> Option<&Asset> {
-        self.assets.iter().find(|asset| asset.name == name)
-    }
-    /// The manifest goes last, so a finished one means a finished platform.
-    fn completed(&self, platform: UpdatePlatform) -> bool {
-        let manifest = self.asset(&platform.manifest_name());
-        manifest.is_some_and(Asset::finished)
-    }
-}
-
-/// Uploads to a draft reach nobody, and whoever is making it may still delete it.
-fn refuse_draft(release: &ReleaseView, tag: &str) -> Result<()> {
-    if release.is_draft {
-        bail!("{tag} is an unpublished draft; publish or delete it on GitHub first");
-    }
-    Ok(())
-}
-
-pub(super) fn failed(error: CommandError) -> Error {
-    Error::new(error.to_string())
-}
-
-/// The release at `tag`, or the latest stable one. None when it does not exist.
-fn view(
-    commands: &dyn CommandRunner,
-    repo: &str,
-    tag: Option<&str>,
-) -> Result<Option<ReleaseView>> {
-    let mut args = vec!["release", "view"];
-    args.extend(tag);
-    args.extend([
-        "--repo",
-        repo,
-        "--json",
-        "isDraft,isPrerelease,tagName,assets",
-    ]);
-    match commands.run("gh", &args) {
-        Ok(json) => serde_json::from_str(&json)
-            .map(Some)
-            .map_err(|error| Error::new(format!("gh sent an invalid answer: {error}"))),
-        Err(error) if error.message.contains(RELEASE_NOT_FOUND) => Ok(None),
-        Err(error) => Err(failed(error)),
-    }
-}
+/// What to do when a nightly and a promotion overlapped.
+const CHECK_AGAIN: &str =
+    "make it a prerelease again on GitHub, then promote it to check every build";
 
 /// Prints every write, and skips it on a dry run.
 fn write(commands: &dyn CommandRunner, args: &[&str], dry_run: bool) -> Result<()> {
@@ -163,9 +95,9 @@ fn add_extra_files(
 }
 
 /// Whether the release holds exactly these contents.
-fn holds(release: Option<&ReleaseView>, uploads: &Uploads) -> bool {
+fn holds(release: &ReleaseView, uploads: &Uploads) -> bool {
     uploads.iter().all(|(name, upload)| {
-        let asset = release.and_then(|release| release.asset(name));
+        let asset = release.asset(name);
         asset.is_some_and(|asset| asset.holds(&upload.digest))
     })
 }
@@ -201,10 +133,7 @@ pub fn nightly(
     let repo = config.repo.as_str();
     let existing = view(commands, repo, Some(&tag))?;
     if let Some(release) = &existing {
-        refuse_draft(release, &tag)?;
-        if !release.is_prerelease {
-            bail!("{tag} is already stable; nightlies never change a stable release");
-        }
+        release.check_nightly()?;
         if release.completed(platform) {
             bail!(
                 "{tag} already has {}'s update; commit and push to make a new version",
@@ -238,21 +167,34 @@ pub fn nightly(
         write(commands, &args, dry_run)
     };
     upload(&paths)?;
-    if !dry_run && !holds(view(commands, repo, Some(&tag))?.as_ref(), &uploads) {
-        bail!("the files in {tag} aren't the ones just signed, so its manifest is withheld");
+    if !dry_run {
+        let release = view_again(commands, repo, &tag)?;
+        release.check_nightly()?;
+        if !holds(&release, &uploads) {
+            bail!("the files in {tag} aren't the ones just signed, so its manifest is withheld");
+        }
     }
     // The manifest marks completion, so it goes last.
     upload(&manifest_path)?;
-    if !dry_run && !holds(view(commands, repo, Some(&tag))?.as_ref(), &manifest_upload) {
-        bail!(
-            "{manifest_name} in {tag} isn't the one just signed; delete it with `gh release delete-asset` and retry"
-        );
+    if !dry_run {
+        let release = view_again(commands, repo, &tag)?;
+        if !holds(&release, &manifest_upload) {
+            bail!(
+                "{manifest_name} in {tag} isn't the one just signed; delete it with `gh release delete-asset` and retry"
+            );
+        }
+        if !release.is_prerelease {
+            bail!(
+                "{tag} became stable during this upload, so promotion never checked {manifest_name}; {CHECK_AGAIN}"
+            );
+        }
     }
     Ok(())
 }
 
 /// Checks a complete nightly and makes it the stable release, keeping its files and signatures.
-/// Run one at a time: GitHub can't compare versions while marking the latest release.
+/// GitHub can't lock a release, so run one at a time, after every nightly has finished. An overlap
+/// is refused, or reported by at least one command.
 pub fn promote(
     config: &ReleaseConfig,
     version: &str,
@@ -269,10 +211,7 @@ pub fn promote(
     let Some(release) = view(commands, repo, Some(&tag))? else {
         bail!("{tag} does not exist in {repo}");
     };
-    refuse_draft(&release, &tag)?;
-    if !release.is_prerelease {
-        bail!("{tag} is already stable");
-    }
+    release.check_nightly()?;
     let missing: Vec<_> = config
         .archs
         .iter()
@@ -307,8 +246,17 @@ pub fn promote(
             published.check(platform, required)?;
         }
     }
+    let current = view_again(commands, repo, &tag)?;
+    current.check_nightly()?;
+    if !current.same_assets(&release) {
+        bail!("{tag} changed while it was being checked; let its nightlies finish and retry");
+    }
     let notes = format!("{} {}", config.app_name, version.as_str());
     let mut args = vec!["release", "edit", &tag, "--repo", repo];
     args.extend(["--prerelease=false", "--latest", "--notes", &notes]);
-    write(commands, &args, dry_run)
+    write(commands, &args, dry_run)?;
+    if !dry_run && !view_again(commands, repo, &tag)?.same_assets(&release) {
+        bail!("{tag} changed while it became stable; {CHECK_AGAIN}");
+    }
+    Ok(())
 }

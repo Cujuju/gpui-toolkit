@@ -1,6 +1,6 @@
 //! Reads a release back from GitHub and checks it as an installed app would.
 use super::{
-    publish::{ReleaseView, failed},
+    github::{Asset, ReleaseView, failed},
     uploads::check_asset_name,
 };
 use crate::{
@@ -39,17 +39,25 @@ impl Published<'_> {
         for file in &manifest.files {
             file.verify(&manifest, self.context, self.public_key)?;
             check_asset_name(&file.name)?;
+            // Local disks may ignore case, but apps look for this exact name.
+            self.finished(&file.name)?;
             indexes.push(file.name.as_str());
         }
         self.download(&indexes, dir.path())?;
         for file in &manifest.files {
             let index = listed_index(&self.read(dir.path(), &file.name)?, file)?;
-            let pack = self.release.asset(&index.pack);
-            if !pack.is_some_and(|pack| pack.finished() && pack.size == index.pack_size()) {
-                bail!("{tag} lacks a complete {}", index.pack);
+            if self.finished(&index.pack)?.size != index.pack_size() {
+                bail!("{} in {tag} has the wrong size", index.pack);
             }
         }
         Ok(())
+    }
+
+    fn finished(&self, name: &str) -> Result<&Asset> {
+        match self.release.asset(name).filter(|asset| asset.finished()) {
+            Some(asset) => Ok(asset),
+            None => bail!("{} lacks a complete {name}", self.release.tag_name),
+        }
     }
 
     fn download(&self, names: &[&str], dir: &Path) -> Result<()> {

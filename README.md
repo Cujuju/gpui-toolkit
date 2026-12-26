@@ -69,9 +69,10 @@ the way out, after the last chance to cancel. Windows apps need an NSIS installe
 itself to `update-seed.bin` in the install folder, which lets later updates download only changes.
 
 A small release binary passes its arguments to `release::run_release_cli`. Run `keygen` once and
-keep the private key outside the repo. Run `nightly` on each OS, then `promote <version>`. Both
-accept `--dry-run`, which uploads nothing. Uploaded files are never replaced: after an interrupted
-upload, `nightly` skips identical files and names any that you must delete first.
+keep the private key outside the repo. Run `nightly` on each OS. When all have finished, run
+`promote <version>`. Both accept `--dry-run`, which uploads nothing. Uploaded files are never
+replaced: after an interrupted upload, `nightly` skips identical files and names any that you must
+delete first.
 
 ### Screenshots
 

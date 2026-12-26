@@ -1,6 +1,7 @@
 //! Release tooling, run on each OS after packaging.
 //! `nightly` signs this OS's update and uploads it to a prerelease. `promote` makes a nightly stable.
 mod cli;
+mod github;
 mod pack;
 mod publish;
 mod published;

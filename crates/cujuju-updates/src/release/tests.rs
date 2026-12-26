@@ -600,7 +600,7 @@ fn builds_missing_from_the_config_are_checked_before_promotion() {
                 gh.assets.borrow_mut().remove("update-darwin-x64.index");
                 let error = message(promote(&config, VERSION, &gh, false));
                 assert!(
-                    error.contains("no readable update-darwin-x64.index"),
+                    error.contains("lacks a complete update-darwin-x64.index"),
                     "{error}"
                 );
             } else {
@@ -608,6 +608,62 @@ fn builds_missing_from_the_config_are_checked_before_promotion() {
             }
         }
     }
+}
+
+/// Runs `rival` right after the `looks`th look at the release.
+fn after_looks(gh: &FakeGitHubCli, looks: usize, rival: Rival) {
+    *gh.rival.borrow_mut() = Some(match looks {
+        1 => rival,
+        _ => Box::new(move |gh| after_looks(gh, looks - 1, rival)),
+    });
+}
+
+#[test]
+fn a_nightly_that_overlaps_a_promotion_is_refused_or_reported() {
+    let platform = UpdatePlatform::Win32;
+    let manifest = platform.manifest_name();
+    // Before the manifest goes up, then too late to refuse.
+    for (looks, expected) in [(1, "already stable"), (2, "became stable during")] {
+        let (_dir, config, gh) = fixture(platform, true);
+        after_looks(&gh, looks, Box::new(|gh| gh.prerelease.set(false)));
+        let error = message(nightly(&config, platform, &gh, false));
+        assert!(error.contains(expected), "{error}");
+        assert_eq!(gh.assets.borrow().contains_key(&manifest), looks == 2);
+    }
+    for (looks, expected) in [
+        (1, "while it was being checked"),
+        (2, "while it became stable"),
+    ] {
+        let (_dir, config, gh) = fixture(platform, true);
+        nightly(&config, platform, &gh, false).unwrap();
+        after_looks(
+            &gh,
+            looks,
+            Box::new(|gh| {
+                let name = UpdatePlatform::Linux.manifest_name();
+                gh.assets.borrow_mut().insert(name, b"unchecked".to_vec());
+            }),
+        );
+        let error = message(promote(&config, VERSION, &gh, false));
+        assert!(error.contains(expected), "{error}");
+        assert_eq!(gh.prerelease.get(), looks == 1);
+    }
+}
+
+#[test]
+fn an_index_is_required_under_its_exact_name() {
+    let platform = UpdatePlatform::Win32;
+    let (_dir, config, gh) = fixture(platform, true);
+    nightly(&config, platform, &gh, false).unwrap();
+    let mut assets = gh.assets.borrow_mut();
+    let index = assets.remove("update-win32-x64.index").unwrap();
+    assets.insert("update-win32-X64.index".into(), index);
+    drop(assets);
+    let error = message(promote(&config, VERSION, &gh, false));
+    assert!(
+        error.contains("lacks a complete update-win32-x64.index"),
+        "{error}"
+    );
 }
 
 /// Changes one asset of a finished nightly.
@@ -645,10 +701,13 @@ fn only_a_release_that_installed_apps_accept_is_promoted() {
             |a| a.get_mut("update-darwin-x64.index").unwrap().push(0),
             "does not match the signed",
         ),
-        (|a| drop(a.remove("update-darwin-x64.index")), "no readable"),
+        (
+            |a| drop(a.remove("update-darwin-x64.index")),
+            "lacks a complete",
+        ),
         (
             |a| a.get_mut("update-darwin-x64.pack").unwrap().truncate(1),
-            "lacks a complete",
+            "wrong size",
         ),
         (
             |a| drop(a.remove("update-darwin-x64.pack")),
@@ -656,7 +715,7 @@ fn only_a_release_that_installed_apps_accept_is_promoted() {
         ),
         (
             |a| a.get_mut("update-darwin-x64.pack").unwrap().push(0),
-            "lacks a complete",
+            "wrong size",
         ),
         (|a| pad(a, "update-darwin.json"), "oversized"),
         (|a| pad(a, "update-darwin-x64.index"), "oversized"),
