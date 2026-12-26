@@ -1,7 +1,7 @@
 //! Raw touches run through GPUI's recognizer, which decides what the log is told.
 use cujuju_ui::virtual_log::{Align, VirtualLog};
 use gpui::{
-    AnyElement, App, Context, Entity, Modifiers, MouseButton, Render, TestAppContext,
+    AnyElement, App, Context, Entity, Modifiers, MouseButton, Render, ScrollEvent, TestAppContext,
     TouchDragEvent, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window, canvas, div, point,
     prelude::*, px, size,
 };
@@ -32,6 +32,8 @@ enum Child {
     Plain,
     ClaimsDrag,
     ConsumesScroll,
+    /// Stops every release in the capture phase.
+    CapturesReleases,
 }
 
 type Phases = Rc<RefCell<Vec<TouchPhase>>>;
@@ -49,6 +51,20 @@ fn row(child: Child, seen: &Phases) -> AnyElement {
             seen.borrow_mut().push(e.touch_phase);
             cx.stop_propagation();
         }),
+        Child::CapturesReleases => row
+            .capture_any_mouse_up(|_, _, cx| cx.stop_propagation())
+            .child(canvas(
+                |_, _, _| (),
+                |_, _, w, _| {
+                    w.on_mouse_event(|e: &ScrollEvent, phase, _, cx| {
+                        let over =
+                            matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
+                        if phase.capture() && over {
+                            cx.stop_propagation();
+                        }
+                    });
+                },
+            )),
         Child::ClaimsDrag => row.child(
             canvas(
                 |_, _, _| (),
@@ -347,6 +363,18 @@ fn child_that_consumes_the_pan_cannot_hide_its_end(cx: &mut TestAppContext) {
     t.assert_settles();
 }
 
+#[gpui::test]
+fn child_that_captures_the_release_cannot_hide_it(cx: &mut TestAppContext) {
+    let mut t = Touch::new(Child::CapturesReleases, cx);
+    t.send(TouchPhase::Started, 0.);
+    t.send(TouchPhase::Ended, 0.);
+    t.assert_settles();
+    t.pan();
+    assert!(t.scrolling());
+    t.send(TouchPhase::Cancelled, 0.);
+    t.assert_settles();
+}
+
 fn place(pair: &Entity<Pair>, first: Slot, t: &mut Touch) {
     pair.update(t.cx, |p, cx| {
         p.first = first;
@@ -395,7 +423,7 @@ fn stray_mouse_move_does_not_release_a_pan(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_pan_ending_elsewhere_does_not_release_the_mouse(cx: &mut TestAppContext) {
+fn a_touch_ending_elsewhere_does_not_release_the_mouse(cx: &mut TestAppContext) {
     let (mut t, pair) = Touch::pair(cx);
     let second = pair.read_with(t.cx, |p, _| p.logs[1].clone());
     let held = point(px(VIEW * 3. / 4.), px(VIEW / 2.));
@@ -404,6 +432,19 @@ fn a_pan_ending_elsewhere_does_not_release_the_mouse(cx: &mut TestAppContext) {
     t.send(TouchPhase::Cancelled, 0.);
     t.rest();
     assert!(second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+    t.send(TouchPhase::Started, 0.);
+    t.send(TouchPhase::Ended, 0.);
+    t.rest();
+    assert!(
+        second.read_with(t.cx, |v, _| v.log.is_scrolling()),
+        "a tap released the mouse"
+    );
+    t.cx.simulate_mouse_up(held, MouseButton::Right, Modifiers::none());
+    t.rest();
+    assert!(
+        second.read_with(t.cx, |v, _| v.log.is_scrolling()),
+        "another button released the mouse"
+    );
     t.cx.simulate_mouse_up(held, MouseButton::Left, Modifiers::none());
     t.rest();
     assert!(!second.read_with(t.cx, |v, _| v.log.is_scrolling()));
