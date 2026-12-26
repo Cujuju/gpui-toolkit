@@ -9,7 +9,9 @@ use crate::{
     theme::{Theme, theme},
 };
 pub use cujuju_core::notices::*;
-use gpui::{AnyElement, App, Context, EventEmitter, Rgba, Subscription, Window, prelude::*, rgb};
+use gpui::{
+    AnyElement, App, Context, Entity, EventEmitter, Rgba, Subscription, Window, prelude::*, rgb,
+};
 pub use native::supports_overlay;
 use std::{
     collections::{HashMap, HashSet},
@@ -30,6 +32,7 @@ pub struct Tone {
 
 /// Return None if the content cannot be rendered. Delivery waits for a successful paint or timeout.
 /// Notify or refresh the center when external data changes so closed native popups can restore.
+/// Do not depend on the window's height, because a popup takes its height from the content.
 pub type Renderer = Box<dyn Fn(&Notice, &mut Window, &mut App) -> Option<AnyElement>>;
 pub type Icon = Box<dyn Fn(f32) -> AnyElement>;
 
@@ -89,6 +92,9 @@ pub struct NoticeCenter {
     queue: Queue,
     timer: Debounce,
     native: Option<native::Windows>,
+    /// Repaints popups for the center's own changes. Notifying the center checks closed cards
+    /// again, and what they show can cause the next such change.
+    repaint: Entity<()>,
     warned: HashSet<String>,
     _observers: Vec<Subscription>,
     scroll: gpui::ScrollHandle,
@@ -118,7 +124,7 @@ impl NoticeCenter {
             })
             .ok();
         });
-        let observe = cx.observe_self(|s, cx| s.probe_empty(None, cx));
+        let observe = cx.observe_self(|s, cx| s.probe_empty(cx));
         cx.on_release(|s, cx| {
             if let Some(windows) = s.native.take() {
                 windows.close(cx);
@@ -130,6 +136,7 @@ impl NoticeCenter {
             queue: Queue::default(),
             timer: Debounce::default(),
             native: None,
+            repaint: cx.new(|_| ()),
             warned: HashSet::new(),
             _observers: vec![display, close, observe],
             scroll: gpui::ScrollHandle::new(),
@@ -196,6 +203,25 @@ impl NoticeCenter {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.update_state(cx);
+        cx.notify();
+    }
+
+    /// Refreshes after a change the center caused by painting or measuring its own panels.
+    fn update_own(&mut self, cx: &mut Context<Self>) {
+        self.update_state(cx);
+        self.repaint(cx);
+    }
+
+    fn repaint(&self, cx: &mut Context<Self>) {
+        if self.native.is_some() {
+            self.repaint.update(cx, |_, cx| cx.notify());
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn update_state(&mut self, cx: &mut Context<Self>) {
         let time = now(cx);
         self.reduce_motion = cx.reduce_motion();
         let mut delay = self.queue_mut(cx).advance(time);
@@ -227,7 +253,6 @@ impl NoticeCenter {
                 weak.update(cx, |s, cx| s.refresh(cx)).ok();
             });
         }
-        cx.notify();
     }
 }
 

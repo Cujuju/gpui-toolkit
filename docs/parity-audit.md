@@ -71,9 +71,13 @@ except the order of chip labels in some languages. Swedish, for example, sorts Ã
 That stays open in [#55](https://github.com/Cujuju/gpui-toolkit/issues/55). The entries stay
 until they are checked again on main.
 
+Phase 2 has moved to 6ead0ec. Its source and tests address the touch, empty `extra` and submenu
+entries. The tooltip's tab stop and description remain in [#58](https://github.com/Cujuju/gpui-toolkit/issues/58). A held key can still
+confirm a failed dialog again or act on a reopened one ([#57](https://github.com/Cujuju/gpui-toolkit/issues/57)).
+
 | Package | Phase | Possible gaps |
 | --- | --- | --- |
-| kv-tooltip | 2 | Plain text is not a tab stop unless the host asks. The description is on the wrapper, not the focused control. An `extra` that renders nothing still opens a panel. Offsets and widths are fixed. |
+| kv-tooltip | 2 | Plain text is not a tab stop unless the host asks. The description is on the wrapper, not the focused control ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)). An `extra` that renders nothing still opens a panel. Offsets and widths are fixed. |
 | anchored-popover | 2 | |
 | alert-dialog | 2 | A touch that began before it opened can confirm it ([#52](https://github.com/Cujuju/gpui-toolkit/issues/52)). |
 | glass-menu | 2 | |
@@ -238,10 +242,18 @@ An empty card no longer leaves a panel behind, so nothing reported that the poin
 The notice center now ends that hover itself. It pauses again when the card returns under a still
 pointer.
 
-Review of the combined code found one more defect, which came from #53:
+Review of the combined code found two more defects, which came from #53:
 
-- **A card stayed closed when its data returned while its popup was closing.** GPUI merged the two
-  updates into one, and the center ignored it.
+- **A card stayed closed when its data returned while its popup was closing
+  ([#56](https://github.com/Cujuju/gpui-toolkit/issues/56)).** GPUI merged the two updates into
+  one, and the center ignored it. Tests cover new and delivered notices, `notify` and `refresh`,
+  and a closing stack.
+- **Popups could close and reopen without end.** This happened when a custom card switched between
+  content and nothing on every render, because the center's own hover and size updates checked
+  closed cards again. Now only host and queue changes do.
+
+One limit remains: content that depends on the window's height is not supported, because a popup
+takes its height from the content. `Renderer` documents this.
 
 These limits remain in the log:
 
@@ -300,6 +312,7 @@ rows need a person or a visible desktop.
 | --- | --- | --- | --- | --- |
 | Format, build, tests, Clippy | Pending | Pending | Pending | Pending |
 | Screen reader names, roles and focus | Pending | Pending | Pending | Pending |
+| Screen reader announcement of a tooltip's rows on a plain trigger, and on a wrapped button with its own description ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) | Pending | Pending | Pending | Pending |
 | IME composition and candidate window | Needs a second input language | Pending | Pending | Pending |
 | Window blur over a patterned test window | Not visible over remote desktop | Pending | Pending | Pending |
 | Mixed scale and moving between displays | Needs a second display | Pending | Pending | Pending |

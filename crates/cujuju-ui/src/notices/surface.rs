@@ -73,7 +73,7 @@ impl NoticeCenter {
             self.hovered.remove(&hover)
         };
         if changed {
-            self.refresh(cx);
+            self.update_own(cx);
         }
     }
 
@@ -84,7 +84,7 @@ impl NoticeCenter {
         let before = self.hovered.len();
         self.hovered.retain(|(_, w, _)| w.window_id() != window);
         if self.hovered.len() != before {
-            self.refresh(cx);
+            self.update_own(cx);
         }
     }
 
@@ -110,7 +110,7 @@ impl NoticeCenter {
         // A popup can be painted before it is shown, so read the pointer again then.
         let visible = cx.observe_window_visibility(w, move |s, _, w, cx| {
             if w.is_visible() {
-                cx.notify();
+                s.repaint(cx);
             } else {
                 s.leave(id, cx);
             }
@@ -264,7 +264,7 @@ impl NoticeCenter {
     }
 
     pub(super) fn panel(
-        &self,
+        &mut self,
         panel: Panel,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -294,27 +294,24 @@ impl NoticeCenter {
                 if !item.delivered() {
                     ids.push(id);
                 }
-                match self.card(item, t, w, cx) {
-                    Some(card) => card,
-                    None => {
-                        // Without a panel nothing reports that the pointer left it.
-                        w.defer(cx, move |_, cx| {
-                            weak.update(cx, |s, cx| {
-                                let left = s.hovered.remove(&(panel, handle, native));
-                                let resized = native
-                                    && s.owns(handle, true)
-                                    && s.native.as_mut().is_some_and(|w| w.measure_empty(panel));
-                                if left {
-                                    s.refresh(cx);
-                                } else if resized {
-                                    s.close_empty(panel, cx);
-                                }
-                            })
-                            .ok();
-                        });
-                        return None;
-                    }
-                }
+                let card = self.card(item, t, w, cx);
+                let closes = self.owns(handle, true)
+                    && (self.native.as_mut()).is_some_and(|w| w.rendered(panel, card.is_none()));
+                let Some(card) = card else {
+                    // Without a panel nothing reports that the pointer left it.
+                    w.defer(cx, move |_, cx| {
+                        weak.update(cx, |s, cx| {
+                            if s.hovered.remove(&(panel, handle, native)) {
+                                s.update_own(cx);
+                            } else if closes {
+                                s.sync_windows(cx);
+                            }
+                        })
+                        .ok();
+                    });
+                    return None;
+                };
+                card
             }
             Panel::Console => {
                 ids.extend(
@@ -371,7 +368,7 @@ impl NoticeCenter {
                                 if let Some(windows) = &mut s.native
                                     && windows.measure(panel, bounds.size.height)
                                 {
-                                    s.refresh(cx);
+                                    s.update_own(cx);
                                     return;
                                 }
                                 if !ids.is_empty() {

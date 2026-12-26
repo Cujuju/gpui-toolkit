@@ -1165,45 +1165,175 @@ fn native_overflow_swap_does_not_strand_restored_custom_card(cx: &mut TestAppCon
 }
 
 /// Both updates reach the center as one notification.
+/// Shows a sticky custom notice whose heading comes from `render`.
+fn show_custom(
+    center: &mut NoticeCenter,
+    kind: &str,
+    render: impl Fn(&mut Window, &mut App) -> Option<AnyElement> + 'static,
+    cx: &mut Context<NoticeCenter>,
+) -> Receipt {
+    let head: Renderer = Box::new(move |_, w, cx| render(w, cx));
+    let parts = Parts {
+        head: Some(head),
+        ..Default::default()
+    };
+    center.appearance.renderers.insert(kind.into(), parts);
+    let content = Content {
+        kind: kind.into(),
+        data: Default::default(),
+    };
+    let item = Input {
+        tone: "error".into(),
+        content: Some(content),
+        ..Default::default()
+    };
+    center.show(item, cx)
+}
+
 #[gpui::test]
 fn native_card_restored_while_it_closes_comes_back(cx: &mut TestAppContext) {
+    for (delivered, refresh) in [(false, false), (false, true), (true, false), (true, true)] {
+        let case = format!("delivered {delivered}, refresh {refresh}");
+        let mut cx = cx.new_app();
+        let center = cx.new(NoticeCenter::new);
+        let ready = Rc::new(Cell::new(delivered));
+        let shown = ready.clone();
+        let receipt = center.update(&mut cx, |s, cx| {
+            s.native = Some(Default::default());
+            let weak = cx.weak_entity();
+            let render = move |_: &mut Window, cx: &mut App| {
+                if shown.get() {
+                    return Some(div().h(px(45.)).into_any_element());
+                }
+                let (shown, weak) = (shown.clone(), weak.clone());
+                cx.defer(move |cx| {
+                    shown.set(true);
+                    weak.update(
+                        cx,
+                        |s, cx| if refresh { s.refresh(cx) } else { cx.notify() },
+                    )
+                    .ok();
+                });
+                None
+            };
+            show_custom(s, "loading", render, cx)
+        });
+        cx.run_until_parked();
+        if delivered {
+            assert_eq!(cx.read(|cx| cx.windows().len()), 1, "{case}");
+            ready.set(false);
+            center.update(&mut cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        assert!(ready.get(), "{case}");
+        assert_eq!(cx.read(|cx| cx.windows().len()), 1, "{case}");
+        let delivered: Vec<_> = center.read_with(&cx, |s, _| {
+            s.queue().items().iter().map(|i| i.delivered()).collect()
+        });
+        assert_eq!(delivered, [true], "{case}");
+        drop(receipt);
+    }
+}
+
+/// More renders than any settled case needs.
+const RENDER_LIMIT: usize = 64;
+
+fn count(renders: &Cell<usize>) -> usize {
+    renders.set(renders.get() + 1);
+    assert!(renders.get() < RENDER_LIMIT, "the cards never settle");
+    renders.get()
+}
+
+/// Shows a card that leaves `spare` in the display besides its own frame. Returns the full height.
+fn show_tall(center: &Entity<NoticeCenter>, spare: f32, cx: &mut TestAppContext) -> Pixels {
+    let room = center.update(cx, |s, cx| {
+        s.native = Some(Default::default());
+        let display = cx.primary_display().unwrap().visible_bounds();
+        let room = display.size.height - px(2. * surface::INSET);
+        let tall = move |w: &mut Window, cx: &mut App| {
+            // The test pointer starts over every popup, and hovering has its own test.
+            if w.mouse_position() == Point::default() {
+                w.simulate_mouse_move(point(px(-10.), px(-10.)), cx);
+            }
+            Some(div().h(room - px(spare)).into_any_element())
+        };
+        _ = show_custom(s, "tall", tall, cx);
+        room
+    });
+    cx.run_until_parked();
+    room
+}
+
+#[gpui::test]
+fn native_cards_that_only_render_outside_the_stack_settle(cx: &mut TestAppContext) {
     let center = cx.new(NoticeCenter::new);
-    let ready = Rc::new(Cell::new(true));
-    let shown = ready.clone();
+    let room = show_tall(&center, 46., cx);
+    let renders = Rc::new(Cell::new(0));
+    center.update(cx, |s, cx| {
+        for kind in ["first", "second"] {
+            let renders = renders.clone();
+            let short = move |w: &mut Window, _: &mut App| {
+                count(&renders);
+                (w.viewport_size().height < room).then(|| div().h(px(22.)).into_any_element())
+            };
+            _ = show_custom(s, kind, short, cx);
+        }
+    });
+    cx.run_until_parked();
+    assert!(renders.get() > 0);
+}
+
+#[gpui::test]
+fn native_card_that_alternates_settles_beside_a_hovered_one(cx: &mut TestAppContext) {
+    let center = cx.new(NoticeCenter::new);
+    let renders = Rc::new(Cell::new(0));
     center.update(cx, |s, cx| {
         s.native = Some(Default::default());
-        let weak = cx.weak_entity();
-        let body: Renderer = Box::new(move |_, _, cx| {
-            if shown.get() {
-                return Some(div().h(px(45.)).into_any_element());
-            }
-            let (shown, weak) = (shown.clone(), weak.clone());
-            cx.defer(move |cx| {
-                shown.set(true);
-                weak.update(cx, |_, cx| cx.notify()).ok();
-            });
-            None
-        });
-        let parts = Parts {
-            body: Some(body),
-            ..Default::default()
-        };
-        s.appearance.renderers.insert("loading".into(), parts);
-        let mut item = Input {
+        let plain = Input {
             tone: "error".into(),
             ..input()
         };
-        item.content = Some(Content {
-            kind: "loading".into(),
-            data: Default::default(),
-        });
-        _ = s.show(item, cx);
+        _ = s.show(plain, cx);
+        for kind in ["first", "second"] {
+            let renders = renders.clone();
+            let own = Cell::new(false);
+            let alternate = move |_: &mut Window, _: &mut App| {
+                count(&renders);
+                own.set(!own.get());
+                own.get().then(|| div().h(px(22.)).into_any_element())
+            };
+            _ = show_custom(s, kind, alternate, cx);
+        }
     });
     cx.run_until_parked();
-    assert_eq!(cx.read(|cx| cx.windows().len()), 1);
-    ready.set(false);
-    center.update(cx, |_, cx| cx.notify());
+    assert!(renders.get() > 0);
+}
+
+#[gpui::test]
+fn native_card_restored_while_its_stack_closes_comes_back(cx: &mut TestAppContext) {
+    let center = cx.new(NoticeCenter::new);
+    // Room for the short card, but not for the height assumed before it is measured.
+    let room = show_tall(&center, 70., cx);
+    let stacked = Rc::new(Cell::new(false));
+    let seen = stacked.clone();
+    center.update(cx, |s, cx| {
+        let (weak, renders) = (cx.weak_entity(), Cell::new(0));
+        let short = move |w: &mut Window, cx: &mut App| {
+            count(&renders);
+            if seen.get() {
+                return Some(div().h(px(22.)).into_any_element());
+            }
+            assert_eq!(w.viewport_size().height, room);
+            let (seen, weak) = (seen.clone(), weak.clone());
+            cx.defer(move |cx| {
+                seen.set(true);
+                weak.update(cx, |_, cx| cx.notify()).ok();
+            });
+            None
+        };
+        _ = show_custom(s, "short", short, cx);
+    });
     cx.run_until_parked();
-    assert!(ready.get());
-    assert_eq!(cx.read(|cx| cx.windows().len()), 1);
+    assert!(stacked.get());
+    assert_eq!(cx.read(|cx| cx.windows().len()), 2);
 }
