@@ -110,6 +110,10 @@ impl ReturnFocus {
             return;
         };
         window.focus(&focus, cx);
+        let focus = Rc::new(focus);
+        if let Some(holder) = target.within.upgrade() {
+            *holder.regained.borrow_mut() = Rc::downgrade(&focus);
+        }
         // Closing can draw it for the first time, or remove it. These callbacks run before a frame
         // is drawn, so the second one follows the next frame.
         window.on_next_frame(move |window, _| {

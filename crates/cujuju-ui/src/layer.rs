@@ -90,6 +90,8 @@ struct Record {
     pending: Rc<()>,
     bounds: RefCell<Vec<Bounds<Pixels>>>,
     return_focus: RefCell<ReturnFocus>,
+    /// What was given focus in here again, until a frame shows whether it is still there.
+    regained: RefCell<Weak<FocusHandle>>,
     key_claim: Cell<KeyClaim>,
     /// Whether the pointer has moved since this surface was drawn.
     pointer_moved: Cell<bool>,
@@ -271,6 +273,7 @@ impl Layer {
             pending: Rc::default(),
             bounds: RefCell::default(),
             return_focus: RefCell::default(),
+            regained: RefCell::default(),
             key_claim: Cell::default(),
             pointer_moved: Cell::default(),
             long_press: Cell::default(),

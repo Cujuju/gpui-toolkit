@@ -16,6 +16,15 @@ fn next_frames(cx: &mut VisualTestContext) {
     }
 }
 
+fn open_dialog(
+    dialog: &Entity<AlertDialog>,
+    options: AlertDialogOptions,
+    cx: &mut VisualTestContext,
+) {
+    cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(options, window, cx)));
+    cx.run_until_parked();
+}
+
 fn close_popover(parts: &Parts, cx: &mut VisualTestContext) {
     let popover = &parts.popover;
     cx.update(|window, cx| popover.update(cx, |popover, cx| popover.close(window, cx)));
@@ -62,13 +71,87 @@ fn confirming_can_remove_the_field_that_had_focus(cx: &mut TestAppContext) {
         removed.set(true);
         Confirm::Done
     });
-    let dialog = parts.first.clone();
-    cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(options, window, cx)));
-    cx.run_until_parked();
+    open_dialog(&parts.first, options, cx);
     cx.press("tab enter");
     assert!(!is_open(&parts.first, cx) && !cx.shows("field"));
     next_frames(cx);
     assert!(has_panel_focus(&parts, cx));
+}
+
+/// When the popover closes, compared with the dialog.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Closes {
+    Earlier,
+    /// In the dialog's `on_close`, while focus is still on its way back.
+    Meanwhile,
+    Later,
+}
+
+#[gpui::test]
+fn a_popover_that_closes_passes_on_focus_for_an_absent_field(cx: &mut TestAppContext) {
+    for key in ["escape", "tab enter"] {
+        for removed in [false, true] {
+            for closes in [Closes::Earlier, Closes::Meanwhile, Closes::Later] {
+                let mut cx = cx.new_app();
+                let (parts, cx) = parts(&mut cx);
+                show(&parts.popover, cx);
+                cx.move_focus(&parts.field);
+                let popover = parts.popover.clone();
+                let options = AlertDialogOptions::new("Delete layout?")
+                    .on_confirm(|_, _| Confirm::Done)
+                    .on_close(move |window, cx| {
+                        if closes == Closes::Meanwhile {
+                            popover.update(cx, |popover, cx| popover.close(window, cx));
+                        }
+                    });
+                open_dialog(&parts.first, options, cx);
+                set(&parts.field_removed, removed, cx);
+                if closes == Closes::Earlier {
+                    close_popover(&parts, cx);
+                }
+                cx.press(key);
+                next_frames(cx);
+                if closes == Closes::Later {
+                    close_popover(&parts, cx);
+                    next_frames(cx);
+                }
+                assert!(!is_open(&parts.first, cx));
+                let case = format!("{key}, removed: {removed}, {closes:?}");
+                assert!(cx.has_focus(&parts.page), "{case}");
+                taken(&parts.log);
+                cx.press("enter");
+                assert_eq!(taken(&parts.log), ["enter"], "{case}");
+            }
+        }
+    }
+}
+
+/// The second dialog opens before a frame shows that the field is absent.
+#[gpui::test]
+fn a_dialog_opened_by_a_closing_one_returns_focus_to_the_popover(cx: &mut TestAppContext) {
+    for closes in [false, true] {
+        let mut cx = cx.new_app();
+        let (parts, cx) = parts(&mut cx);
+        show(&parts.popover, cx);
+        cx.move_focus(&parts.field);
+        let second = parts.second.clone();
+        let options = AlertDialogOptions::new("Delete layout?").on_close(move |window, cx| {
+            let options = AlertDialogOptions::new("Delete its rows?");
+            second.update(cx, |dialog, cx| dialog.open(options, window, cx));
+        });
+        open_dialog(&parts.first, options, cx);
+        set(&parts.field_removed, true, cx);
+        dismiss(&parts.first, cx);
+        next_frames(cx);
+        assert!(is_open(&parts.second, cx));
+        if closes {
+            close_popover(&parts, cx);
+        }
+        dismiss(&parts.second, cx);
+        next_frames(cx);
+        assert_eq!(has_panel_focus(&parts, cx), !closes);
+        assert_eq!(cx.has_focus(&parts.page), closes);
+    }
 }
 
 #[gpui::test]

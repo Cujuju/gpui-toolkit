@@ -20,8 +20,12 @@ pub(crate) fn replace_part(part: &FocusHandle, next: &FocusHandle, window: &Wind
 }
 
 impl Record {
-    /// Whether focus is inside. Its own handles count also before a frame has drawn them.
+    /// Whether focus is inside. Its own handles count also before a frame has drawn them, and what
+    /// has just regained focus counts even if it is gone.
     pub(super) fn holds(&self, focus: &FocusHandle, window: &Window) -> bool {
+        if self.regained.borrow().upgrade().as_deref() == Some(focus) {
+            return true;
+        }
         let scopes = self.scopes.borrow();
         scopes.iter().any(|scope| scope.contains(focus, window))
     }
