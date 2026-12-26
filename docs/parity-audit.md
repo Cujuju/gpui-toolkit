@@ -149,8 +149,9 @@ A fifth and sixth review found two more, plus an older defect tracked in
 
 A seventh review found two more:
 
-- **A log held while it moved to another window stayed in scrolling mode.** It now lets go when
-  the new window paints it, and follows that window's focus and visibility.
+- **A log held or still scrolling while it moved to another window stayed in scrolling mode.** It
+  now lets go when the new window paints it, and follows that window's frames, focus and
+  visibility.
 - **A notice under an overlay that blocks the mouse but not scrolling stayed paused.**
 
 One limit remains: an element painted before every log can capture these events first. If it
