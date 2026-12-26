@@ -177,11 +177,24 @@ A ninth review found two more:
 - **A file dragged across a notice left it paused.** Notices now ignore the pointer during a drag,
   as upstream's hover events do.
 
-Two limits remain in the log:
+A tenth review found three more:
 
-- **Wayland:** GPUI forgets that the left button is down once another button is released, so the
-  next move ends the mouse's hold. This comes from reading the source. Tracked in
-  [#49](https://github.com/Cujuju/gpui-toolkit/issues/49).
+- **A second window that showed a scrolling log while hidden stalled it in the visible one.** Hidden
+  windows no longer take over the log's frames.
+- **A file dropped on a notice let it run out under a still pointer.** On Windows and Linux the
+  platform's hover report can still delay the pause until the next move.
+- **A row dragged out of the app left the log held.** The log now also listens for the end of a
+  drag the platform took over. A simulated event covers it. No real drag was run.
+
+These limits remain in the log:
+
+- **Two mouse buttons at once:** on Wayland, GPUI forgets that the left button is down once another
+  button is released, so the next move ends the mouse's hold. On Windows, GPUI stops following the
+  mouse outside the window at the same point. A left release outside is then missed, and the log
+  stays held until the pointer returns or the window loses focus. Both come from reading the
+  source. Tracked in [#49](https://github.com/Cujuju/gpui-toolkit/issues/49).
+- **Older Wayland compositors** do not report hidden windows. A scrolling log shown in two windows
+  can then stall when one is hidden, until it is used again.
 - **Elements painted before every log** can capture these events first. If one hides only a tap's
   press, the tap's release ends the mouse's hold. If it hides a real release, the log stays held
   until a log hears a later end: a mouse move with no button pressed, or another pan's end. The
