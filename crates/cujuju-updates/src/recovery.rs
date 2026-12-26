@@ -12,6 +12,8 @@ pub const SWAP_RECORD_NAME: &str = "pending-swap.json";
 const SWAP_RECORD_VERSION: u32 = 1;
 /// 48 bits of randomness for `<target>.old.<12-hex>` backup directories.
 const ASIDE_RANDOM_BYTES: usize = 6;
+/// 64 bits of randomness for unique ASCII hex swap journal IDs.
+const SWAP_ID_BYTES: usize = 8;
 const MAX_ASIDE_ATTEMPTS: usize = 16;
 
 /// Result of inspecting and recovering an interrupted Unix app swap.
@@ -32,6 +34,7 @@ pub enum SwapRecovery {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SwapRecord {
     pub version: u32,
+    pub swap_id: String,
     pub app_pid: u32,
     pub target: PathBuf,
     pub aside: PathBuf,
@@ -50,9 +53,10 @@ impl SwapRecord {
         aside: PathBuf,
         staged: PathBuf,
         contents: String,
-    ) -> Self {
-        Self {
+    ) -> Result<Self> {
+        Ok(Self {
             version: SWAP_RECORD_VERSION,
+            swap_id: random_hex::<SWAP_ID_BYTES>()?,
             app_pid,
             target: installed.path.clone(),
             aside,
@@ -62,7 +66,7 @@ impl SwapRecord {
             inode: installed.inode(),
             link: installed.link().map(Path::to_path_buf),
             contents,
-        }
+        })
     }
 }
 
@@ -152,6 +156,9 @@ fn validate_record(record: &SwapRecord) -> std::result::Result<(), String> {
             "unsupported swap record version {}",
             record.version
         ));
+    }
+    if record.swap_id.is_empty() || !record.swap_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("swap record has an invalid swap_id".into());
     }
     if !matches!(
         record.platform,
@@ -386,6 +393,9 @@ mod unix {
         }
         match fs::symlink_metadata(&record.target) {
             Ok(_) => {
+                // Swap is no longer running and the target already exists; retire the inactive
+                // journal so future updates are not blocked while preserving both target and aside.
+                remove_record(record_path);
                 return Ok(SwapRecovery::TargetExists {
                     target: record.target,
                 });

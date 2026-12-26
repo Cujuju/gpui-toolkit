@@ -113,7 +113,8 @@ mod unix_tests {
             aside.clone(),
             staged.to_path_buf(),
             seen.clone(),
-        );
+        )
+        .unwrap();
         write_record(&record_path, &record).unwrap();
 
         let path_env = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
@@ -127,6 +128,7 @@ mod unix_tests {
                 &seen,
                 aside.to_str().unwrap(),
                 record_path.to_str().unwrap(),
+                &record.swap_id,
                 RELAUNCH,
             ])
             .stdin(
@@ -387,6 +389,18 @@ esac
             }
         );
         assert!(fs::read_to_string(&target).unwrap().contains("1.0.1"));
+        assert!(record.aside.join("app").is_file(), "backup preserved");
+        assert!(
+            !update_dir.join(SWAP_RECORD_NAME).exists(),
+            "inactive journal retired so subsequent swaps are not blocked"
+        );
+        // A subsequent swap can now claim the journal cleanly.
+        let next = SwapRecord {
+            swap_id: "0123456789abcdef".into(),
+            aside: aside_path(&target).unwrap(),
+            ..record
+        };
+        write_record(&update_dir.join(SWAP_RECORD_NAME), &next).unwrap();
     }
 
     #[test]
@@ -548,6 +562,7 @@ esac
             let target = dir.path().join("App.AppImage");
             let first = SwapRecord {
                 version: SWAP_RECORD_VERSION,
+                swap_id: "1111111111111111".into(),
                 app_pid: exited_pid(),
                 target: target.clone(),
                 aside: dir.path().join("App.AppImage.old.111111"),
@@ -559,6 +574,7 @@ esac
                 contents: "0 0".into(),
             };
             let second = SwapRecord {
+                swap_id: "2222222222222222".into(),
                 aside: dir.path().join("App.AppImage.old.222222"),
                 ..first.clone()
             };
@@ -568,6 +584,64 @@ esac
             let kept: SwapRecord =
                 serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
             assert_eq!(kept.aside, first.aside);
+        }
+
+        // Journal cleanup matches by ASCII hex swap_id: works with quotes/backslashes in paths
+        // and never removes another swap's journal.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let update_dir = dir.path().join("updates");
+            let staged_dir = update_dir.join("staged");
+            fs::create_dir_all(&staged_dir).unwrap();
+            let target = dir.path().join(r#"App "quoted"\name.AppImage"#);
+            let staged = staged_dir.join("New.AppImage");
+            write_linux_app(&target, "1.0.0");
+            write_linux_app(&staged, "1.0.1");
+            let mv = real_mv();
+            let passthrough = format!("#!/bin/sh\nexec \"{mv}\" \"$@\"\n");
+            let (status, _record) = run_swap_with_mv(
+                dir.path(),
+                &update_dir,
+                &target,
+                &staged,
+                UpdatePlatform::Linux,
+                Path::new(""),
+                &passthrough,
+            );
+            assert!(status.success());
+            assert!(
+                !update_dir.join(SWAP_RECORD_NAME).exists(),
+                "own journal cleared even with JSON-escaped characters in path"
+            );
+
+            // Foreign journal must not be cleared by a helper with a different swap_id.
+            let foreign_record = update_dir.join(SWAP_RECORD_NAME);
+            let foreign = SwapRecord {
+                version: SWAP_RECORD_VERSION,
+                swap_id: "aaaaaaaaaaaaaaaa".into(),
+                app_pid: exited_pid(),
+                target: target.clone(),
+                aside: dir.path().join("foreign.old.111111"),
+                staged: staged.clone(),
+                platform: UpdatePlatform::Linux,
+                executable: PathBuf::new(),
+                inode: 1,
+                link: None,
+                contents: "0 0".into(),
+            };
+            write_record(&foreign_record, &foreign).unwrap();
+            let status = Command::new(SHELL)
+                .args(["-c", SWAP_SCRIPT, SHELL, &exited_pid().to_string()])
+                .args([dir.path().join("missing"), staged])
+                .args(["linux", "", "0", "", "unused-aside"])
+                .args([foreign_record.to_str().unwrap(), "bbbbbbbbbbbbbbbb", ""])
+                .status()
+                .unwrap();
+            assert!(!status.success());
+            assert!(
+                foreign_record.is_file(),
+                "helper must not remove a journal belonging to another swap_id"
+            );
         }
 
         // Swap helper refuses to replace a linked bundle whose referent was rewritten while waiting.
@@ -599,7 +673,8 @@ esac
                 aside.clone(),
                 staged.clone(),
                 seen.clone(),
-            );
+            )
+            .unwrap();
             write_record(&record_path, &record).unwrap();
 
             let mut helper = Command::new(SHELL)
@@ -611,6 +686,7 @@ esac
                     &seen,
                     aside.to_str().unwrap(),
                     record_path.to_str().unwrap(),
+                    &record.swap_id,
                     "",
                 ])
                 .stdin(
@@ -643,6 +719,7 @@ esac
         fs::create_dir_all(&other_dir).unwrap();
         let bad = SwapRecord {
             version: SWAP_RECORD_VERSION,
+            swap_id: "0123456789abcdef".into(),
             app_pid: exited_pid(),
             target: target.clone(),
             aside: other_dir.join("App.AppImage.old.123456"),
@@ -675,6 +752,7 @@ esac
         let mut sleeper: Child = Command::new("sleep").arg("60").spawn().unwrap();
         let record = SwapRecord {
             version: SWAP_RECORD_VERSION,
+            swap_id: "fedcba9876543210".into(),
             app_pid: sleeper.id(),
             target: target.clone(),
             aside: aside.clone(),

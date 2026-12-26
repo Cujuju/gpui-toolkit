@@ -206,7 +206,7 @@ pub(crate) fn apply(
                 aside.clone(),
                 staged.clone(),
                 contents.clone(),
-            );
+            )?;
             write_record(&record_path, &record)?;
             let mut args: Vec<OsString> = vec!["-c".into(), SWAP_SCRIPT.into(), SHELL.into()];
             args.extend([pid.to_string().into(), path.into(), staged.into()]);
@@ -217,6 +217,7 @@ pub(crate) fn apply(
                 contents.into(),
                 aside.into(),
                 record_path.clone().into(),
+                record.swap_id.into(),
             ]);
             args.push(relaunch.map_or("", |_| RELAUNCH).into());
             args.extend_from_slice(relaunch.unwrap_or_default());

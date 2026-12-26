@@ -8,10 +8,10 @@ pub(crate) const RELAUNCH: &str = "relaunch";
 /// otherwise the app is set aside there and the record allows safe recovery after interruption.
 /// Only the app that was running is deleted or started again.
 /// Arguments: pid, target, staged, platform, a bundle's executable, the target's inode and
-/// checksums, aside folder, swap record file, relaunch or empty, then flags. Standard input holds
-/// the target open, so its inode isn't reused.
-pub(crate) const SWAP_SCRIPT: &str = r#"pid=$1 target=$2 staged=$3 platform=$4 executable=$5 installed=$6 seen=$7 aside=$8 record=$9 relaunch=${10}
-shift 10
+/// checksums, aside folder, swap record file, swap id, relaunch or empty, then flags. Standard
+/// input holds the target open, so its inode isn't reused.
+pub(crate) const SWAP_SCRIPT: &str = r#"pid=$1 target=$2 staged=$3 platform=$4 executable=$5 installed=$6 seen=$7 aside=$8 record=$9 swap_id=${10} relaunch=${11}
+shift 11
 is_app() {
     case $platform in
     linux) [ -f "$1" ] && ! [ -L "$1" ] ;;
@@ -39,7 +39,7 @@ matches_seen() {
 is_free() { ! [ -e "$target" ] && ! [ -L "$target" ]; }
 restore() { is_free && mv "$old" "$target"; }
 clear_record() {
-    [ -n "$record" ] && grep -Fq "$aside" "$record" 2>/dev/null && rm -f "$record"
+    [ -n "$record" ] && [ -n "$swap_id" ] && grep -Fq "\"swap_id\": \"$swap_id\"" "$record" 2>/dev/null && rm -f "$record"
 }
 clean() {
     [ -z "$copied" ] || mv "$new" "$staged"

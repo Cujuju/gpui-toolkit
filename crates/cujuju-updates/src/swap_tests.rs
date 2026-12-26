@@ -84,6 +84,7 @@ fn script(pid: u32, target: &Path, staged: &Path, kind: [&str; 2]) -> Command {
             &contents,
             aside.to_str().unwrap(),
             swap_record.to_str().unwrap(),
+            "deadbeef01234567",
             RELAUNCH,
         ])
         .stdin(held.map_or_else(Stdio::null, Stdio::from))

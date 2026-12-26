@@ -615,8 +615,10 @@ fn swaps_pass_paths_as_arguments_not_shell_text() {
     let record = record_dir.path().join(SWAP_RECORD_NAME);
     assert_eq!(args[11], OsString::from(&record));
     assert!(record.is_file());
-    assert_eq!(args[12], OsString::from("relaunch"));
-    assert_eq!(args[13..], flags);
+    let swap_id = args[12].to_string_lossy();
+    assert!(!swap_id.is_empty() && swap_id.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_eq!(args[13], OsString::from("relaunch"));
+    assert_eq!(args[14..], flags);
     #[cfg(unix)]
     {
         let stdin = launcher.stdin.lock().unwrap();
