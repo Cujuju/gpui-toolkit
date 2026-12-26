@@ -66,8 +66,10 @@ Check each of these when its phase lands. Record a reason for any that is exclud
   layouts. The native bar always reads left to right. Tracked in
   [#18](https://github.com/Cujuju/gpui-toolkit/issues/18), which needs phase 4's reading direction.
 - **accordion-dock, rail tab to panel:** upstream links each rail tab to the panel it controls.
-  The native tab and panel share a name, and the tab reports whether it is selected and
-  expanded, but nothing links them. GPUI 0.3.0 keeps element node ids private. A parent can
+  Both native names start with the panel's title, and the tab adds any count, badge or pin. The
+  tab also reports whether it is selected and expanded, but nothing links the two. No test on
+  this branch covers those states. [#43](https://github.com/Cujuju/gpui-toolkit/pull/43) adds one.
+  GPUI 0.3.0 keeps element node ids private. A parent can
   read its children's ids once they are laid out, which is after the rail before them. Laying
   the columns out first would also put them before the rail in reading order. Using the
   previous frame's id is unsafe, because AccessKit panics when a linked node is missing.
@@ -198,8 +200,11 @@ These limits remain in the log:
 - **Two mouse buttons at once:** on Wayland, GPUI forgets that the left button is down once another
   button is released, so the next move ends the mouse's hold. On Windows, GPUI stops following the
   mouse outside the window at the same point. A left release outside is then missed, and the log
-  stays held until the pointer returns or the window loses focus. Both come from reading the
-  source. Tracked in [#49](https://github.com/Cujuju/gpui-toolkit/issues/49).
+  stays held until the pointer returns or the window loses focus.
+- **Control on macOS:** GPUI reports a left release as a right one while Control is down, and hides
+  that Control was down. If Control was pressed after the button, the log stays held until the
+  mouse moves. This and the two-button limits come from reading the source. All are tracked in
+  [#49](https://github.com/Cujuju/gpui-toolkit/issues/49).
 - **Older Wayland compositors** do not report hidden windows. A scrolling log shown in two windows
   can then stall when one is hidden, until it is used again.
 - **Elements painted before every log** can capture these events first. If one hides only a tap's
