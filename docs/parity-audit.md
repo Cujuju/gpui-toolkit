@@ -5,7 +5,7 @@ This audit compares the native toolkit with
 [PORT.md](../PORT.md) records what each phase delivered. This page records what the
 register's one-line summaries leave out, and what is still unproven.
 
-**Status: in progress.** Phases 1, 3, 5, 6 and 7 are on main at ba5e3a1. Phases 2 and 4
+**Status: in progress.** Phases 1, 3, 5, 6 and 7 are on main at 6d77fbd. Phases 2 and 4
 are not. No parity claim is made until both have landed and the integrated revision
 has been checked on each platform.
 [#9](https://github.com/Cujuju/gpui-toolkit/issues/9) stays open until then.
@@ -86,11 +86,11 @@ Check each of these when its phase lands. Record a reason for any that is exclud
 - **electron-updates, index building:** upstream exports `buildIndex` for custom release scripts.
   The native release tool builds indexes itself and keeps that function private.
 - **electron-updates, packaged installs:** ad hoc signed macOS bundles updated, rolled back and
-  relaunched. [PORT.md](../PORT.md) lists what that run covered. Developer ID and notarized
-  acceptance, real App Translocation, and Windows and Linux packaged updates are unproven. Tracked in
-  [#24](https://github.com/Cujuju/gpui-toolkit/issues/24) and
-  [#39](https://github.com/Cujuju/gpui-toolkit/issues/39). A stale Windows installer that could
-  replace a newer manual install is tracked in
+  relaunched. Linux AppImages updated, relaunched and recovered from an interrupted swap.
+  [PORT.md](../PORT.md) lists what those runs covered. Still unproven are Developer ID and
+  notarized acceptance, real App Translocation, recovery of an interrupted swap on macOS, a real
+  UAC prompt and an NSIS update. Tracked in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
+  A stale Windows installer that could replace a newer manual install is tracked in
   [#37](https://github.com/Cujuju/gpui-toolkit/issues/37).
 - **electron-demo-screenshots, page growth:** upstream finds hidden content in the DOM. A native
   demo reports it through `Demo::overflow`, which defaults to none. DevTools helpers have no
