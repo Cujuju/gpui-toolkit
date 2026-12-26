@@ -1,0 +1,30 @@
+[package]
+name = "cujuju-updates"
+version = "0.1.0"
+description = "Signed stable and nightly updates for native desktop apps from GitHub releases."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+cujuju-core = { path = "../cujuju-core" }
+base64.workspace = true
+brotli.workspace = true
+ed25519-dalek.workspace = true
+getrandom.workspace = true
+plist.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

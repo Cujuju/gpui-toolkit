@@ -1,19 +1,26 @@
+#[cfg(any(test, feature = "capture"))]
+mod capture;
 mod filters;
 mod fixtures;
 mod foundation;
 mod log;
 mod notices;
 mod patterns;
+mod updates;
 mod virtual_log;
 mod workspace;
 
 use cujuju_core::settings::Setting;
 use cujuju_ui::theme::{Theme, theme};
 use gpui::{
-    AnyView, App, Bounds, Context, Div, FocusHandle, FontWeight, KeyBinding, Role, Stateful,
-    Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
+    AnyView, App, Bounds, Context, Div, FocusHandle, FontWeight, Global, KeyBinding, Role,
+    ScrollHandle, Stateful, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px,
+    size,
 };
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 const DEMO_WIDTH: f32 = 1010.;
 const DEMO_HEIGHT: f32 = 770.;
@@ -46,6 +53,7 @@ const PAGES: &[Page] = &[
     Page::new("electron-notices", "Notices", notices::demo),
     Page::new("workspace", "Workspace", workspace::demo),
     Page::new("pattern-workshop", "Pattern workshop", patterns::demo),
+    Page::new("electron-updates", "App updates", updates::demo),
 ];
 
 struct Playground {
@@ -57,8 +65,21 @@ struct Playground {
     saved_mode: Option<Setting<String>>,
 }
 
+/// Set by captures, so they neither show nor change the user's settings.
+static IGNORE_SETTINGS: AtomicBool = AtomicBool::new(cfg!(test));
+
+/// The current page's own scroll area, which captures grow the window to fit.
+#[derive(Default)]
+struct PageScroll(ScrollHandle);
+impl Global for PageScroll {}
+
+/// Call while building a page that scrolls as a whole.
+fn page_scroll(cx: &mut App) -> ScrollHandle {
+    cx.default_global::<PageScroll>().0.clone()
+}
+
 fn setting(name: &str, default: &str) -> Option<Setting<String>> {
-    if cfg!(test) {
+    if IGNORE_SETTINGS.load(Ordering::Relaxed) {
         return None;
     }
     let configured = |key: &str| std::env::var_os(key).filter(|path| !path.is_empty());
@@ -125,6 +146,16 @@ impl Playground {
         shell.apply(window, cx);
         shell
     }
+    fn open(&mut self, page: &'static Page, w: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
+        if let Some(saved) = &mut self.saved_page {
+            let _ = saved.set(page.id.to_owned());
+        }
+        w.focus(&self.focus, cx);
+        cx.set_global(PageScroll::default());
+        self.view = (page.build)(w, cx);
+        cx.notify();
+    }
     fn apply(&self, w: &Window, cx: &mut App) {
         match self.mode {
             "Light" => Theme::light(),
@@ -158,15 +189,7 @@ impl Render for Playground {
                 .focus_visible(move |s| s.underline().text_color(t.accent))
                 .child(page.label)
                 .child(div().text_xs().text_color(t.muted).child(page.id))
-                .on_click(cx.listener(move |s, _, w, cx| {
-                    s.page = page;
-                    if let Some(saved) = &mut s.saved_page {
-                        let _ = saved.set(page.id.to_owned());
-                    }
-                    w.focus(&s.focus, cx);
-                    s.view = (page.build)(w, cx);
-                    cx.notify();
-                }))
+                .on_click(cx.listener(move |s, _, w, cx| s.open(page, w, cx)))
         });
         let modes = MODES.map(|mode| {
             button(mode, mode, t, self.mode == mode).on_click(cx.listener(move |s, _, w, cx| {
@@ -231,6 +254,14 @@ fn bind_keys(cx: &mut App) {
 }
 
 fn main() {
+    #[cfg(feature = "capture")]
+    if let Some(result) = capture::from_args() {
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     gpui_platform::application().run(|cx: &mut App| {
         bind_keys(cx);
         cx.on_window_closed(|cx, _| {

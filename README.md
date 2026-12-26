@@ -19,6 +19,8 @@ cargo run --locked -p playground
   parents. Try Escape during a drag and check that only the cancellation is logged.
 - **Pattern workshop** builds rules from message selections, word lists or regex. Try a preset, edit the examples, apply the rule and reopen it from the compact builder.
 - **Tri-state filters** starts with one neutral, one included and one excluded value.
+- **App updates** runs the real updater on releases it signs in a temporary folder. Damage a
+  download, retry, switch channels and install. Installing only shows the command.
 - **Workspace** has three sections. **Tiles** docks, swaps, tabs, folds and resizes tiles.
   **Dock** floats, pins and reorders panels, and opens them in their own windows.
   **Path columns** opens a column for each choice, with breadcrumbs above.
@@ -57,6 +59,33 @@ on `DockViewEvent` and hand it back to `restore`. A lazy panel's builder runs in
 update, so it must not read the dock. Wrap the window's root element in `track_held_space` so
 holding Space pans a scrolling rail.
 
+### App updates
+
+[cujuju-updates](crates/cujuju-updates/src/lib.rs) has no UI and reads the same signed GitHub
+releases as `@cujuju/electron-updates`. Create an `Updater` with your HTTPS client as the
+`Transport` and `SystemLauncher`. `check` and `download` block, so run them off the UI thread.
+Follow `subscribe()`, call `quit_and_install` when the user accepts, and call `handle_quit` on
+the way out, after the last chance to cancel. Windows apps need an NSIS installer that copies
+itself to `update-seed.bin` in the install folder, which lets later updates download only changes.
+
+A small release binary passes its arguments to `release::run_release_cli`. Run `keygen` once and
+keep the private key outside the repo. Run `nightly` on each OS. When all have finished, run
+`promote <version>`. Both accept `--dry-run`, which uploads nothing. Uploaded files are never
+replaced: after an interrupted upload, `nightly` skips identical files and names any that you must
+delete first.
+
+### Screenshots
+
+[cujuju-capture](crates/cujuju-capture/src/lib.rs) draws an app offscreen on a simulated clock.
+Implement `Demo` to open a window and seed each scene, then call `capture_screenshots`. Report
+page overflow from a tracked `ScrollHandle` to grow the image. Work must use GPUI's executors.
+Repeat runs match on one machine. Fonts and GPUs differ between machines. Call
+`promote_screenshots` before the release CLI to open a pull request with changed images.
+
+```sh
+cargo run --locked -p playground --features capture -- capture target/screenshots
+```
+
 ### Pattern workshop
 
 [cujuju-patterns](crates/cujuju-patterns/src/lib.rs) runs independently of GPUI.
@@ -74,8 +103,10 @@ a `PatternHost` with an optional preview and meaning guidance. See the
 
 ## Workspace
 
+- [cujuju-capture](crates/cujuju-capture/src/lib.rs) takes seeded screenshots offscreen.
 - [cujuju-core](crates/cujuju-core/src/lib.rs) holds editing, settings and filter models.
 - [cujuju-ui](crates/cujuju-ui/src/lib.rs) provides GPUI controls, theme tokens and hooks.
+- [cujuju-updates](crates/cujuju-updates/src/lib.rs) updates installed apps and publishes their releases.
 - [cujuju-workspace](crates/cujuju-workspace/src/lib.rs) holds the tiling, dock and tab folding models.
 - [playground](playground/src/main.rs) hosts the native demo and GPUI interaction tests.
 

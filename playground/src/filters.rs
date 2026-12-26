@@ -3,7 +3,9 @@ use cujuju_ui::{
     theme::{Theme, theme},
     tri_state_chip,
 };
-use gpui::{AnyView, App, Context, FocusHandle, FontWeight, Role, Window, div, prelude::*};
+use gpui::{
+    AnyView, App, Context, FocusHandle, FontWeight, Role, ScrollHandle, Window, div, prelude::*,
+};
 
 pub fn demo(window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| Playground::new(window, cx)).into()
@@ -11,6 +13,7 @@ pub fn demo(window: &mut Window, cx: &mut App) -> AnyView {
 const FILTERS: [&str; 3] = ["Price", "Volume", "News"];
 struct Playground {
     focus: FocusHandle,
+    scroll: ScrollHandle,
     filters: TriStateSelection,
 }
 
@@ -21,7 +24,12 @@ impl Playground {
         let mut filters = TriStateSelection::default();
         filters.set("Volume", TriState::Included);
         filters.set("News", TriState::Excluded);
-        Self { focus, filters }
+        let scroll = crate::page_scroll(cx);
+        Self {
+            focus,
+            scroll,
+            filters,
+        }
     }
 }
 
@@ -65,6 +73,7 @@ impl Render for Playground {
             .on_action(cx.listener(|_, _: &crate::Previous, window, cx| window.focus_prev(cx)))
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .gap_3()

@@ -1,4 +1,4 @@
-use crate::{button, log::EventLog, setting};
+use crate::{button, log::EventLog, page_scroll, setting};
 use cujuju_core::settings::Setting;
 use cujuju_ui::{
     hooks::{AsyncStatus, Debounced, Hotkey, observe_window},
@@ -6,7 +6,8 @@ use cujuju_ui::{
     theme::theme,
 };
 use gpui::{
-    AnyView, App, Context, Entity, FocusHandle, FontWeight, Role, Window, div, prelude::*, px,
+    AnyView, App, Context, Entity, FocusHandle, FontWeight, Role, ScrollHandle, Window, div,
+    prelude::*, px,
 };
 use std::time::Duration;
 
@@ -20,6 +21,7 @@ pub fn demo(window: &mut Window, cx: &mut App) -> AnyView {
 
 struct Foundation {
     focus: FocusHandle,
+    scroll: ScrollHandle,
     query: Entity<TextInput>,
     note: Entity<TextInput>,
     saved: Option<Setting<String>>,
@@ -83,6 +85,7 @@ impl Foundation {
         .detach();
         Self {
             focus,
+            scroll: page_scroll(cx),
             query,
             note,
             persisted: saved.is_some(),
@@ -153,6 +156,7 @@ impl Render for Foundation {
             .track_focus(&self.focus)
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .gap_4()

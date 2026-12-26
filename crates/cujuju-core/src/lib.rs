@@ -2,6 +2,7 @@
 
 pub mod editing;
 pub mod notices;
+pub mod process;
 mod selection;
 pub mod settings;
 pub mod virtual_log;

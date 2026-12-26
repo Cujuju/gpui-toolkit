@@ -123,8 +123,50 @@ Other platforms and physical IME testing remain in [phase 8](https://github.com/
 
 ## [7. Desktop infrastructure](https://github.com/Cujuju/gpui-toolkit/issues/8)
 
-- [ ] `electron-updates` — stable and nightly channels, signed manifests, verified staging, install on exit and recovery per OS.
-- [ ] `electron-demo-screenshots` — seeded scenes, theme variants, readiness, sizing, deterministic capture and release integration.
+- [x] `electron-updates` — stable and nightly channels, signed manifests, missing architectures, malformed feeds and server failures. [Feed](crates/cujuju-updates/src/feed.rs), [manifest](crates/cujuju-updates/src/manifest.rs) and [feed tests](crates/cujuju-updates/src/feed_tests.rs)
+- [x] `electron-updates` — content-defined chunks, seeds from the installed app, coalesced ranges, hash checks and rejected traversal. [Index](crates/cujuju-updates/src/index.rs), [sync](crates/cujuju-updates/src/sync.rs), [sync tests](crates/cujuju-updates/src/sync_tests.rs) and [upstream golden files](crates/cujuju-updates/tests/fixtures/upstream)
+- [x] `electron-updates` — automatic and manual downloads, scheduled checks after sleep, channel switches mid-operation, two staging slots, a ready update kept through failed refreshes and one-line errors. [Updater](crates/cujuju-updates/src/updater.rs), [schedule](crates/cujuju-updates/src/schedule.rs) and [lifecycle tests](crates/cujuju-updates/src/updater_tests.rs)
+- [x] `electron-updates` — staged contents rechecked before each launch, elevated retry on Windows, refusal of translocated, unbundled and unwritable installs, swaps that replace only the app that was running, rollback and relaunch. Bundle versions, executables and identifiers come from the top-level XML or binary plist entries. [Install](crates/cujuju-updates/src/install.rs), [identity](crates/cujuju-updates/src/installed.rs), [swap](crates/cujuju-updates/src/swap.rs), [install tests](crates/cujuju-updates/src/install_tests.rs) and [swap tests](crates/cujuju-updates/src/swap_tests.rs)
+- [x] `electron-updates` — key generation, signing, per-OS nightly uploads with the manifest last, retry that skips identical files, uploads that never replace a file even when publishers overlap, one command per output folder, refusal of files repackaged after signing, refused drafts, promotion only after checking the published manifests and indexes as an app would, and dry runs. [Release tool](crates/cujuju-updates/src/release/mod.rs) and [release tests](crates/cujuju-updates/src/release/tests.rs)
+- [ ] `electron-updates` — a real UAC prompt, and an NSIS, AppImage and signed app bundle update between packaged versions.
+- [x] `electron-demo-screenshots` — seeded scenes, one launch or one per scheme, readiness and exit reasons, layout settling, growth, restored viewport and cleanup after failure. [Capture](crates/cujuju-capture/src/capture.rs), [stage](crates/cujuju-capture/src/stage.rs) and [pixel tests](crates/cujuju-capture/src/capture_tests.rs)
+- [x] `electron-demo-screenshots` — release promotion from an up-to-date main, unchanged images, generated branch, reused pull request and merge fallback. [Promotion](crates/cujuju-capture/src/promote.rs) and [command tests](crates/cujuju-capture/src/promote_tests.rs)
+- [x] [Updates page](playground/src/updates.rs) and [capture command](playground/src/capture.rs) — every playground page in both themes. Tests cover recovery from a damaged download, a dry-run install and identical repeat captures.
+
+Update tests use temporary folders and keys made for the test. Most record launches instead of making
+them. The swap tests run the real script on disposable apps and passed on macOS and on Linux under
+WSL. Nothing was published or installed. Upstream's unmodified Node 24 client found, verified and
+rebuilt a macOS and a Windows release made by an earlier build of the Rust tool, fetching 64 KB of a
+4 MB app. The wire format is unchanged since. macOS capture used Metal and Linux capture used
+software Vulkan.
+On Windows the native page rejected a damaged download, recovered and showed its installer command.
+Two capture runs in separate processes wrote identical files without showing a window.
+
+The host supplies HTTPS, so proxies and certificates follow the app. `ShellExecuteEx` replaces
+Electron's elevate.exe and reports a declined prompt. The swap script takes paths as arguments
+instead of quoted text.
+
+On macOS and Linux the updater records the installed app when it is created and holds it open until
+the swap ends. An app that was replaced since then stays, even with the same identifier. So does a
+bundle whose executable or Info.plist was rewritten. If the running bundle has an identifier, the
+update must carry exactly that one, so an app that changes its identifier needs a manual install.
+Bundles without one rely on name, executable and version. The old app waits in a new `<name>.old.*`
+folder, so existing files stay untouched.
+
+Known limits: a process running as the user can change files between the last check and the rename or
+launch. A crash between the two renames leaves the old app in its `.old.*` folder. On Windows a
+manual reinstall that closes the app can be followed by an older staged installer. On macOS the
+helper always starts a new copy, because LaunchServices can still pick the one that just quit. An app
+that allows only one copy must check for another when it starts.
+
+GitHub can't lock a release, so promote one version at a time, after its nightlies have finished. Both
+commands look at the release again before and after their last write, so an overlap is refused or
+reported by at least one of them. A rebuilt file with an uploaded name needs a new version or a manual
+delete.
+
+GPUI has no Windows headless renderer, so capture draws with GPUI's D3D11 renderer into a hidden
+window.
+The unchecked update paths need packaged apps and are tracked in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
 
 ## [8. Verification](https://github.com/Cujuju/gpui-toolkit/issues/9)
 

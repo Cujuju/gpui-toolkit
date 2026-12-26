@@ -21,6 +21,20 @@ struct Entry {
     detail: String,
 }
 
+/// Captures stamp every event with this time.
+#[cfg(any(test, feature = "capture"))]
+pub struct FixedClock(pub SystemTime);
+#[cfg(any(test, feature = "capture"))]
+impl gpui::Global for FixedClock {}
+
+fn now(_cx: &gpui::App) -> SystemTime {
+    #[cfg(any(test, feature = "capture"))]
+    if let Some(clock) = _cx.try_global::<FixedClock>() {
+        return clock.0;
+    }
+    SystemTime::now()
+}
+
 #[derive(Default)]
 pub struct EventLog {
     next: usize,
@@ -29,9 +43,7 @@ pub struct EventLog {
 }
 impl EventLog {
     pub fn record(&mut self, name: &'static str, value: impl Serialize, cx: &mut Context<Self>) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
+        let now = now(cx).duration_since(UNIX_EPOCH).unwrap_or_default();
         let s = now.as_secs();
         let at = format!(
             "{:02}:{:02}:{:02}.{:03}",
