@@ -3,6 +3,7 @@ mod fixtures;
 mod foundation;
 mod log;
 mod notices;
+mod patterns;
 mod virtual_log;
 mod workspace;
 
@@ -44,6 +45,7 @@ const PAGES: &[Page] = &[
     Page::new("virtual-log", "Virtual log", virtual_log::demo),
     Page::new("electron-notices", "Notices", notices::demo),
     Page::new("workspace", "Workspace", workspace::demo),
+    Page::new("pattern-workshop", "Pattern workshop", patterns::demo),
 ];
 
 struct Playground {

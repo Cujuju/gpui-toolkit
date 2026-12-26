@@ -1,4 +1,4 @@
-//! Single-line editing. Public offsets are UTF-8 bytes unless marked UTF-16.
+//! Text editing. Public offsets are UTF-8 bytes unless marked UTF-16.
 use std::{collections::VecDeque, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -14,6 +14,7 @@ struct Snapshot {
 
 #[derive(Default)]
 pub struct Editor {
+    multiline: bool,
     current: Snapshot,
     marked: Option<Range<usize>>,
     before_composition: Option<Snapshot>,
@@ -21,8 +22,9 @@ pub struct Editor {
     redo: Vec<Snapshot>,
 }
 
-fn single_line(text: &str) -> String {
-    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
+fn normalize(text: &str, multiline: bool) -> String {
+    let line = if multiline { "\n" } else { " " };
+    text.replace("\r\n", line).replace(['\r', '\n'], line)
 }
 
 fn byte_offset(text: &str, utf16: usize) -> usize {
@@ -38,9 +40,13 @@ fn byte_offset(text: &str, utf16: usize) -> usize {
 
 impl Editor {
     pub fn new(text: &str) -> Self {
-        let text = single_line(text);
+        Self::with_lines(text, false)
+    }
+    pub fn with_lines(text: &str, multiline: bool) -> Self {
+        let text = normalize(text, multiline);
         let end = text.len();
         Self {
+            multiline,
             current: Snapshot {
                 text,
                 cursor: end,
@@ -160,7 +166,7 @@ impl Editor {
             .map(|r| self.bytes(r))
             .or_else(|| self.marked())
             .unwrap_or_else(|| self.selection());
-        let text = single_line(text);
+        let text = normalize(text, self.multiline);
         let before = self
             .before_composition
             .take()

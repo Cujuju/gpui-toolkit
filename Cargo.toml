@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/cujuju-core", "crates/cujuju-workspace", "crates/cujuju-ui", "playground"]
+members = ["crates/cujuju-core", "crates/cujuju-patterns", "crates/cujuju-workspace", "crates/cujuju-ui", "playground"]
 
 [workspace.package]
 edition = "2024"

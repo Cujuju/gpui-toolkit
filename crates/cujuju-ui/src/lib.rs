@@ -5,6 +5,7 @@ mod gestures;
 pub mod hooks;
 pub mod input;
 pub mod notices;
+pub mod patterns;
 mod popup_menu;
 pub mod theme;
 pub mod tiling;

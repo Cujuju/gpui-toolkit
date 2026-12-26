@@ -84,3 +84,29 @@ fn marked_text_round_trips_utf16_selection_bounds_and_one_undo(cx: &mut TestAppC
         })
     });
 }
+
+#[gpui::test]
+fn opt_in_lines_keep_breaks_and_report_each_utf16_rectangle(cx: &mut TestAppContext) {
+    cx.update(bind_input_keys);
+    let (field, cx) = cx.add_window_view(|w, cx| {
+        let input = TextInput::multiline("🪐\r\nb", 2, cx);
+        w.focus(&input.focus, cx);
+        input
+    });
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        field.update(cx, |s, cx| {
+            assert_eq!(s.text(), "🪐\nb");
+            let bounds = s.bounds.unwrap();
+            let rects = s.selection_bounds_for_range(0..4, bounds, w, cx);
+            assert_eq!(rects.len(), 2);
+            assert_eq!(rects[0].bottom(), rects[1].top());
+            assert_eq!(s.character_index_for_point(rects[1].origin, w, cx), Some(3));
+        })
+    });
+    cx.simulate_keystrokes("up end shift-down");
+    field.read_with(cx, |s, _| assert_eq!(s.selection_utf16(), 2..4));
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("new");
+    field.read_with(cx, |s, _| assert_eq!(s.text(), "🪐\nnew"));
+}
