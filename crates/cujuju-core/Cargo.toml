@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 icu_collator.workspace = true
+icu_locale_core.workspace = true
 unicode-segmentation.workspace = true
 serde.workspace = true
 serde_json.workspace = true

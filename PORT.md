@@ -198,7 +198,7 @@ Differences from the SolidJS packages:
 - Custom leading controls remain tab stops while their row is busy.
 - Chip, picker and list panels use the plain glass surface, because their content follows the host theme.
 - Deleting a row without a custom confirmation asks in the shared alert dialog.
-- Chip labels sort in the order most languages share, since GPUI does not report the user's language. A language with its own order, such as Swedish, differs. [#55](https://github.com/Cujuju/gpui-toolkit/issues/55) tracks this.
+- GPUI does not report the user's language. Chip labels sort in the root Unicode collation order by default; hosts set `Language` with a BCP 47 tag, as they set `TextDirection`, for language-specific order such as Swedish, and empty or unrecognized tags fall back to the root order.
 - GPUI cannot read the text of custom content. Hosts name custom date rows with `row_label`.
 - Hosts decide from the position of an outside press, not its element, whether a list panel stays open.
 - The menu key and Shift+F10 open a row's menu at its bottom corner. The browser did this for the SolidJS rows.

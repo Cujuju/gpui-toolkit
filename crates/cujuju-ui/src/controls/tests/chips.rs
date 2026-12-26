@@ -520,3 +520,108 @@ fn a_reopened_panel_shows_its_search_field(cx: &mut TestAppContext) {
         cx.debug_bounds("chip-panel")
     );
 }
+
+fn visual_order(cx: &mut VisualTestContext, selectors: &[&'static str]) -> Vec<&'static str> {
+    let mut positioned: Vec<_> = selectors
+        .iter()
+        .copied()
+        .map(|selector| {
+            let at = center(cx, selector);
+            ((f32::from(at.y) as i32, f32::from(at.x) as i32), selector)
+        })
+        .collect();
+    positioned.sort_by_key(|(pos, _)| *pos);
+    positioned
+        .into_iter()
+        .map(|(_, selector)| selector)
+        .collect()
+}
+
+#[gpui::test]
+fn language_changes_reorder_an_open_panel_and_keyboard_selection_follows(cx: &mut TestAppContext) {
+    let (view, cx) = chips(cx, &[], None, |flyout, _| {
+        flyout.mode(ChipMode::Multi).sort()
+    });
+    let options = [
+        ChipOption::new("oe", "ö"),
+        ChipOption::new("aa", "å"),
+        ChipOption::new("a", "a"),
+        ChipOption::new("z", "z"),
+        ChipOption::new("o", "o"),
+    ];
+    let selectors = ["chip-oe", "chip-aa", "chip-a", "chip-z", "chip-o"];
+    update(&view, cx, |state| state.options = options.into());
+
+    click(cx, "chip-trigger");
+    assert_eq!(
+        visual_order(cx, &selectors),
+        ["chip-a", "chip-aa", "chip-o", "chip-oe", "chip-z"]
+    );
+
+    cx.update(|_, cx| Language::new("sv").apply(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        visual_order(cx, &selectors),
+        ["chip-a", "chip-o", "chip-z", "chip-aa", "chip-oe"]
+    );
+
+    // Tab from the first visible chip ("a") to the 3rd ("z") and 5th ("ö") in Swedish order.
+    click(cx, "chip-a");
+    log(&view, cx);
+    focus_next(cx);
+    focus_next(cx);
+    press(cx, "space");
+    assert_eq!(log(&view, cx), ["+[a, z] -[]"]);
+    focus_next(cx);
+    focus_next(cx);
+    press(cx, "space");
+    assert_eq!(log(&view, cx), ["+[a, z, oe] -[]"]);
+
+    // Returning to root order while open updates display and keyboard order again.
+    cx.update(|_, cx| Language::root().apply(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        visual_order(cx, &selectors),
+        ["chip-a", "chip-aa", "chip-o", "chip-oe", "chip-z"]
+    );
+    click(cx, "chip-a");
+    log(&view, cx);
+    focus_next(cx);
+    press(cx, "space");
+    assert_eq!(log(&view, cx), ["+[z, oe, aa] -[]"]);
+}
+
+#[gpui::test]
+fn language_leaves_unsorted_and_active_orders_intact(cx: &mut TestAppContext) {
+    let (view, cx) = chips(cx, &["oe", "a"], None, |flyout, state| {
+        pinned(flyout, state).mode(ChipMode::Multi)
+    });
+    let options = [
+        ChipOption::new("oe", "ö"),
+        ChipOption::new("aa", "å"),
+        ChipOption::new("a", "a"),
+        ChipOption::new("z", "z"),
+        ChipOption::new("o", "o"),
+    ];
+    let catalog = ["chip-oe", "chip-aa", "chip-a", "chip-z", "chip-o"];
+    let active = ["active-oe", "active-a"];
+    update(&view, cx, |state| state.options = options.into());
+
+    click(cx, "chip-trigger");
+    let before_active = visual_order(cx, &active);
+    assert_eq!(visual_order(cx, &catalog), catalog);
+
+    cx.update(|_, cx| Language::new("sv").apply(cx));
+    cx.run_until_parked();
+    assert_eq!(visual_order(cx, &catalog), catalog, "sort is off");
+    assert_eq!(visual_order(cx, &active), before_active);
+
+    update(&view, cx, |state| {
+        state.setup = |flyout, state| pinned(flyout, state).mode(ChipMode::Multi).sort();
+    });
+    assert_eq!(
+        visual_order(cx, &catalog),
+        ["chip-a", "chip-o", "chip-z", "chip-aa", "chip-oe"]
+    );
+    assert_eq!(visual_order(cx, &active), before_active);
+}

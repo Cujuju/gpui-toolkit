@@ -3,8 +3,8 @@
 use crate::{layer::overlay_probe, popover::AnchoredPopover};
 use gpui::{
     App, BoxShadow, Div, ElementId, FocusHandle, Global, MouseButton, MouseDownEvent, MouseUpEvent,
-    Pixels, PlatformInput, Point, Rgba, ScrollHandle, Svg, WeakFocusHandle, Window, div,
-    ease_in_out, prelude::*, px, svg, white,
+    Pixels, PlatformInput, Point, Rgba, ScrollHandle, SharedString, Svg, WeakFocusHandle, Window,
+    div, ease_in_out, prelude::*, px, svg, white,
 };
 use std::{
     cell::Cell,
@@ -129,6 +129,51 @@ impl TextDirection {
 
     pub(crate) fn is_rtl(cx: &App) -> bool {
         cx.try_global::<Self>() == Some(&Self::RightToLeft)
+    }
+}
+
+/// The BCP 47 language tag for locale-sensitive control behavior, such as chip label ordering.
+/// Set it once for the application, like [`TextDirection`].
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Language(Option<SharedString>);
+
+impl Global for Language {}
+
+impl Language {
+    /// Creates a language from a BCP 47 tag such as `"sv"` or `"en-US"`.
+    /// Empty or unrecognized tags fall back to the root Unicode order.
+    #[must_use]
+    pub fn new(tag: impl Into<SharedString>) -> Self {
+        let tag = tag.into();
+        let trimmed = tag.trim();
+        if trimmed.is_empty() {
+            Self(None)
+        } else if trimmed.len() == tag.len() {
+            Self(Some(tag))
+        } else {
+            Self(Some(SharedString::from(trimmed.to_owned())))
+        }
+    }
+
+    /// Clears any language override, returning to the root Unicode order.
+    #[must_use]
+    pub const fn root() -> Self {
+        Self(None)
+    }
+
+    /// Returns the configured BCP 47 language tag, if any.
+    #[must_use]
+    pub fn as_str(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+
+    pub fn apply(self, cx: &mut App) {
+        cx.set_global(self);
+        cx.refresh_windows();
+    }
+
+    pub(crate) fn current(cx: &App) -> Option<&str> {
+        cx.try_global::<Self>().and_then(Self::as_str)
     }
 }
 
