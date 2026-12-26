@@ -1437,3 +1437,35 @@ fn warming_after_every_closed_window_settles(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(closed.get(), 1);
 }
+
+/// Spreads two items over a column that also holds the center.
+struct Spread(Entity<NoticeCenter>);
+
+impl Render for Spread {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let item = |name: &'static str| div().h(px(20.)).debug_selector(move || name.into());
+        let column = div().flex().flex_col().justify_between().h(px(200.));
+        let column = column.debug_selector(|| "column".into());
+        column
+            .child(item("first"))
+            .child(item("last"))
+            .child(self.0.clone())
+    }
+}
+
+#[gpui::test]
+fn an_inline_center_takes_no_place_in_the_layout(cx: &mut TestAppContext) {
+    let center = cx.new(NoticeCenter::new);
+    let held = center.clone();
+    let (_, cx) = cx.add_window_view(|_, _| Spread(held));
+    for shown in [false, true] {
+        if shown {
+            center.update(cx, |s, cx| _ = s.show(input(), cx));
+        }
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("card-1").is_some(), shown);
+        let column = cx.debug_bounds("column").unwrap();
+        let last = cx.debug_bounds("last").unwrap();
+        assert_eq!(last.bottom(), column.bottom(), "shown: {shown}");
+    }
+}

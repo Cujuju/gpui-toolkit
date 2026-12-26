@@ -32,11 +32,11 @@ pub struct Tone {
 
 /// Return None if the content cannot be rendered. Delivery waits for a successful paint or timeout.
 /// Notify or refresh the center when external data changes so closed native popups can restore.
-/// A popup takes its height from the content. Keep that height the same between renders of the same
-/// data, and do not read the window's height.
 pub type Renderer = Box<dyn Fn(&Notice, &mut Window, &mut App) -> Option<AnyElement>>;
 pub type Icon = Box<dyn Fn(f32) -> AnyElement>;
 
+/// Renderers for one kind of content. A popup takes its height from them, so keep that height
+/// steady between renders and do not read the window's height.
 #[derive(Default)]
 pub struct Parts {
     pub head: Option<Renderer>,

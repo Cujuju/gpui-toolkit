@@ -422,13 +422,15 @@ impl Render for NoticeCenter {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let config = self.queue.config();
         let p = config.placement(false, false);
+        // Absolute, so the center never takes a place in the host's layout.
+        let root = div().absolute().child(self.presence(false, cx));
         let Some(panel) = self
             .panels(p.top)
             .first()
             .copied()
             .filter(|_| self.native.is_none())
         else {
-            return div().child(self.presence(false, cx)).into_any_element();
+            return root.into_any_element();
         };
         let bounds = floating_bounds(w, cx);
         let gap = if panel == Panel::Top {
@@ -459,9 +461,7 @@ impl Render for NoticeCenter {
             .position(gpui::point(left, y))
             .snap_to_window()
             .child(stack);
-        div()
-            .child(self.presence(false, cx))
-            .child(gpui::deferred(layer).with_priority(1))
+        root.child(gpui::deferred(layer).with_priority(1))
             .into_any_element()
     }
 }

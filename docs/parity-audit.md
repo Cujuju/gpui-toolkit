@@ -255,7 +255,7 @@ Review of the combined code found two more defects, which came from #53:
   closed cards again. Now only host and queue changes do, and `warm` after windows were lost.
 
 One limit remains. A popup takes its height from the content, so content that reads the window's
-height, or changes its own on every render, can resize the popup without end. `Renderer` documents
+height, or changes its own on every render, can resize the popup without end. `Parts` documents
 this.
 
 These limits remain in the log:
