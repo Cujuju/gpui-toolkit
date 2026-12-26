@@ -1,5 +1,7 @@
 use super::{
-    ReleaseConfig, SignedUpdates, check_platforms, lock_dist, sign_updates,
+    ReleaseConfig, SignedUpdates, check_platforms, lock_dist,
+    published::Published,
+    read_key, sign_updates,
     uploads::{Uploads, asset_name},
 };
 use crate::{
@@ -18,22 +20,22 @@ use std::fs;
 const RELEASE_NOT_FOUND: &str = "release not found";
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ReleaseView {
+pub(super) struct ReleaseView {
     is_draft: bool,
     is_prerelease: bool,
-    tag_name: String,
+    pub tag_name: String,
     assets: Vec<Asset>,
 }
 #[derive(Deserialize)]
-struct Asset {
+pub(super) struct Asset {
     name: String,
     state: String,
-    size: u64,
+    pub size: u64,
     digest: Option<String>,
 }
 
 impl Asset {
-    fn finished(&self) -> bool {
+    pub fn finished(&self) -> bool {
         self.state == ASSET_UPLOADED && self.size > 0
     }
     fn holds(&self, digest: &str) -> bool {
@@ -42,7 +44,7 @@ impl Asset {
 }
 
 impl ReleaseView {
-    fn asset(&self, name: &str) -> Option<&Asset> {
+    pub fn asset(&self, name: &str) -> Option<&Asset> {
         self.assets.iter().find(|asset| asset.name == name)
     }
     /// The manifest goes last, so a finished one means a finished platform.
@@ -60,7 +62,7 @@ fn refuse_draft(release: &ReleaseView, tag: &str) -> Result<()> {
     Ok(())
 }
 
-fn failed(error: CommandError) -> Error {
+pub(super) fn failed(error: CommandError) -> Error {
     Error::new(error.to_string())
 }
 
@@ -249,7 +251,7 @@ pub fn nightly(
     Ok(())
 }
 
-/// Makes a complete nightly the stable release, keeping its files and signatures.
+/// Checks a complete nightly and makes it the stable release, keeping its files and signatures.
 /// Run one at a time: GitHub can't compare versions while marking the latest release.
 pub fn promote(
     config: &ReleaseConfig,
@@ -288,6 +290,17 @@ pub fn promote(
     let stable = latest.and_then(|release| Version::from_tag(&release.tag_name));
     if let Some(stable) = stable.filter(|stable| version <= *stable) {
         bail!("{tag} is not newer than the stable {}", stable.as_str());
+    }
+    let published = Published {
+        commands,
+        repo,
+        release: &release,
+        version: version.as_str(),
+        context: &config.signature_context,
+        public_key: &read_key(&config.public_key_file)?,
+    };
+    for (platform, archs) in &config.archs {
+        published.check(*platform, archs)?;
     }
     let notes = format!("{} {}", config.app_name, version.as_str());
     let mut args = vec!["release", "edit", &tag, "--repo", repo];

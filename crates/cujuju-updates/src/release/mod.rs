@@ -3,6 +3,7 @@
 mod cli;
 mod pack;
 mod publish;
+mod published;
 mod uploads;
 
 pub use crate::manifest::{UpdateFile, UpdateManifest};

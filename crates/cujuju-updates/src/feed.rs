@@ -3,7 +3,6 @@ use crate::{
     Error, Result,
     error::bail,
     manifest::{ASSET_UPLOADED, UpdateFile, UpdatePlatform, parse_manifest},
-    signing::SignedFields,
     version::Version,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -191,19 +190,10 @@ impl Feed<'_> {
                 );
             }
             // This release has no build for this arch. An older one may.
-            let Some(file) = manifest.files.into_iter().find(|f| f.arch == self.arch) else {
+            let Some(file) = manifest.files.iter().find(|f| f.arch == self.arch) else {
                 continue;
             };
-            let fields = SignedFields {
-                context: self.context,
-                version,
-                platform: self.platform,
-                arch: &file.arch,
-                name: &file.name,
-                sha512: &file.sha512,
-                size: file.size,
-            };
-            if let Err(problem) = fields.verify(self.public_key, &file.signature) {
+            if let Err(problem) = file.verify(&manifest, self.context, self.public_key) {
                 bail!("update {version} was rejected: {problem}");
             }
             let Some(url) = release.assets.get(&file.name).cloned() else {
@@ -212,6 +202,7 @@ impl Feed<'_> {
                     file.name
                 );
             };
+            let file = file.clone();
             return Ok(Some(FoundUpdate { release, file, url }));
         }
         Ok(None)

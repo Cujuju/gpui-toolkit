@@ -246,6 +246,15 @@ impl CommandRunner for FakeGitHubCli {
                 assert!(!args.contains(&"--clobber"), "uploads never replace files");
                 self.upload(files(3)).map(|()| String::new())
             }
+            ("gh", ["release", "download", _, _, _, "--dir", dir, patterns @ ..]) => {
+                let assets = self.assets.borrow();
+                for name in patterns.iter().filter(|arg| **arg != "--pattern") {
+                    if let Some(bytes) = assets.get(*name) {
+                        fs::write(Path::new(dir).join(name), bytes).unwrap();
+                    }
+                }
+                Ok(String::new())
+            }
             ("gh", ["release", "edit", tag, ..]) => {
                 assert!(args.contains(&"--prerelease=false") && args.contains(&"--latest"));
                 self.writes.borrow_mut().push(vec![(*tag).into()]);
@@ -480,6 +489,9 @@ fn only_the_manifest_that_was_generated_is_published() {
     *gh.garble.borrow_mut() = Some(manifest.clone());
     let error = message(nightly(&config, platform, &gh, false));
     assert!(error.contains("isn't the one just signed"), "{error}");
+    let error = message(promote(&config, VERSION, &gh, false));
+    assert!(error.contains("malformed"), "{error}");
+    assert!(gh.prerelease.get());
 }
 
 #[test]
@@ -568,6 +580,58 @@ fn promotion_needs_a_complete_newer_nightly() {
     attempt("v1.2.3").unwrap();
     assert_eq!(*gh.writes.borrow(), [["v1.2.3"]]);
     assert!(message(attempt(VERSION)).contains("already stable"));
+}
+
+/// Changes one asset of a finished nightly.
+type Damage = fn(&mut BTreeMap<String, Vec<u8>>);
+
+#[test]
+fn only_a_release_that_installed_apps_accept_is_promoted() {
+    fn edit(assets: &mut BTreeMap<String, Vec<u8>>, change: fn(&mut UpdateManifest)) {
+        let json = assets.get_mut("update-darwin.json").unwrap();
+        let mut manifest = serde_json::from_slice(json).unwrap();
+        change(&mut manifest);
+        *json = serde_json::to_vec(&manifest).unwrap();
+    }
+    let platform = UpdatePlatform::Darwin;
+    let damages: [(Damage, &str); 8] = [
+        (
+            |a| edit(a, |m| m.version = "1.2.2".into()),
+            "another release",
+        ),
+        (
+            |a| edit(a, |m| m.platform = UpdatePlatform::Linux),
+            "another release",
+        ),
+        (|a| edit(a, |m| drop(m.files.pop())), "doesn't list"),
+        (
+            |a| edit(a, |m| m.files[1].size += 1),
+            "signature is not valid",
+        ),
+        (
+            |a| a.get_mut("update-darwin-x64.index").unwrap().push(0),
+            "isn't the one that was signed",
+        ),
+        (|a| drop(a.remove("update-darwin-x64.index")), "no readable"),
+        (
+            |a| a.get_mut("update-darwin-x64.pack").unwrap().truncate(1),
+            "lacks a complete",
+        ),
+        (
+            |a| drop(a.remove("update-darwin-x64.pack")),
+            "lacks a complete",
+        ),
+    ];
+    for (damage, expected) in damages {
+        let (_dir, config, gh) = fixture(platform, false);
+        nightly(&config, platform, &gh, false).unwrap();
+        damage(&mut gh.assets.borrow_mut());
+        for dry_run in [true, false] {
+            let error = message(promote(&config, VERSION, &gh, dry_run));
+            assert!(error.contains(expected), "{error}");
+        }
+        assert!(gh.prerelease.get());
+    }
 }
 
 #[test]

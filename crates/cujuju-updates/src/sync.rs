@@ -360,7 +360,7 @@ fn rebuild(options: &mut FetchOptions<'_>, staged: &Path, partial: &Path) -> Res
         bail!("index download failed: {}", response.status);
     }
     let data = response.bytes()?;
-    if data.len() as u64 != options.listing.size || hash::sha512(&data) != options.listing.sha512 {
+    if !options.listing.describes(&data) {
         bail!("the download does not match the signed release listing");
     }
     let index = parse_index(&data)?;

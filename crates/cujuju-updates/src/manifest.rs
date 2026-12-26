@@ -1,5 +1,5 @@
 //! One signed `update-<platform>.json` per platform in each release.
-use crate::{Error, Result, error::bail};
+use crate::{Error, Result, error::bail, hash::sha512, signing::SignedFields};
 use serde::{Deserialize, Serialize};
 
 /// JavaScript peers read sizes as doubles, so larger integers lose precision.
@@ -77,6 +77,32 @@ pub struct UpdateManifest {
     pub version: String,
     pub platform: UpdatePlatform,
     pub files: Vec<UpdateFile>,
+}
+
+impl UpdateFile {
+    /// Checks the signature over this listing and the manifest it came in.
+    pub(crate) fn verify(
+        &self,
+        manifest: &UpdateManifest,
+        context: &str,
+        public_key: &str,
+    ) -> Result<()> {
+        let fields = SignedFields {
+            context,
+            version: &manifest.version,
+            platform: manifest.platform,
+            arch: &self.arch,
+            name: &self.name,
+            sha512: &self.sha512,
+            size: self.size,
+        };
+        fields.verify(public_key, &self.signature)
+    }
+
+    /// Whether these are the contents the listing names.
+    pub(crate) fn describes(&self, bytes: &[u8]) -> bool {
+        bytes.len() as u64 == self.size && sha512(bytes) == self.sha512
+    }
 }
 
 /// Checks the shape only. Signatures are checked separately.
