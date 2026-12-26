@@ -18,7 +18,11 @@ use gpui::{AnyView, Entity, FocusHandle, Task};
 
 const SAVE_TIME: Duration = Duration::from_millis(100);
 
-fn update<S>(view: &Entity<Harness<S>>, cx: &mut VisualTestContext, change: impl FnOnce(&mut S)) {
+pub(super) fn update<S>(
+    view: &Entity<Harness<S>>,
+    cx: &mut VisualTestContext,
+    change: impl FnOnce(&mut S),
+) {
     view.update(cx, |view, cx| {
         change(&mut view.state);
         cx.notify();
@@ -34,7 +38,7 @@ fn answer(accept: bool, cx: &App) -> Task<bool> {
     })
 }
 
-fn date(log: &Log<String>, open: bool) -> DatePicker {
+pub(super) fn date(log: &Log<String>, open: bool) -> DatePicker {
     let log = log.clone();
     let today = CalendarDate::parse("2026-01-12").unwrap();
     let items = ["2026-01-16"].map(Expiration::new);
@@ -662,7 +666,7 @@ impl Part {
     }
 }
 
-fn focused(cx: &mut VisualTestContext) -> Option<FocusHandle> {
+pub(super) fn focused(cx: &mut VisualTestContext) -> Option<FocusHandle> {
     cx.update(|window, cx| window.focused(cx))
 }
 

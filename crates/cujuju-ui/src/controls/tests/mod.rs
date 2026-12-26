@@ -9,6 +9,7 @@ mod number;
 mod options;
 mod pickers;
 mod simple;
+mod stacks;
 
 use gpui::{
     AnyElement, App, Context, IntoElement, KeyUpEvent, Keystroke, Modifiers, MouseButton, Point,
