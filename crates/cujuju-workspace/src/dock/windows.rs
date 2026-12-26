@@ -61,13 +61,59 @@ impl WindowGeometry {
         }
     }
 
-    /// The title bar can be reached on one of `displays`, each `[left, top, width, height]`.
-    pub fn is_reachable(&self, displays: &[[f64; 4]]) -> bool {
-        displays.iter().any(|&[left, top, width, height]| {
-            let across = (self.left + self.width).min(left + width) - self.left.max(left);
-            let title_bar_visible =
-                self.top >= top && self.top + REACHABLE_HEIGHT_PX <= top + height;
-            across >= REACHABLE_WIDTH_PX && title_bar_visible
-        })
+    /// Moved inside the display `[left, top, width, height]`, title bar first when it is too big.
+    pub fn within(&self, [left, top, width, height]: [f64; 4]) -> Self {
+        Self {
+            left: self.left.min(left + width - self.width).max(left),
+            top: self.top.min(top + height - self.height).max(top),
+            ..*self
+        }
+    }
+
+    /// The title bar can be reached on the display `[left, top, width, height]`.
+    fn is_reachable(&self, [left, top, width, height]: [f64; 4]) -> bool {
+        let across = (self.left + self.width).min(left + width) - self.left.max(left);
+        let title_bar_visible = self.top >= top && self.top + REACHABLE_HEIGHT_PX <= top + height;
+        across >= REACHABLE_WIDTH_PX && title_bar_visible
+    }
+
+    /// Finds the display that shows this window, and where it opens there. `None` when no display
+    /// reaches its title bar. Displays with the same coordinates resolve to `preferred`.
+    ///
+    /// Windows places a window only on the display that holds its center, so a center off every
+    /// display moves onto the one with the title bar.
+    pub fn resolve(
+        &self,
+        displays: &[[f64; 4]],
+        preferred: Option<usize>,
+    ) -> Option<(usize, Self)> {
+        let order = || {
+            let others = (0..displays.len()).filter(move |index| Some(*index) != preferred);
+            preferred.into_iter().chain(others)
+        };
+        let reachable = |index: usize| displays.get(index).is_some_and(|d| self.is_reachable(*d));
+        let shown = order().find(|index| reachable(*index))?;
+        let center = [self.left + self.width / 2.0, self.top + self.height / 2.0];
+        let centered = order().find(|index| {
+            displays
+                .get(*index)
+                .is_some_and(|[left, top, width, height]| {
+                    (*left..left + width).contains(&center[0])
+                        && (*top..top + height).contains(&center[1])
+                })
+        });
+        if let Some(index) = centered {
+            return Some((index, *self));
+        }
+        let [left, top, width, height] = displays[shown];
+        // One pixel in from the far edges, which belong to the next display.
+        let x = center[0].clamp(left, left + width - 1.0);
+        let y = center[1].clamp(top, top + height - 1.0);
+        let moved = Self {
+            left: self.left + x - center[0],
+            top: self.top + y - center[1],
+            ..*self
+        };
+        Some((shown, moved))
     }
 }

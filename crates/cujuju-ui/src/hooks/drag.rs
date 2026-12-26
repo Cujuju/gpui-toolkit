@@ -95,7 +95,7 @@ impl PointerDrag {
     pub(super) fn awaiting_click(&self) -> bool {
         self.swallow
     }
-    pub(super) fn take_click(&mut self) -> bool {
+    pub(crate) fn take_click(&mut self) -> bool {
         std::mem::take(&mut self.swallow)
     }
 }

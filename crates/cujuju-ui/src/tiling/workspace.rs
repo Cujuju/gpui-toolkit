@@ -252,8 +252,12 @@ impl TilingWorkspace {
     }
 
     pub(super) fn overlay_is_open(&self) -> bool {
-        let dragging =
-            self.pointer.engaged() && matches!(self.gesture, Gesture::Dock(_) | Gesture::Resize(_));
+        // The readout shows from the press, while a dock drag shows nothing before it engages.
+        let dragging = match self.gesture {
+            Gesture::Dock(_) => self.pointer.engaged(),
+            Gesture::Resize(_) => true,
+            Gesture::Idle | Gesture::Tab(_) => false,
+        };
         dragging || self.menu.is_some() || self.placing.is_some()
     }
 

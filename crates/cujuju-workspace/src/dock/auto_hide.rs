@@ -86,7 +86,7 @@ impl AutoHide {
         self.surface_left(id)
     }
 
-    /// Drops a pending open, as when a menu takes over from the button under the pointer.
+    /// Drops a pending open, as when a menu or drag takes over from the button under the pointer.
     pub fn cancel_opening(&mut self) {
         self.opening = None;
     }

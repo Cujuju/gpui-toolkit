@@ -66,6 +66,27 @@ pub(crate) trait GestureOwner: Sized + 'static {
                 cx.stop_propagation();
             }
             self.settled(end, window, cx);
+        } else if self.pointer().take_click() {
+            // A cancelled drag still owns this release, even back over the control it began on.
+            cx.stop_propagation();
+        }
+    }
+
+    fn pointer_pressed(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pointer().disarm();
+        if event.button == MouseButton::Right {
+            if self.pointer().engaged() {
+                cx.stop_propagation();
+            }
+            self.end_gesture(DragReason::ContextMenu, window, cx);
+        } else if event.button == self.held_button() {
+            // The button went up where this window could not see it, or it could not go down again.
+            self.end_gesture(DragReason::LostRelease, window, cx);
         }
     }
 }
@@ -88,14 +109,9 @@ pub(crate) fn listen<T: GestureOwner>(owner: &Entity<T>, window: &mut Window) {
     });
     let this = owner.downgrade();
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-        if phase.capture() && event.button == MouseButton::Right {
-            this.update(cx, |this, cx| {
-                if this.pointer().engaged() {
-                    cx.stop_propagation();
-                }
-                this.end_gesture(DragReason::ContextMenu, window, cx);
-            })
-            .ok();
+        if phase.capture() {
+            this.update(cx, |this, cx| this.pointer_pressed(event, window, cx))
+                .ok();
         }
     });
 }

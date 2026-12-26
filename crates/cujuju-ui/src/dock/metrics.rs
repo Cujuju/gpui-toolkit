@@ -10,7 +10,7 @@ pub(super) const RAIL_MARKER: Pixels = px(2.);
 /// One dash of the marker while the panel floats.
 pub(super) const FLYOUT_MARKER_DASH: Pixels = px(4.);
 pub(super) const COLUMN_WIDTH: Pixels = px(230.);
-pub(super) const COLUMN_MIN_WIDTH: Pixels = px(150.);
+pub(super) const COLUMN_MIN_WIDTH: Pixels = px(cujuju_workspace::dock::FILL_COLUMN_MIN_PX as f32);
 pub(super) const RADIUS: Pixels = px(4.);
 pub(super) const BUTTON_RADIUS: Pixels = px(3.);
 pub(super) const BADGE_DOT: Pixels = px(7.);

@@ -740,3 +740,59 @@ fn expanding_one_tile_rolls_up_the_rest(cx: &mut TestAppContext) {
     assert_eq!(bounds("tile-a", cx).size.width, px(strips.strip_px as f32));
     assert!(bounds("tile-b", cx).size.width > px(strips.strip_px as f32));
 }
+
+#[gpui::test]
+fn a_press_after_a_lost_release_drops_nothing(cx: &mut TestAppContext) {
+    let (host, cx) = open(pair(), small(), cx);
+    let target = bounds("tile-b", cx);
+    let below = point(target.center().x, target.bottom() - px(20.));
+    drag_tile("grip-a", below, cx);
+    press(below, cx);
+    release(below, cx);
+    assert_eq!(layout(&host, cx), pair());
+}
+
+#[gpui::test]
+fn a_cancelled_tab_drag_does_not_select(cx: &mut TestAppContext) {
+    let (_, cx) = open(grouped(), tabbed(), cx);
+    let tab = bounds("tab-b", cx).center();
+    press(tab, cx);
+    drag_to(tab + point(px(20.), px(0.)), cx);
+    cx.simulate_keystrokes("escape");
+    drag_to(tab, cx);
+    release(tab, cx);
+    assert!(cx.debug_bounds("body-a").is_some());
+}
+
+#[gpui::test]
+fn a_fixed_box_below_the_minimum_takes_no_new_tile(cx: &mut TestAppContext) {
+    let (host, cx) = open(pair(), small(), cx);
+    cx.simulate_resize(size(px(808.), px(50.)));
+    host.update_in(cx, |host, window, cx| {
+        host.workspace.update(cx, |workspace, cx| {
+            workspace.start_placing("c", "a new tile", window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let target = bounds("tile-b", cx);
+    let right = point(target.right() - px(20.), target.center().y);
+    cx.simulate_mouse_move(right, None, Modifiers::none());
+    assert!(cx.debug_bounds("placement-preview-false").is_some());
+    cx.simulate_click(right, Modifiers::none());
+    assert_eq!(layout(&host, cx), pair());
+}
+
+#[gpui::test]
+fn a_held_divider_reports_its_readout(cx: &mut TestAppContext) {
+    let options = TilingOptions {
+        readout: true,
+        ..small()
+    };
+    let (host, cx) = open(pair(), options, cx);
+    let divider = bounds("divider-[]-0", cx).center();
+    press(divider, cx);
+    assert!(cx.debug_bounds("resize-readout").is_some());
+    assert_eq!(events(&host, cx), [TilingEvent::OverlayChanged(true)]);
+    release(divider, cx);
+    assert_eq!(events(&host, cx), [TilingEvent::OverlayChanged(false)]);
+}

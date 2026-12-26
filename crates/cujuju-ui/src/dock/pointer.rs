@@ -56,6 +56,7 @@ impl Dock {
     fn begin_gesture(&mut self, gesture: Gesture, window: &mut Window, cx: &mut Context<Self>) {
         self.end_gesture(DragReason::Dispose, window, cx);
         self.pointer.press(false);
+        self.auto_hide.cancel_opening();
         self.gesture = gesture;
         self.escape.open(None, false);
         cx.notify();
@@ -106,6 +107,14 @@ impl Dock {
         cx: &mut Context<Self>,
     ) {
         if self.rail_scroll.max_offset().y <= Pixels::ZERO {
+            return;
+        }
+        // The primary button drags a rail button to reorder it, so it pans only from bare rail.
+        let on_button = self.state.rail_ids().into_iter().any(|id| {
+            self.spot(&Spot::Activator(id.to_owned()))
+                .is_some_and(|button| button.contains(&event.position))
+        });
+        if event.button == MouseButton::Left && on_button {
             return;
         }
         let gesture = Gesture::Pan {

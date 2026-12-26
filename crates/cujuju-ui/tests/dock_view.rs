@@ -851,3 +851,65 @@ fn settings_round_trip_and_bad_windows_open_centered(cx: &mut TestAppContext) {
         assert_eq!(widths, [wide]);
     }
 }
+
+#[gpui::test]
+fn a_panning_rail_still_reorders_its_buttons(cx: &mut TestAppContext) {
+    let ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let options = DockOptions {
+        rail_overflow: RailOverflow::Pan,
+        ..columns()
+    };
+    let (host, cx) = open(options, DockLook::default(), specs(&ids), cx);
+    cx.simulate_resize(size(px(900.), px(300.)));
+    cx.run_until_parked();
+    let (from, to) = (bounds("activator-a", cx), bounds("activator-b", cx));
+    let below = point(to.center().x, to.bottom() - px(2.));
+    drag(from.center(), below, cx);
+    release(below, cx);
+    assert_eq!(order(&host, cx)[..2], ["b", "a"]);
+    assert_eq!(
+        bounds("activator-b", cx).top(),
+        from.top(),
+        "nothing panned"
+    );
+}
+
+#[gpui::test]
+fn a_cancelled_drag_owns_its_release(cx: &mut TestAppContext) {
+    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    let button = bounds("activator-a", cx).center();
+    drag(button, button + point(px(0.), px(60.)), cx);
+    cx.simulate_keystrokes("escape");
+    cx.simulate_mouse_move(button, LEFT, Modifiers::none());
+    release(button, cx);
+    assert!(!is_open(&host, "a", cx));
+    click("activator-a", cx);
+    assert!(is_open(&host, "a", cx), "the next click is ordinary");
+}
+
+#[gpui::test]
+fn a_drag_stops_the_hover_it_began_under(cx: &mut TestAppContext) {
+    let (host, cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
+    let button = bounds("activator-a", cx).center();
+    drag(button, button + point(px(0.), px(8.)), cx);
+    wait(HOVER_OPEN_DELAY * 2, cx);
+    assert!(!is_open(&host, "a", cx));
+}
+
+#[gpui::test]
+fn reopening_at_once_leaves_one_window(cx: &mut TestAppContext) {
+    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    let entity = dock(&host, cx);
+    cx.update(|window, cx| {
+        entity.update(cx, |dock, cx| {
+            dock.detach("a", window, cx);
+            dock.redock("a", cx);
+            dock.detach("a", window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|_, cx| cx.windows().len()), 2);
+    entity.update(cx, |dock, cx| dock.redock("a", cx));
+    cx.run_until_parked();
+    assert!(other_window(cx).is_none());
+}

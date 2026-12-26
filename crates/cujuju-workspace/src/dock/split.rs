@@ -2,11 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use super::spec::RailSide;
+use super::spec::{DockMode, RailSide};
 use super::state::DockState;
 
 /// The floor for a panel that declares none. Wide enough to grab again.
 pub const DEFAULT_MIN_SIZE_PX: f64 = 60.0;
+/// The narrowest a column gets when columns share a full dock, unless its panel declares less.
+pub const FILL_COLUMN_MIN_PX: f64 = 150.0;
 /// How far past a panel's minimum the pointer goes before release closes the panel.
 pub const COLLAPSE_OVERDRAG_PX: f64 = 40.0;
 pub const SPLIT_STEP_PX: f64 = 8.0;
@@ -114,10 +116,17 @@ impl DockState {
         })
     }
 
-    fn min_size(&self, id: &str) -> f64 {
+    /// The smallest an open panel gets. Splitters stop here, and filled columns render no narrower.
+    pub fn min_size(&self, id: &str) -> f64 {
+        let fills = self.options.horizontal() && self.options.mode == DockMode::Fill;
+        let default = if fills {
+            FILL_COLUMN_MIN_PX
+        } else {
+            DEFAULT_MIN_SIZE_PX
+        };
         self.spec(id)
             .and_then(|spec| spec.min_size)
-            .unwrap_or(DEFAULT_MIN_SIZE_PX)
+            .unwrap_or(default)
     }
 
     /// Columns grow leftward from a rail on the right.
@@ -186,6 +195,10 @@ impl DockState {
 
     /// Moves the boundary after `id` from the keyboard. It clamps and never closes a panel.
     pub fn nudge_split(&mut self, id: &str, measured: &BTreeMap<String, f64>, nudge: SplitNudge) {
+        // The measured sizes are a preview while a drag runs, and Escape must still undo it.
+        if self.draft.is_some() {
+            return;
+        }
         let Some(pair) = self.split_pair(id, measured) else {
             return;
         };

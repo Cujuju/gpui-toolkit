@@ -98,7 +98,11 @@ pub struct Dock {
     /// When each panel that is still growing started.
     pub(super) opening: HashMap<String, Instant>,
     pub(super) detached: HashMap<String, Detached>,
+    /// Counts window openings, so a late one is told from its successor.
+    pub(super) openings: u64,
     pub(super) windows: BTreeMap<String, WindowGeometry>,
+    /// The display each window was last on. Displays that differ in scale share coordinates.
+    pub(super) displays: HashMap<String, gpui::DisplayId>,
     pub(super) menu: Option<(Entity<PopupMenu>, Subscription)>,
     pub(super) rail_scroll: ScrollHandle,
     /// The press now ending began with a menu open, and closed it.
@@ -133,7 +137,9 @@ impl Dock {
             flyouts: HashMap::new(),
             opening: HashMap::new(),
             detached: HashMap::new(),
+            openings: 0,
             windows: BTreeMap::new(),
+            displays: HashMap::new(),
             menu: None,
             rail_scroll: ScrollHandle::new(),
             menu_was_open: false,

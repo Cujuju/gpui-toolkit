@@ -33,8 +33,8 @@ pub use spec::{
     PanelSpec, RailOverflow, RailSide,
 };
 pub use split::{
-    COLLAPSE_OVERDRAG_PX, DEFAULT_MIN_SIZE_PX, SPLIT_COARSE_STEP_PX, SPLIT_STEP_PX, SplitBounds,
-    SplitNudge,
+    COLLAPSE_OVERDRAG_PX, DEFAULT_MIN_SIZE_PX, FILL_COLUMN_MIN_PX, SPLIT_COARSE_STEP_PX,
+    SPLIT_STEP_PX, SplitBounds, SplitNudge,
 };
 pub use state::{DockEvent, DockState, DuplicatePanel};
 pub use windows::{

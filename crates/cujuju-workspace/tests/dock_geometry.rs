@@ -36,7 +36,9 @@ const THREE: [&str; 3] = ["a", "b", "c"];
 
 fn three() -> (DockState, BTreeMap<String, f64>) {
     let boxes = measured(&[("a", 200.0), ("b", 300.0), ("c", 100.0)]);
-    (columns(&THREE), boxes)
+    let mut state = columns(&THREE);
+    state.options.mode = DockMode::Natural;
+    (state, boxes)
 }
 
 #[test]
@@ -121,7 +123,7 @@ fn a_leaf_clamps_instead_of_closing() {
     state.drag_split(400.0);
     assert_eq!(state.collapse_candidate(), None);
     state.end_split(true);
-    assert_eq!(state.size_of("detail"), Some(DEFAULT_MIN_SIZE_PX));
+    assert_eq!(state.size_of("detail"), Some(FILL_COLUMN_MIN_PX));
 }
 
 #[test]
@@ -336,13 +338,52 @@ fn a_window_must_be_reachable_on_some_display() {
     let main = [0.0, 0.0, 1920.0, 1080.0];
     let left = [-1920.0, 0.0, 1920.0, 1080.0];
     let place = WindowGeometry::new(-1400.0, 40.0, 500.0, 600.0).unwrap();
-    assert!(place.is_reachable(&[main, left]));
-    assert!(!place.is_reachable(&[main]));
+    assert_eq!(place.resolve(&[main, left], None), Some((1, place)));
+    assert_eq!(place.resolve(&[main], None), None);
     let above = WindowGeometry::new(100.0, -400.0, 500.0, 600.0).unwrap();
-    assert!(!above.is_reachable(&[main]));
+    assert_eq!(above.resolve(&[main], None), None);
+
+    // Displays of different scale can report the same coordinates.
+    let shared = WindowGeometry::new(100.0, 40.0, 500.0, 600.0).unwrap();
+    assert_eq!(shared.resolve(&[main, main], Some(1)), Some((1, shared)));
+    assert_eq!(shared.resolve(&[main, left], Some(1)), Some((0, shared)));
+
+    // A center off every display moves on, keeping the size.
+    let low = WindowGeometry::new(100.0, 1000.0, 500.0, 600.0).unwrap();
+    let (display, moved) = low.resolve(&[main], None).unwrap();
+    assert_eq!((display, moved.left, moved.top), (0, 100.0, 779.0));
+    assert_eq!((moved.width, moved.height), (low.width, low.height));
 
     let owner = WindowGeometry::new(100.0, 100.0, 1000.0, 800.0).unwrap();
     let centered = WindowGeometry::centered_on(&owner);
     assert_eq!((centered.left, centered.top), (340.0, 160.0));
     assert_eq!(centered.width, DEFAULT_WINDOW_WIDTH_PX);
+    let short = WindowGeometry::new(100.0, 0.0, 1000.0, 400.0).unwrap();
+    let centered = WindowGeometry::centered_on(&short);
+    assert_eq!(
+        centered.within(main).top,
+        0.0,
+        "the title bar stays on screen"
+    );
+}
+
+#[test]
+fn filled_columns_stop_at_their_rendered_minimum() {
+    let mut state = columns(&["a", "b"]);
+    let boxes = measured(&[("a", 400.0), ("b", 400.0)]);
+    let bounds = state.split_bounds("a", &boxes).unwrap();
+    assert_eq!(bounds.min, FILL_COLUMN_MIN_PX);
+    state.nudge_split("a", &boxes, SplitNudge::Smallest);
+    assert_eq!(state.size_of("a"), Some(FILL_COLUMN_MIN_PX));
+}
+
+#[test]
+fn keys_do_not_save_a_split_preview() {
+    let (mut state, boxes) = three();
+    state.begin_split("a", &boxes);
+    state.drag_split(50.0);
+    let shown = measured(&[("a", 250.0), ("b", 250.0), ("c", 100.0)]);
+    state.nudge_split("a", &shown, SplitNudge::Fine(1));
+    state.end_split(false);
+    assert_eq!(sizes(&state, &THREE), [None, None, None]);
 }

@@ -16,7 +16,7 @@ impl TilingWorkspace {
         self.pointer.press(false);
         self.gesture = gesture;
         self.escape.open(None, false);
-        cx.notify();
+        self.sync_overlay(cx);
     }
 }
 

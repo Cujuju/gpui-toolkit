@@ -41,7 +41,11 @@ struct EditStart {
 }
 
 impl WorkspaceGeometry {
+    /// How tall the tree makes the workspace. A fixed box never stretches for it.
     fn minimum_height(&self, root: Option<&TileNode>) -> f64 {
+        if !self.push && !self.grow_height {
+            return 0.0;
+        }
         root.map_or(0.0, |root| minimum_size(root, &self.options).height)
     }
 

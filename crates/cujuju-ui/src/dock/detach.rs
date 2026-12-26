@@ -5,12 +5,14 @@ use crate::theme::theme;
 use crate::tiling::{length, number};
 use cujuju_workspace::dock::WindowGeometry;
 use gpui::{
-    AnyView, App, AppContext, Bounds, Context, FocusHandle, IntoElement, KeyDownEvent, Pixels,
-    Render, ScrollHandle, SharedString, Subscription, WeakEntity, Window, WindowBounds,
+    AnyView, App, AppContext, Bounds, Context, DisplayId, FocusHandle, IntoElement, KeyDownEvent,
+    Pixels, Render, ScrollHandle, SharedString, Subscription, WeakEntity, Window, WindowBounds,
     WindowHandle, WindowOptions, div, point, prelude::*, size,
 };
 
 pub(super) struct Detached {
+    /// Tells this opening from an earlier one of the same panel.
+    opening: u64,
     /// `None` until the window opens.
     window: Option<WindowHandle<DetachedPanel>>,
 }
@@ -40,8 +42,14 @@ impl DetachedPanel {
         if let WindowBounds::Windowed(bounds) = window.window_bounds()
             && let Some(geometry) = geometry_of(bounds)
         {
+            let display = window.display(cx).map(|display| display.id());
             self.dock
-                .update(cx, |dock, cx| dock.remember_window(&self.id, geometry, cx))
+                .update(cx, |dock, cx| {
+                    if let Some(display) = display {
+                        dock.displays.insert(self.id.clone(), display);
+                    }
+                    dock.remember_window(&self.id, geometry, cx);
+                })
                 .ok();
         }
     }
@@ -127,10 +135,10 @@ impl Dock {
             self.metrics().content_pad
         };
         let title = self.title(id);
+        let (display_id, bounds) = self.window_place(id, window, cx);
         let options = WindowOptions {
-            window_bounds: self
-                .window_place(id, window, cx)
-                .map(WindowBounds::Windowed),
+            display_id,
+            window_bounds: bounds.map(WindowBounds::Windowed),
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some(title.clone()),
                 ..Default::default()
@@ -138,8 +146,13 @@ impl Dock {
             ..Default::default()
         };
         // Taken out of the dock now, so the view is never drawn in two windows.
-        self.detached
-            .insert(id.to_owned(), Detached { window: None });
+        self.openings += 1;
+        let serial = self.openings;
+        let detached = Detached {
+            opening: serial,
+            window: None,
+        };
+        self.detached.insert(id.to_owned(), detached);
         let (dock, panel) = (cx.weak_entity(), id.to_owned());
         let opening = cx.open_window(options, move |window, cx| {
             window.set_window_title(&title);
@@ -160,8 +173,16 @@ impl Dock {
         let id = id.to_owned();
         cx.spawn(async move |this, cx| {
             let result = opening.await.map_err(|error| error.to_string());
-            this.update(cx, |this, cx| this.window_opened(&id, result, cx))
-                .ok();
+            let opened = result.as_ref().ok().copied();
+            let kept = this.update(cx, |this, cx| this.window_opened(&id, serial, result, cx));
+            // Redocked, opened again or dropped while this window was opening.
+            if !kept.unwrap_or(false)
+                && let Some(handle) = opened
+            {
+                handle
+                    .update(cx, |_, window, _| window.remove_window())
+                    .ok();
+            }
         })
         .detach();
         cx.notify();
@@ -175,24 +196,24 @@ impl Dock {
         panel.moved(window, cx);
     }
 
+    /// Returns whether the dock still wants this window.
     fn window_opened(
         &mut self,
         id: &str,
+        serial: u64,
         result: Result<WindowHandle<DetachedPanel>, String>,
         cx: &mut Context<Self>,
-    ) {
-        match (result, self.detached.get_mut(id)) {
-            (Ok(handle), Some(detached)) => {
+    ) -> bool {
+        let current = self.detached.get_mut(id);
+        let Some(detached) = current.filter(|detached| detached.opening == serial) else {
+            return false;
+        };
+        match result {
+            Ok(handle) => {
                 detached.window = Some(handle);
                 cx.emit(DockViewEvent::Detached { id: id.to_owned() });
             }
-            // Redocked before the window opened.
-            (Ok(handle), None) => {
-                handle
-                    .update(cx, |_, window, _| window.remove_window())
-                    .ok();
-            }
-            (Err(reason), _) => {
+            Err(reason) => {
                 self.detached.remove(id);
                 cx.emit(DockViewEvent::DetachFailed {
                     id: id.to_owned(),
@@ -201,12 +222,18 @@ impl Dock {
             }
         }
         cx.notify();
+        true
     }
 
     /// The remembered place while a display still shows it, else centered on this window.
-    fn window_place(&self, id: &str, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
-        let displays: Vec<[f64; 4]> = cx
-            .displays()
+    fn window_place(
+        &self,
+        id: &str,
+        window: &Window,
+        cx: &App,
+    ) -> (Option<DisplayId>, Option<Bounds<Pixels>>) {
+        let displays = cx.displays();
+        let areas: Vec<[f64; 4]> = displays
             .iter()
             .map(|display| {
                 let bounds = display.visible_bounds();
@@ -214,18 +241,28 @@ impl Dock {
                 [origin.x, origin.y, size.width, size.height].map(number)
             })
             .collect();
-        let remembered = self
-            .windows
-            .get(id)
-            .filter(|place| place.is_reachable(&displays));
-        let place = match remembered {
-            Some(place) => *place,
-            None => WindowGeometry::centered_on(&geometry_of(window.bounds())?),
+        let index = |id: DisplayId| displays.iter().position(|display| display.id() == id);
+        let home = window.display(cx).and_then(|display| index(display.id()));
+        let last = self.displays.get(id).copied().and_then(index);
+        let remembered = self.windows.get(id);
+        let place = remembered
+            .and_then(|place| place.resolve(&areas, last.or(home)))
+            .or_else(|| {
+                let owner = geometry_of(window.bounds())?;
+                let at = home.unwrap_or_default();
+                Some((
+                    at,
+                    WindowGeometry::centered_on(&owner).within(*areas.get(at)?),
+                ))
+            });
+        let Some((at, place)) = place else {
+            return (None, None);
         };
-        Some(Bounds::new(
+        let bounds = Bounds::new(
             point(length(place.left), length(place.top)),
             size(length(place.width), length(place.height)),
-        ))
+        );
+        (Some(displays[at].id()), Some(bounds))
     }
 
     fn remember_window(&mut self, id: &str, geometry: WindowGeometry, cx: &mut Context<Self>) {

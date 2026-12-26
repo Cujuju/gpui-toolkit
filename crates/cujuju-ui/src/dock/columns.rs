@@ -1,6 +1,6 @@
 //! A horizontal dock: open panels as columns beside the rail.
 use super::activator::Click;
-use super::metrics::{COLUMN_MIN_WIDTH, COLUMN_WIDTH, RADIUS, Surfaces};
+use super::metrics::{COLUMN_WIDTH, RADIUS, Surfaces};
 use super::parts::{Bar, bar_group};
 use super::pointer::Lane;
 use super::stack::flexed;
@@ -75,7 +75,11 @@ impl Dock {
             .when(leaf, |column| column.bg(Surfaces::of(theme).leaf));
         let mut flex = self.state.member_flex(id);
         let fill = self.state.options.mode == DockMode::Fill;
-        let mut floor = if fill { COLUMN_MIN_WIDTH } else { px(0.) };
+        let mut floor = if fill {
+            crate::tiling::length(self.state.min_size(id))
+        } else {
+            px(0.)
+        };
         let opened = self.opened(id, window, cx);
         if let Some(opened) = opened {
             floor *= opened;
