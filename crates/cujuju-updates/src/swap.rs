@@ -43,18 +43,19 @@ clear_record() {
 }
 clean() {
     [ -z "$copied" ] || mv "$new" "$staged"
-    rm -f "$aside/pid"
-    if rmdir "$aside" 2>/dev/null; then
+    if [ ! -e "$old" ] && [ ! -L "$old" ]; then
         clear_record
     fi
+    rm -f "$aside/pid"
+    rmdir "$aside" 2>/dev/null || true
 }
 # Bundles can hold read-only folders. find doesn't follow links.
 discard() {
+    clear_record
     rm -rf "$aside" 2>/dev/null || {
         find "$aside" -type d -exec chmod u+rwx {} \;
         rm -rf "$aside"
     }
-    clear_record
 }
 exchange() { mv -T --exchange -- "$1" "$2" 2>/dev/null; }
 

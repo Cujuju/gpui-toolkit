@@ -414,8 +414,18 @@ mod unix {
     }
 
     fn is_flock_held(path: &Path) -> bool {
-        use std::os::fd::AsRawFd;
-        let Ok(file) = File::open(path) else {
+        use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return false;
+        };
+        if !meta.is_file() && !meta.is_dir() {
+            return false;
+        }
+        let Ok(file) = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+        else {
             return false;
         };
         // SAFETY: `file` is a valid open descriptor; non-blocking flock probes without waiting.

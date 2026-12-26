@@ -800,6 +800,37 @@ esac
             SwapRecovery::TargetExists { target }
         );
         assert!(!record_path.exists());
+
+        // A FIFO at target or backup must never block recovery's non-blocking flock probe.
+        {
+            let fifo_dir = tempfile::tempdir().unwrap();
+            let fifo_updates = fifo_dir.path().join("updates");
+            let fifo_target = fifo_dir.path().join("App.AppImage");
+            let fifo_aside = aside_path(&fifo_target).unwrap();
+            fs::create_dir_all(&fifo_aside).unwrap();
+            let status = Command::new("mkfifo").arg(&fifo_target).status().unwrap();
+            assert!(status.success());
+            let fifo_record = SwapRecord {
+                version: SWAP_RECORD_VERSION,
+                swap_id: "1234567890abcdef".into(),
+                app_pid: exited_pid(),
+                target: fifo_target.clone(),
+                aside: fifo_aside,
+                staged: fifo_dir.path().join("staged"),
+                platform: UpdatePlatform::Linux,
+                executable: PathBuf::new(),
+                inode: 1,
+                link: None,
+                contents: "0 0".into(),
+            };
+            write_record(&fifo_updates.join(SWAP_RECORD_NAME), &fifo_record).unwrap();
+            assert_eq!(
+                recover_interrupted_swap(&fifo_updates).unwrap(),
+                SwapRecovery::TargetExists {
+                    target: fifo_target
+                }
+            );
+        }
     }
 
     #[cfg(target_os = "linux")]
