@@ -186,6 +186,13 @@ A tenth review found three more:
 - **A row dragged out of the app left the log held.** The log now also listens for the end of a
   drag the platform took over. A simulated event covers it. No real drag was run.
 
+An eleventh review found two more:
+
+- **A notice stayed paused after its hovered window was hidden**, even when another window also
+  showed it. Hiding a window now ends its hover. The pause returns on the next move or hover report.
+- **A tap no longer let go of a row the log was holding in place.** It does again, without
+  affecting a held mouse.
+
 These limits remain in the log:
 
 - **Two mouse buttons at once:** on Wayland, GPUI forgets that the left button is down once another
