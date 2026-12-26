@@ -214,3 +214,31 @@ fn dialog_keeps_keyboard_focus_and_returns_to_opener(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("pattern-dialog").is_some());
 }
+
+#[gpui::test]
+fn narrow_footer_stays_put_while_editing_live_examples(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollEvent, point};
+    cx.update(crate::bind_keys);
+    let (_, cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked();
+    click(cx, "narrow");
+    let footer = cx.debug_bounds("Use pattern").unwrap();
+    let position = cx.debug_bounds("Example message").unwrap().center();
+    let content_end = cx.debug_bounds("Add example").unwrap().bottom();
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), -content_end)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert_eq!(footer, cx.debug_bounds("Use pattern").unwrap());
+    assert!(cx.debug_bounds("Add example").unwrap().bottom() < footer.top());
+    click(cx, "Add example");
+    cx.simulate_input("please tell us more");
+    cx.simulate_keystrokes("enter");
+    assert!(cx.debug_bounds("passed-4").is_some());
+    click(cx, "expected-3");
+    assert!(cx.debug_bounds("passed-3").is_some());
+    click(cx, "remove-example-3");
+    assert!(cx.debug_bounds("example-3").is_none());
+}
