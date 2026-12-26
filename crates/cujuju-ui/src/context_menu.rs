@@ -1,7 +1,7 @@
 //! A menu opened at a point, with submenus, sliders, checks and button rows.
 
 use crate::{
-    glass::{GlassMenuPalette, glass_menu, host_palette, menu_palette},
+    glass::{GlassMenuPalette, glass_menu, host_palette, menu_palette, readable},
     hooks::floating_bounds,
     input::TextInput,
     layer::{
@@ -15,7 +15,7 @@ use cujuju_core::overlay::{
 };
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, DispatchPhase, ElementId, Entity, FocusHandle,
-    Focusable, Hsla, KeyDownEvent, MouseMoveEvent, Pixels, Point, Role, ScrollHandle, SharedString,
+    Focusable, KeyDownEvent, MouseMoveEvent, Pixels, Point, Role, ScrollHandle, SharedString,
     Stateful, Subscription, Task, WeakEntity, Window, canvas, div, prelude::*, px,
 };
 use std::{collections::HashMap, ops::RangeInclusive, rc::Rc};
@@ -30,6 +30,7 @@ const DISABLED_OPACITY: f32 = 0.45;
 
 type Action = Rc<dyn Fn(&mut Window, &mut App)>;
 type Icon = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
+type OnSlide = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 type Flag = Rc<dyn Fn(&App) -> bool>;
 type RenderRow = Rc<dyn Fn(&CustomRow, &mut Window, &mut App) -> AnyElement>;
 type RenderHeader = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -124,7 +125,7 @@ pub struct MenuSlider {
     step: f32,
     unit: SharedString,
     value: Rc<dyn Fn(&App) -> f32>,
-    on_change: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    on_change: OnSlide,
     when: Option<Flag>,
 }
 
@@ -910,7 +911,7 @@ impl ContextMenu {
                 .bg(palette.border)
                 .into_any_element(),
             MenuEntry::Item(item) => {
-                let danger: Hsla = theme(cx).red.into();
+                let danger = readable(theme(cx).red, palette.chrome_bg);
                 let icon = item.icon.as_ref().and_then(|icon| icon(window, cx));
                 let checked = item.checked.as_ref().map(|checked| checked(cx));
                 let focus = self.stop(level, (row, 0), cx);
@@ -993,7 +994,8 @@ impl ContextMenu {
                     .on_hover(move |hovered, window, cx| {
                         if *hovered {
                             window.focus(&focus, cx);
-                        } else if focus.is_focused(window) {
+                        } else if focus.is_focused(window) && !window.last_input_was_keyboard() {
+                            // GPUI also ends hover on a key press, with the pointer still here.
                             window.focus(&menu_focus, cx);
                         }
                     })

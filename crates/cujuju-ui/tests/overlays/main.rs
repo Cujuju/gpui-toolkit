@@ -31,14 +31,11 @@ impl Render for Host {
 }
 
 /// Opens an 800 by 600 window. `build` returns the state under test and how to draw it.
-fn host<T: 'static, E: IntoElement>(
+fn host<T: Clone + 'static, E: IntoElement>(
     cx: &mut TestAppContext,
     build: impl FnOnce(&mut Window, &mut App) -> T,
     content: impl Fn(&T, &mut Window, &mut App) -> E + 'static,
-) -> (T, Entity<Host>, &mut VisualTestContext)
-where
-    T: Clone,
-{
+) -> (T, Entity<Host>, &mut VisualTestContext) {
     let state = Rc::new(RefCell::new(None));
     let built = state.clone();
     let (view, cx) = cx.add_window_view(move |window, cx| {
@@ -138,6 +135,7 @@ impl Drive for VisualTestContext {
     }
 
     fn wheel(&mut self, position: Point<Pixels>, pixels: f32) {
+        self.simulate_mouse_move(position, None, Modifiers::default());
         self.simulate_event(ScrollEvent {
             position,
             delta: ScrollDelta::Pixels(at(0., pixels)),

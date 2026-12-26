@@ -6,6 +6,7 @@ mod foundation;
 mod log;
 mod notices;
 mod patterns;
+mod surfaces;
 mod updates;
 mod virtual_log;
 mod workspace;
@@ -53,6 +54,7 @@ const PAGES: &[Page] = &[
     Page::new("electron-notices", "Notices", notices::demo),
     Page::new("workspace", "Workspace", workspace::demo),
     Page::new("pattern-workshop", "Pattern workshop", patterns::demo),
+    Page::new("surfaces", "Surfaces", surfaces::demo),
     Page::new("electron-updates", "App updates", updates::demo),
 ];
 

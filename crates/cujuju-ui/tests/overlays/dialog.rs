@@ -306,3 +306,50 @@ fn is_named_and_described_for_screen_readers(cx: &mut TestAppContext) {
     cx.click_on(CONFIRM);
     assert!(cx.accessible().contains(unavailable));
 }
+
+#[gpui::test]
+fn an_open_dialog_keeps_escape_and_all_pointer_input_from_the_page(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let ((dialog, page, _), _, cx) = host(
+        cx,
+        |window, cx| {
+            let dialog = cx.new(|cx| AlertDialog::new(window, cx));
+            (dialog, cx.focus_handle(), log.clone())
+        },
+        |(dialog, page, log), _, _| {
+            let seen = |name: &'static str| {
+                let log = log.clone();
+                move || note(&log, name)
+            };
+            let (key, left, right, wheel) =
+                (seen("key"), seen("left"), seen("right"), seen("wheel"));
+            div()
+                .size_full()
+                .track_focus(page)
+                .on_key_down(move |_, _, _| key())
+                .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| left())
+                .on_mouse_down(gpui::MouseButton::Right, move |_, _, _| right())
+                .on_scroll(move |_, _, _| wheel())
+                .child(dialog.clone())
+        },
+    );
+    cx.move_focus(&page);
+    let everything = |cx: &mut VisualTestContext| {
+        cx.click_at(50., 30.);
+        let right = gpui::MouseButton::Right;
+        cx.simulate_mouse_down(at(50., 30.), right, Modifiers::default());
+        cx.simulate_mouse_up(at(50., 30.), right, Modifiers::default());
+        cx.wheel(at(50., 30.), -20.);
+    };
+    everything(cx);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(taken(&log), ["left", "right", "wheel", "key"]);
+
+    open(&dialog, delete(), cx);
+    everything(cx);
+    assert!(is_open(&dialog, cx));
+    assert!(taken(&log).is_empty());
+    cx.simulate_keystrokes("escape");
+    assert!(!is_open(&dialog, cx) && cx.has_focus(&page));
+    assert!(taken(&log).is_empty(), "the page must not see the Escape");
+}

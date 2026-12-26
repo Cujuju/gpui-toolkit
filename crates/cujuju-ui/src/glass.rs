@@ -23,6 +23,9 @@ const PANEL_ALPHA: f32 = 0.35;
 const PANEL_BORDER_WHITE: f32 = 0.14;
 /// Above this luminance, black text contrasts more than white.
 const DARK_INK_LUMINANCE: f32 = 0.179;
+/// The WCAG AA minimum for normal text.
+const TEXT_CONTRAST: f32 = 4.5;
+const INK_STEPS: u8 = 20;
 const PRESET_WARNING: u32 = 0xf59e0b;
 const PREVIEW_HEIGHT: f32 = 44.;
 
@@ -94,6 +97,33 @@ fn luminance(color: Rgba) -> f32 {
     0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
 }
 
+fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Black or white, whichever reads better on `background`.
+fn ink_on(background: Rgba) -> Hsla {
+    if luminance(background) > DARK_INK_LUMINANCE {
+        black()
+    } else {
+        white()
+    }
+}
+
+/// Mixes `color` with black or white only as far as text on `background` needs.
+pub(crate) fn readable(color: Rgba, background: Hsla) -> Hsla {
+    let background = background.to_rgb();
+    let ink = ink_on(background);
+    (0..=INK_STEPS)
+        .map(|step| {
+            let share = step as f32 / INK_STEPS as f32;
+            Hsla::from(color).blend(ink.opacity(share))
+        })
+        .find(|mixed| contrast(mixed.to_rgb(), background) >= TEXT_CONTRAST)
+        .unwrap_or(ink)
+}
+
 fn tint(knobs: MenuTintKnobs, cx: &App) -> Rgba {
     let surface = theme(cx).surface;
     let [r, g, b] = knobs.tint([surface.r, surface.g, surface.b]);
@@ -104,11 +134,7 @@ pub fn menu_palette(cx: &App) -> GlassMenuPalette {
     let style = GlassStyle::current(cx);
     let custom = style.overrides;
     let tint = tint(style.knobs, cx);
-    let ink = if luminance(tint) > DARK_INK_LUMINANCE {
-        black()
-    } else {
-        white()
-    };
+    let ink = ink_on(tint);
     GlassMenuPalette {
         text: custom.text.unwrap_or(ink.opacity(0.95)),
         text_secondary: custom.text_secondary.unwrap_or(ink.opacity(0.78)),
@@ -527,7 +553,7 @@ impl RenderOnce for MenuTintSection {
                     palette.border
                 })
                 .hover(move |style| style.bg(palette.surface_2))
-                .focus_visible(|style| style.border_color(white()))
+                .focus_visible(move |style| style.border_color(palette.text))
                 .cursor_pointer()
                 .child(div().size_2().rounded_full().bg(preset_color(preset, cx)))
                 .child(preset.name())
@@ -537,7 +563,9 @@ impl RenderOnce for MenuTintSection {
         let color: Hsla = tint(knobs, cx).into();
         let text = menu_palette(cx).text;
         let sample = |name: &'static str, backdrop: Option<Hsla>| {
-            let label = if backdrop.is_some() { white() } else { text };
+            let label = backdrop.map_or(text, |backdrop| {
+                ink_on(backdrop.blend(color.opacity(knobs.alpha / 100.)).to_rgb())
+            });
             div()
                 .flex_1()
                 .h(px(PREVIEW_HEIGHT))
@@ -587,5 +615,24 @@ impl RenderOnce for MenuTintSection {
                     .child(sample("Over black", Some(black())))
                     .child(sample("Over white", Some(white()))),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colored_text_keeps_its_hue_until_contrast_needs_more_ink() {
+        for (color, background, unchanged) in [
+            (0xef4444, 0x11141e, true),
+            (0xb52539, 0xffffff, true),
+            (0xb52539, 0xa6a6a6, false),
+            (0xef4444, 0x808080, false),
+        ] {
+            let text = readable(rgb(color), rgb(background).into()).to_rgb();
+            assert!(contrast(text, rgb(background)) >= TEXT_CONTRAST - 0.01);
+            assert_eq!(contrast(text, rgb(color)) < 1.01, unchanged, "{color:x}");
+        }
     }
 }

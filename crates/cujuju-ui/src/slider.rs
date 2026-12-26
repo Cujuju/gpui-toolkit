@@ -2,7 +2,7 @@
 
 use crate::{
     hooks::{DragReason, PointerDrag},
-    theme::theme,
+    theme::{Theme, theme},
 };
 use cujuju_core::snap_to_step;
 use gpui::{
@@ -124,7 +124,6 @@ impl RenderOnce for Slider {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| SliderState::new(cx));
         let focus = self.focus.unwrap_or_else(|| state.read(cx).focus.clone());
         let palette = theme(cx);
-        let accent: Hsla = palette.accent.into();
         let (min, max) = (*self.range.start(), *self.range.end());
         let place = move |value: f32| ((value - min) / (max - min).max(f32::EPSILON)).clamp(0., 1.);
         let fraction = place(self.value);
@@ -199,8 +198,7 @@ impl RenderOnce for Slider {
                     .into_iter()
                     .map(|(value, color)| (place(value), color))
                     .collect(),
-                accent,
-                palette.muted.into(),
+                palette,
             ))
     }
 }
@@ -212,9 +210,10 @@ fn paint_slider(
     focus: FocusHandle,
     fraction: f32,
     ticks: Vec<(f32, Hsla)>,
-    accent: Hsla,
-    muted: Hsla,
+    palette: Theme,
 ) -> impl IntoElement {
+    let accent: Hsla = palette.accent.into();
+    let muted: Hsla = palette.muted.into();
     let measured = state.clone();
     canvas(
         move |bounds, _, cx| measured.update(cx, |state, _| state.bounds = bounds),
@@ -245,7 +244,7 @@ fn paint_slider(
             let thumb = bar(left, left + px(THUMB), THUMB);
             let mut knob = gpui::fill(thumb, accent).corner_radii(px(THUMB / 2.));
             if focus.is_focused(window) {
-                knob = knob.border_widths(px(2.)).border_color(gpui::white());
+                knob = knob.border_widths(px(2.)).border_color(palette.text);
             }
             window.paint_quad(knob);
 

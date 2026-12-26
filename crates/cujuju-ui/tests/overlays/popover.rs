@@ -382,18 +382,18 @@ fn hides_with_its_nested_popover_while_the_anchor_is_clipped(cx: &mut TestAppCon
     open(&outer, cx);
     open(&inner, cx);
     let start = cx.bounds("outer").origin;
-    cx.wheel(at(290., 150.), -20.);
+    cx.wheel(at(290., 195.), -20.);
     assert_eq!(cx.bounds("outer").origin, start - at(0., 20.));
-    cx.wheel(at(290., 150.), -40.);
+    cx.wheel(at(290., 195.), -40.);
     assert!(!cx.shows("outer") && !cx.shows("inner"));
     assert!(is_open(&outer, cx) && !is_shown(&outer, cx));
     assert!(is_open(&inner, cx) && !is_shown(&inner, cx));
-    cx.wheel(at(290., 150.), 60.);
+    cx.wheel(at(290., 195.), 60.);
     assert_eq!(cx.bounds("outer").origin, start);
     assert!(is_shown(&outer, cx) && is_shown(&inner, cx));
 
     // A hidden panel must not count a press where it used to be as its own.
-    cx.wheel(at(290., 150.), -60.);
+    cx.wheel(at(290., 195.), -60.);
     let old = start + at(5., 5.);
     cx.click_at(old.x.into(), old.y.into());
     assert!(!is_open(&outer, cx));

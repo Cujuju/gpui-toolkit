@@ -2,8 +2,8 @@ use crate::*;
 use cujuju_core::glass::{MenuTintKnobs, MenuTintPreset};
 use cujuju_ui::{
     glass::{
-        GlassBackdrop, GlassMenuOverrides, GlassStyle, glass_menu, menu_palette, menu_tint_section,
-        set_window_blur, window_blur_supported,
+        GlassBackdrop, GlassMenu, GlassMenuOverrides, GlassStyle, glass_menu, menu_palette,
+        menu_tint_section, set_window_blur, window_blur_supported,
     },
     slider::slider,
 };
@@ -11,9 +11,11 @@ use cujuju_ui::{
 const HEADER: &str = "glass-menu-header";
 const CLOSE: &str = "glass-menu-close";
 
+type Case = (&'static str, fn() -> GlassMenu, bool);
+
 #[gpui::test]
 fn the_header_appears_only_when_it_has_something_to_show(cx: &mut TestAppContext) {
-    let cases: [(&str, fn() -> cujuju_ui::glass::GlassMenu, bool); 5] = [
+    let cases: [Case; 5] = [
         ("nothing", || glass_menu("menu"), false),
         ("empty title", || glass_menu("menu").title(""), false),
         ("title", || glass_menu("menu").title("Filters"), true),

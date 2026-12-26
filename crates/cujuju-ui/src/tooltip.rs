@@ -103,20 +103,26 @@ impl TooltipState {
     fn new(config: Config, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let trigger_focus = cx.focus_handle();
         let mut subscriptions = Vec::from(watch_escape(cx));
-        subscriptions.push(cx.on_focus_in(&trigger_focus, window, |this, window, cx| {
-            if this.config.describe {
-                this.from_focus = !this.over_trigger;
-                this.change(window, cx, |intent, _, rules| intent.show_now(rules));
-            }
+        subscriptions.push(cx.on_focus_in(&trigger_focus, window, |_, window, cx| {
+            // Focus events fire during drawing, when GPUI ignores requests to redraw.
+            cx.defer_in(window, |this, window, cx| {
+                if this.config.describe && this.trigger_focus.contains_focused(window, cx) {
+                    this.from_focus = !this.over_trigger;
+                    this.change(window, cx, |intent, _, rules| intent.show_now(rules));
+                }
+            });
         }));
-        subscriptions.push(
-            cx.on_focus_out(&trigger_focus, window, |this, _, window, cx| {
+        subscriptions.push(cx.on_focus_out(&trigger_focus, window, |_, _, window, cx| {
+            cx.defer_in(window, |this, window, cx| {
                 // Focus may move into the panel, for example to a Copy button.
-                if this.config.describe && !this.panel_focus.contains_focused(window, cx) {
+                let inside = [&this.trigger_focus, &this.panel_focus]
+                    .into_iter()
+                    .any(|focus| focus.contains_focused(window, cx));
+                if this.config.describe && !inside {
                     this.change(window, cx, |intent, _, _| intent.hide());
                 }
-            }),
-        );
+            });
+        }));
         Self {
             layer: Layer::new(LayerKind::Hint, window, cx),
             intent: HoverIntent::default(),
@@ -716,7 +722,7 @@ impl RenderOnce for KvTooltipPanel {
             return div().absolute().into_any_element();
         }
         let state = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
-            let mut layer = Layer::new(LayerKind::Hint, window, cx);
+            let layer = Layer::new(LayerKind::Hint, window, cx);
             layer.open(window, cx);
             PanelState {
                 layer,

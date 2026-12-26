@@ -143,6 +143,13 @@ impl AlertDialog {
         }));
         subscriptions.push(cx.on_release_in(window, |this, window, cx| {
             if this.is_open() {
+                // The dialog has left the page, so it no longer counts as containing focus.
+                if [&this.scope, &this.cancel, &this.confirm]
+                    .iter()
+                    .any(|focus| focus.is_focused(window))
+                {
+                    window.blur(cx);
+                }
                 this.layer.close();
                 this.layer.restore_focus(&this.scope, window, cx);
             }
@@ -378,7 +385,7 @@ impl Render for AlertDialog {
                         .aria_description("Unavailable while the action is running")
                 })
                 .when(!pending, |button| button.cursor_pointer())
-                .focus(|style| style.border_color(white()))
+                .focus(move |style| style.border_color(palette.text))
         };
         let this = cx.entity();
         let actions = div()
@@ -408,6 +415,16 @@ impl Render for AlertDialog {
             .id("alert-dialog")
             .debug_selector(|| "alert-dialog".into())
             .track_focus(&self.scope)
+            // Keys never reach the page beneath a modal.
+            .on_key_down({
+                let (this, owner) = (cx.entity(), self.layer.owner().clone());
+                move |event, window, cx| {
+                    cx.stop_propagation();
+                    if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                        owner.dismiss(window, cx, |window, cx| Self::escape(&this, window, cx));
+                    }
+                }
+            })
             .role(Role::AlertDialog)
             .aria_label(options.title.clone())
             .when_some(options.description.clone(), |panel, text| {
