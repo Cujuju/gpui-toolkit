@@ -147,10 +147,16 @@ A fifth and sixth review found two more, plus an older defect tracked in
 - **A release or pan end that one log's row captured left another log in scrolling mode.** The
   first log to hear it now tells every held log in the window.
 
+A seventh review found two more:
+
+- **A log held while it moved to another window stayed in scrolling mode.** It now lets go when
+  the new window paints it, and follows that window's focus and visibility.
+- **A notice under an overlay that blocks the mouse but not scrolling stayed paused.**
+
 One limit remains: an element painted before every log can capture these events first. If it
-hides a tap's press, the tap's release ends the mouse's hold. If it hides a real release, the log
-stays held until the next mouse move, or for a pan, until the next pan ends or the window
-loses focus.
+hides only a tap's press, the tap's release ends the mouse's hold. If it hides a real release, the
+log stays held until a log hears a later end: a mouse move with no button pressed, or another
+pan's end. Losing window focus also ends it.
 
 The dock audit found these:
 
