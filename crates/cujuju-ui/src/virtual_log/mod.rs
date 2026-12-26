@@ -3,8 +3,8 @@ mod draw;
 use crate::hooks::{AfterFrame, Hotkey};
 pub use cujuju_core::virtual_log::*;
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, HitboxBehavior, KeyDownEvent, MouseButton,
-    Role, ScrollEvent, ScrollSource, TouchPhase, Window, canvas, div, prelude::*,
+    AnyElement, App, Context, EventEmitter, FocusHandle, Global, HitboxBehavior, KeyDownEvent,
+    MouseButton, Role, ScrollEvent, ScrollSource, TouchPhase, Window, canvas, div, prelude::*,
 };
 use std::rc::{Rc, Weak};
 
@@ -18,8 +18,6 @@ type Renderer = dyn Fn(&str, &mut Window, &mut App) -> AnyElement;
 enum Contact {
     /// The left button went down on the log.
     Mouse,
-    /// A tap is about to arrive as a left press and release.
-    Tap,
     Lift,
     /// The mouse moved with no button held.
     Idle,
@@ -29,14 +27,28 @@ enum Contact {
 #[derive(Clone, Copy, Default)]
 struct Contacts {
     mouse: bool,
-    /// Set only while GPUI delivers a tap, which says nothing about the mouse.
-    tap: bool,
     touch: bool,
 }
 
 impl Contacts {
     fn held(self) -> bool {
         self.mouse || self.touch
+    }
+}
+
+/// Set while GPUI delivers a tap as a left press and release, which say nothing about the mouse.
+/// Every log shares it, because a row can hide the press from the logs after its own.
+struct Tapping(bool);
+impl Global for Tapping {}
+
+impl Tapping {
+    fn start(cx: &mut App) {
+        cx.set_global(Self(true));
+        cx.defer(|cx| cx.set_global(Self(false)));
+    }
+
+    fn active(cx: &App) -> bool {
+        cx.try_global::<Self>().is_some_and(|tapping| tapping.0)
     }
 }
 
@@ -113,13 +125,9 @@ impl VirtualLog {
     fn contact(&mut self, change: &Contact, w: &mut Window, cx: &mut Context<Self>) {
         let mut next = self.contacts;
         match change {
-            Contact::Tap => {
-                next.tap = true;
-                cx.defer_in(w, |s, _, _| s.contacts.tap = false);
-            }
-            Contact::Mouse if !next.tap => next.mouse = true,
-            Contact::Lift if !next.tap => next.mouse = false,
-            Contact::Mouse | Contact::Lift => {}
+            Contact::Mouse | Contact::Lift if Tapping::active(cx) => {}
+            Contact::Mouse => next.mouse = true,
+            Contact::Lift => next.mouse = false,
             Contact::Idle => next.mouse = false,
             Contact::Pan(down) => next.touch = *down,
         }
@@ -242,10 +250,9 @@ impl Render for VirtualLog {
                         let contact: Rc<Listener> = Rc::new(contact);
                         view.update(cx, |s, cx| s.listen(&contact, w, cx)).ok();
                         // Listen before the rows, so none of them can stop a release first.
-                        let tap = contact.clone();
-                        w.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, w, cx| {
+                        w.on_mouse_event(|_: &gpui::MouseDownEvent, phase, w, cx| {
                             if phase.capture() && w.last_input_was_touch() {
-                                tap(&Contact::Tap, w, cx)
+                                Tapping::start(cx)
                             }
                         });
                         let lift = contact.clone();

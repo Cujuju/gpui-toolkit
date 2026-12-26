@@ -32,6 +32,8 @@ enum Child {
     Plain,
     ClaimsDrag,
     ConsumesScroll,
+    /// Stops every press in the capture phase.
+    CapturesPresses,
     /// Stops every release in the capture phase.
     CapturesReleases,
 }
@@ -51,6 +53,7 @@ fn row(child: Child, seen: &Phases) -> AnyElement {
             seen.borrow_mut().push(e.touch_phase);
             cx.stop_propagation();
         }),
+        Child::CapturesPresses => row.capture_any_mouse_down(|_, _, cx| cx.stop_propagation()),
         Child::CapturesReleases => row
             .capture_any_mouse_up(|_, _, cx| cx.stop_propagation())
             .child(canvas(
@@ -465,6 +468,28 @@ fn a_captured_tap_does_not_hide_the_mouse_release(cx: &mut TestAppContext) {
         cx.notify();
     });
     t.cx.run_until_parked();
+    assert!(second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+    t.cx.simulate_mouse_up(held, MouseButton::Left, Modifiers::none());
+    t.rest();
+    assert!(!second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+}
+
+#[gpui::test]
+fn a_captured_tap_does_not_release_the_mouse(cx: &mut TestAppContext) {
+    let (mut t, pair) = Touch::pair(Child::CapturesPresses, cx);
+    let second = pair.read_with(t.cx, |p, _| p.logs[1].clone());
+    // The second log's rows stop presses too, so press below them.
+    second.update(t.cx, |v, cx| {
+        v.log.replace(rows(0..1));
+        cx.notify();
+    });
+    t.cx.run_until_parked();
+    let held = point(px(VIEW * 3. / 4.), px(VIEW / 2.));
+    t.cx.simulate_mouse_down(held, MouseButton::Left, Modifiers::none());
+    assert!(second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+    t.send(TouchPhase::Started, 0.);
+    t.send(TouchPhase::Ended, 0.);
+    t.rest();
     assert!(second.read_with(t.cx, |v, _| v.log.is_scrolling()));
     t.cx.simulate_mouse_up(held, MouseButton::Left, Modifiers::none());
     t.rest();
