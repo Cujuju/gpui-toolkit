@@ -36,7 +36,7 @@ impl Workspace {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let log = cx.new(|_| EventLog::default());
-        let scroll = ScrollHandle::new();
+        let scroll = crate::page_scroll(cx);
         Self {
             focus,
             section: Section::Tiles,

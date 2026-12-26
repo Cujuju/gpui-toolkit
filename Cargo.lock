@@ -1221,6 +1221,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cujuju-capture"
+version = "0.1.0"
+dependencies = [
+ "cujuju-core",
+ "gpui",
+ "gpui_platform",
+ "gpui_renderer_d3d11",
+ "image",
+ "tempfile",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "cujuju-core"
 version = "0.1.0"
 dependencies = [
@@ -2198,6 +2211,7 @@ dependencies = [
  "gpui_platform_macos",
  "gpui_platform_web",
  "gpui_platform_windows",
+ "gpui_renderer_wgpu",
 ]
 
 [[package]]
@@ -2426,6 +2440,7 @@ dependencies = [
  "find-msvc-tools",
  "gpui",
  "gpui_util",
+ "image",
  "itertools 0.14.0",
  "log",
  "parking_lot",
@@ -2444,6 +2459,7 @@ dependencies = [
  "etagere",
  "gpui",
  "gpui_util",
+ "image",
  "itertools 0.14.0",
  "js-sys",
  "log",
@@ -4177,13 +4193,16 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "playground"
 version = "0.1.0"
 dependencies = [
+ "cujuju-capture",
  "cujuju-core",
  "cujuju-ui",
+ "cujuju-updates",
  "cujuju-workspace",
  "gpui",
  "gpui_platform",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

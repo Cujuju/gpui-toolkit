@@ -1,0 +1,21 @@
+[package]
+name = "cujuju-capture"
+version = "0.1.0"
+description = "Deterministic offscreen screenshots of GPUI apps on seeded data."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+cujuju-core = { path = "../cujuju-core" }
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
+image.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+gpui_renderer_d3d11 = { workspace = true, features = ["test-support"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+tempfile.workspace = true
