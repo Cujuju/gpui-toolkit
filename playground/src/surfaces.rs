@@ -1,4 +1,4 @@
-use crate::{button, log::EventLog, setting};
+use crate::{button, log::EventLog, page_scroll, setting};
 use cujuju_core::settings::Setting;
 use cujuju_ui::{
     alert_dialog::{AlertDialog, AlertDialogOptions, Confirm},
@@ -15,7 +15,8 @@ use cujuju_ui::{
 };
 use gpui::{
     AnyView, App, Bounds, Context, Div, Entity, FontWeight, MouseButton, Pixels, Point, Role,
-    SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    ScrollHandle, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
+    prelude::*, px, size,
 };
 use serde::Serialize;
 use std::time::Duration;
@@ -68,6 +69,7 @@ impl Render for DeleteHint {
 }
 
 struct Surfaces {
+    scroll: ScrollHandle,
     saved_tint: Option<Setting<String>>,
     outer: Entity<PopoverState>,
     nested: Entity<PopoverState>,
@@ -97,6 +99,7 @@ impl Surfaces {
             .apply(cx);
         }
         Self {
+            scroll: page_scroll(cx),
             saved_tint,
             outer: cx.new(|cx| PopoverState::new(window, cx)),
             nested: cx.new(|cx| PopoverState::new(window, cx)),
@@ -518,6 +521,7 @@ impl Render for Surfaces {
                     .id("surfaces")
                     .size_full()
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .flex()
                     .flex_col()
                     .gap_4()
