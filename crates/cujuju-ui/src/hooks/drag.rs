@@ -17,12 +17,15 @@ pub struct DragEnd {
     pub reason: DragReason,
     pub engaged: bool,
     pub release: Option<MouseUpEvent>,
+    pub touch_release: Option<gpui::TouchDragEvent>,
 }
 
 #[derive(Default)]
 pub struct PointerDrag {
     active: Option<bool>,
     swallow: bool,
+    capture: Option<gpui::HitboxId>,
+    pub(super) touch: bool,
 }
 
 impl PointerDrag {
@@ -30,6 +33,7 @@ impl PointerDrag {
         let previous = self.finish(DragReason::Dispose);
         self.swallow = false;
         self.active = Some(engaged);
+        self.touch = false;
         previous
     }
 
@@ -61,10 +65,37 @@ impl PointerDrag {
             reason,
             engaged,
             release: None,
+            touch_release: None,
         })
     }
 
     pub fn suppress_click(&mut self, event: &ClickEvent) -> bool {
         !matches!(event, ClickEvent::Keyboard(_)) && std::mem::take(&mut self.swallow)
+    }
+}
+
+impl PointerDrag {
+    pub fn capture(&mut self, id: gpui::HitboxId, w: &mut gpui::Window) {
+        self.capture = Some(id);
+        w.capture_pointer(id);
+    }
+    pub fn lost_capture(&self, w: &gpui::Window) -> bool {
+        self.capture.is_some() && self.capture != w.captured_hitbox()
+    }
+    pub fn release_capture(&mut self, w: &mut gpui::Window) {
+        if let Some(id) = self.capture.take()
+            && w.captured_hitbox() == Some(id)
+        {
+            w.release_pointer();
+        }
+    }
+    pub fn disarm(&mut self) {
+        self.swallow = false;
+    }
+    pub(super) fn awaiting_click(&self) -> bool {
+        self.swallow
+    }
+    pub(super) fn take_click(&mut self) -> bool {
+        std::mem::take(&mut self.swallow)
     }
 }

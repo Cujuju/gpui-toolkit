@@ -1,8 +1,16 @@
 //! Shared window interactions.
 mod drag;
 mod escape;
+mod events;
+mod timing;
+mod tracking;
+
 pub use drag::*;
 pub use escape::*;
+pub use events::*;
+pub use timing::*;
+pub use tracking::*;
+
 use gpui::{App, Bounds, Edges, Global, Pixels, Size, Window, point, px};
 
 #[derive(Default, Clone, Copy)]
@@ -36,3 +44,6 @@ pub fn floating_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
         .unwrap_or_default()
         .bounds(window.viewport_size())
 }
+
+#[cfg(test)]
+mod tests;

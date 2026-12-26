@@ -229,3 +229,6 @@ impl TextInput {
         self.selection_changed(window, cx);
     }
 }
+
+#[cfg(test)]
+mod tests;

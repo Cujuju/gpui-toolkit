@@ -1,119 +1,218 @@
-use cujuju_ui::{TriState, TriStateSelection, tri_state_chip};
-use gpui::{
-    App, Bounds, Context, FocusHandle, FontWeight, KeyBinding, Role, Window, WindowBounds,
-    WindowOptions, actions, div, prelude::*, px, rgb, size,
-};
+mod filters;
+mod fixtures;
+mod foundation;
+mod log;
 
-const BACKGROUND: u32 = 0x0f1115;
-const SURFACE: u32 = 0x1a1f2e;
-const BORDER: u32 = 0x2a2e37;
-const TEXT: u32 = 0xe6e9ef;
-const MUTED: u32 = 0xa6afc2;
-const ACCENT: u32 = 0x4da3ff;
-const FILTERS: [&str; 3] = ["Price", "Volume", "News"];
-const DEMO_WIDTH: f32 = 620.;
-const DEMO_HEIGHT: f32 = 360.;
+use cujuju_core::settings::Setting;
+use cujuju_ui::theme::{Theme, theme};
+use gpui::{
+    AnyView, App, Bounds, Context, Div, FocusHandle, FontWeight, KeyBinding, Role, Stateful,
+    Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
+};
+use std::path::PathBuf;
+
+const DEMO_WIDTH: f32 = 1010.;
+const DEMO_HEIGHT: f32 = 770.;
+const NAV_WIDTH: f32 = 208.;
+const MODES: [&str; 3] = ["Dark", "Light", "System"];
 
 actions!(playground, [Next, Previous, Quit]);
 
+struct Page {
+    id: &'static str,
+    label: &'static str,
+    build: fn(&mut Window, &mut App) -> AnyView,
+}
+
+impl Page {
+    const fn new(
+        id: &'static str,
+        label: &'static str,
+        build: fn(&mut Window, &mut App) -> AnyView,
+    ) -> Self {
+        Self { id, label, build }
+    }
+}
+
+const PAGES: &[Page] = &[
+    Page::new("hooks", "Foundation", foundation::demo),
+    Page::new("fixtures", "Clipping & gestures", fixtures::demo),
+    Page::new("tri-state-chip", "Tri-state filters", filters::demo),
+];
+
 struct Playground {
     focus: FocusHandle,
-    filters: TriStateSelection,
+    page: &'static Page,
+    view: AnyView,
+    mode: &'static str,
+    saved_page: Option<Setting<String>>,
+    saved_mode: Option<Setting<String>>,
+}
+
+fn setting(name: &str, default: &str) -> Option<Setting<String>> {
+    if cfg!(test) {
+        return None;
+    }
+    let base = std::env::var_os("APPDATA")
+        .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|p| p.join(".config")))?;
+    Some(Setting::load(
+        base.join("cujuju-playground").join(name),
+        default.to_owned(),
+    ))
+}
+
+fn button(id: &'static str, label: &'static str, t: Theme, selected: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .role(Role::Button)
+        .aria_label(label)
+        .focusable()
+        .tab_stop(true)
+        .cursor_pointer()
+        .rounded_md()
+        .py_1()
+        .px_2()
+        .border_1()
+        .border_color(if selected { t.accent } else { t.border })
+        .bg(t.surface_2)
+        .text_color(if selected { t.accent } else { t.text })
+        .text_xs()
+        .hover(move |s| s.bg(t.border))
+        .focus_visible(move |s| s.border_color(t.accent).underline())
+        .child(label)
 }
 
 impl Playground {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let saved_page = setting("page.json", PAGES[0].id);
+        let saved_mode = setting("appearance.json", MODES[0]);
+        let page = PAGES
+            .iter()
+            .find(|p| saved_page.as_ref().is_some_and(|s| s.get() == p.id))
+            .unwrap_or(&PAGES[0]);
+        let mode = MODES
+            .into_iter()
+            .find(|m| saved_mode.as_ref().is_some_and(|s| s.get() == m))
+            .unwrap_or(MODES[0]);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let mut filters = TriStateSelection::default();
-        filters.set("Volume", TriState::Included);
-        filters.set("News", TriState::Excluded);
-        Self { focus, filters }
+        cx.observe_window_appearance(window, |s, w, cx| {
+            if s.mode == "System" {
+                s.apply(w, cx)
+            }
+        })
+        .detach();
+        let shell = Self {
+            focus,
+            page,
+            view: (page.build)(window, cx),
+            mode,
+            saved_page,
+            saved_mode,
+        };
+        shell.apply(window, cx);
+        shell
+    }
+    fn apply(&self, w: &Window, cx: &mut App) {
+        match self.mode {
+            "Light" => Theme::light(),
+            "System" => Theme::system(w.appearance()),
+            _ => Theme::dark(),
+        }
+        .apply(cx);
     }
 }
 
 impl Render for Playground {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let chips = FILTERS.map(|name| {
-            tri_state_chip(
-                name,
-                name,
-                self.filters.state(name),
-                cx.listener(move |view, next, _, cx| {
-                    view.filters.set(name, *next);
-                    cx.notify();
-                }),
-            )
-            .debug_selector(move || name.into())
-        });
-        let summary = |label: &str, keys: &[String]| {
-            let values = if keys.is_empty() {
-                "None".into()
-            } else {
-                keys.join(", ")
-            };
+        let t = theme(cx);
+        let nav = PAGES.iter().map(|page| {
+            let current = self.page.id == page.id;
             div()
-                .flex()
-                .gap_4()
-                .child(div().w_20().text_color(rgb(MUTED)).child(label.to_owned()))
-                .child(values)
-        };
-
+                .id(page.id)
+                .debug_selector(move || page.id.into())
+                .role(Role::Button)
+                .aria_label(page.label)
+                .aria_selected(current)
+                .focusable()
+                .tab_stop(true)
+                .py_2()
+                .px_4()
+                .cursor_pointer()
+                .border_l_2()
+                .border_color(if current { t.accent } else { t.surface })
+                .when(current, |s| s.bg(t.surface_2))
+                .hover(move |s| s.bg(t.surface_2))
+                .focus_visible(move |s| s.underline().text_color(t.accent))
+                .child(page.label)
+                .child(div().text_xs().text_color(t.muted).child(page.id))
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    s.page = page;
+                    if let Some(saved) = &mut s.saved_page {
+                        let _ = saved.set(page.id.to_owned());
+                    }
+                    w.focus(&s.focus, cx);
+                    s.view = (page.build)(w, cx);
+                    cx.notify();
+                }))
+        });
+        let modes = MODES.map(|mode| {
+            button(mode, mode, t, self.mode == mode).on_click(cx.listener(move |s, _, w, cx| {
+                s.mode = mode;
+                if let Some(saved) = &mut s.saved_mode {
+                    let _ = saved.set(mode.to_owned());
+                }
+                s.apply(w, cx);
+                cx.notify();
+            }))
+        });
         div()
-            .id("playground")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|_, _: &Next, window, cx| window.focus_next(cx)))
-            .on_action(cx.listener(|_, _: &Previous, window, cx| window.focus_prev(cx)))
-            .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .size_full()
-            .overflow_y_scroll()
             .flex()
-            .flex_col()
-            .gap_3()
-            .p_8()
-            .bg(rgb(BACKGROUND))
-            .text_color(rgb(TEXT))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(ACCENT))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("CUJUJU   /   GPUI PLAYGROUND"),
-            )
-            .child(
-                div()
-                    .id("title")
-                    .role(Role::Heading)
-                    .text_2xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Tri-state filters"),
-            )
-            .child(
-                div().text_sm().text_color(rgb(MUTED)).child(
-                    "Click a filter or use Tab and Space to include, exclude, then clear it.",
-                ),
-            )
+            .bg(t.bg)
+            .text_color(t.text)
+            .text_sm()
+            .on_action(cx.listener(|_, _: &Next, w, cx| w.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &Previous, w, cx| w.focus_prev(cx)))
+            .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
+            .child(cujuju_ui::hooks::drag_click_guard())
             .child(
                 div()
                     .flex_none()
                     .flex()
                     .flex_col()
-                    .gap_3()
-                    .p_5()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(SURFACE))
-                    .text_sm()
-                    .child(div().flex().flex_wrap().gap_3().children(chips))
-                    .child(div().border_b_1().border_color(rgb(BORDER)))
-                    .child(summary("Include", self.filters.included()))
-                    .child(summary("Exclude", self.filters.excluded())),
+                    .w(px(NAV_WIDTH))
+                    .h_full()
+                    .bg(t.surface)
+                    .border_r_1()
+                    .border_color(t.border)
+                    .child(
+                        div()
+                            .px_4()
+                            .py_6()
+                            .text_color(t.accent)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("CUJUJU   /   GPUI"),
+                    )
+                    .child(div().id("pages").flex_1().overflow_y_scroll().children(nav))
+                    .child(div().p_3().flex().gap_1().flex_wrap().children(modes)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
+                    .child(self.view.clone()),
             )
     }
 }
-
 fn bind_keys(cx: &mut App) {
+    cujuju_ui::input::bind_input_keys(cx);
     cx.bind_keys([
         KeyBinding::new("tab", Next, None),
         KeyBinding::new("shift-tab", Previous, None),
@@ -147,93 +246,36 @@ fn main() {
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[gpui::test]
-    fn click_cycles_only_the_target(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = cx.add_window_view(Playground::new);
+#[gpui::test]
+fn page_switch_remounts_and_appearance_refreshes_live_views(cx: &mut gpui::TestAppContext) {
+    cx.update(bind_keys);
+    let (shell, cx) = cx.add_window_view(Playground::new);
+    cx.run_until_parked();
+    let first = shell.read_with(cx, |s, _| s.view.entity_id());
+    for (id, expected) in [
+        ("Light", Theme::light()),
+        ("fixtures", Theme::light()),
+        ("Dark", Theme::dark()),
+        ("hooks", Theme::dark()),
+    ] {
+        let p = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(p, gpui::Modifiers::none());
         cx.run_until_parked();
-        for expected in [TriState::Included, TriState::Excluded, TriState::Unselected] {
-            let bounds = cx.debug_bounds("Price").expect("Price is rendered");
-            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
-            cx.run_until_parked();
-            view.read_with(cx, |view, _| {
-                assert_eq!(view.filters.state("Price"), expected);
-                assert_eq!(view.filters.state("Volume"), TriState::Included);
-                assert_eq!(view.filters.state("News"), TriState::Excluded);
-            });
-        }
-    }
-
-    #[gpui::test]
-    fn tab_navigation_and_key_release_activate_one_chip(cx: &mut gpui::TestAppContext) {
-        cx.update(bind_keys);
-        let (view, cx) = cx.add_window_view(Playground::new);
-        cx.run_until_parked();
-        for (navigation, key, name, expected) in [
-            ("tab", "space", "Price", TriState::Included),
-            ("tab", "enter", "Volume", TriState::Excluded),
-            ("shift-tab", "space", "Price", TriState::Excluded),
-        ] {
-            cx.simulate_keystrokes(navigation);
-            cx.run_until_parked();
-            let before = view.read_with(cx, |view, _| view.filters.clone());
-            cx.simulate_keystrokes(key);
-            view.read_with(cx, |view, _| assert_eq!(view.filters, before));
-            let keystroke = gpui::Keystroke::parse(key).unwrap();
-            cx.simulate_event(gpui::KeyUpEvent { keystroke });
-            cx.run_until_parked();
-            let mut after = before;
-            after.set(name, expected);
-            view.read_with(cx, |view, _| assert_eq!(view.filters, after));
-        }
-    }
-
-    #[gpui::test]
-    fn chip_click_does_not_activate_its_row(cx: &mut gpui::TestAppContext) {
-        #[derive(Default)]
-        struct Row {
-            clicks: usize,
-            state: TriState,
-        }
-
-        impl Render for Row {
-            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                div()
-                    .id("row")
-                    .debug_selector(|| "row".into())
-                    .flex()
-                    .size_full()
-                    .items_start()
-                    .on_click(cx.listener(|row, _, _, _| row.clicks += 1))
-                    .child(
-                        tri_state_chip(
-                            "chip",
-                            "Price",
-                            self.state,
-                            cx.listener(|row, next, _, cx| {
-                                row.state = *next;
-                                cx.notify();
-                            }),
-                        )
-                        .debug_selector(|| "chip".into()),
-                    )
+        shell.read_with(cx, |s, cx| {
+            assert_eq!(theme(cx), expected);
+            if id == "Light" {
+                assert_eq!(first, s.view.entity_id());
             }
-        }
-        let (view, cx) = cx.add_window_view(|_, _| Row::default());
-        cx.run_until_parked();
-        let chip = cx.debug_bounds("chip").unwrap();
-        cx.simulate_click(chip.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        view.read_with(cx, |row, _| {
-            assert_eq!(row.state, TriState::Included);
-            assert_eq!(row.clicks, 0);
+            if id == "fixtures" || id == "hooks" {
+                assert_eq!(s.page.id, id);
+                assert_ne!(first, s.view.entity_id());
+            }
         });
-        let row = cx.debug_bounds("row").unwrap();
-        cx.simulate_click(row.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
-        view.read_with(cx, |row, _| assert_eq!(row.clicks, 1));
     }
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_input("query");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("query").is_some());
 }

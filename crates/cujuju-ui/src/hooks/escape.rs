@@ -152,3 +152,13 @@ impl EscapeOwner {
         true
     }
 }
+
+impl EscapeOwner {
+    pub(super) fn inside(&self, event: super::OutsideEvent) -> bool {
+        let bounds = self.entry.bounds.borrow();
+        match event {
+            super::OutsideEvent::Press(p) => super::contains(&bounds, p),
+            super::OutsideEvent::Scroll(p) => bounds.first().is_none_or(|panel| panel.contains(&p)),
+        }
+    }
+}

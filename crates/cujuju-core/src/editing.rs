@@ -16,6 +16,7 @@ struct Snapshot {
 pub struct Editor {
     current: Snapshot,
     marked: Option<Range<usize>>,
+    before_composition: Option<Snapshot>,
     undo: VecDeque<Snapshot>,
     redo: Vec<Snapshot>,
 }
@@ -66,6 +67,20 @@ impl Editor {
     }
     pub fn unmark(&mut self) {
         self.marked = None;
+        if let Some(before) = self.before_composition.take() {
+            self.record(before);
+        }
+    }
+
+    fn record(&mut self, before: Snapshot) {
+        if before.text == self.current.text {
+            return;
+        }
+        if self.undo.len() == HISTORY_LIMIT {
+            self.undo.pop_front();
+        }
+        self.undo.push_back(before);
+        self.redo.clear();
     }
     pub fn bytes(&self, range: Range<usize>) -> Range<usize> {
         let start = byte_offset(self.text(), range.start);
@@ -122,12 +137,12 @@ impl Editor {
     }
 
     pub fn delete(&mut self, forward: bool) {
-        let original = self.current.clone();
+        let (anchor, cursor) = (self.current.anchor, self.current.cursor);
         if self.selection().is_empty() {
             self.step(forward, true);
         }
         let range = self.selection();
-        self.current = original;
+        self.select(anchor..cursor);
         if !range.is_empty() {
             self.replace(Some(self.utf16(range)), "", false, None);
         }
@@ -146,13 +161,10 @@ impl Editor {
             .or_else(|| self.marked())
             .unwrap_or_else(|| self.selection());
         let text = single_line(text);
-        if self.marked.is_none() && self.text()[range.clone()] != text {
-            if self.undo.len() == HISTORY_LIMIT {
-                self.undo.pop_front();
-            }
-            self.undo.push_back(self.current.clone());
-            self.redo.clear();
-        }
+        let before = self
+            .before_composition
+            .take()
+            .unwrap_or_else(|| self.current.clone());
         let start = range.start;
         let end = start + text.len();
         self.current.text.replace_range(range, &text);
@@ -161,19 +173,24 @@ impl Editor {
             .map(|r| start + byte_offset(&text, r.start)..start + byte_offset(&text, r.end))
             .unwrap_or(end..end);
         self.select(selection);
+        if self.marked.is_some() {
+            self.before_composition = Some(before);
+        } else {
+            self.record(before);
+        }
     }
 
     pub fn undo(&mut self) {
+        self.unmark();
         if let Some(previous) = self.undo.pop_back() {
-            self.unmark();
             self.redo
                 .push(std::mem::replace(&mut self.current, previous));
         }
     }
 
     pub fn redo(&mut self) {
+        self.unmark();
         if let Some(next) = self.redo.pop() {
-            self.unmark();
             self.undo
                 .push_back(std::mem::replace(&mut self.current, next));
         }
