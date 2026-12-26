@@ -86,10 +86,12 @@ Check each of these when its phase lands. Record a reason for any that is exclud
 - **electron-updates, index building:** upstream exports `buildIndex` for custom release scripts.
   The native release tool builds indexes itself and keeps that function private.
 - **electron-updates, packaged installs:** ad hoc signed macOS bundles updated, rolled back and
-  relaunched. Linux AppImages updated, relaunched and recovered from an interrupted swap.
-  [PORT.md](../PORT.md) lists what those runs covered. Still unproven are Developer ID and
-  notarized acceptance, real App Translocation, recovery of an interrupted swap on macOS, a real
-  UAC prompt and an NSIS update. Tracked in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
+  relaunched. Linux AppImages updated and relaunched. On both, an explicit recovery call restored
+  the original app after an interrupted swap, and it opened again.
+  [PORT.md](../PORT.md) lists what those runs covered. Still unproven are automatic restart after
+  an interrupted swap on macOS, Developer ID and notarized acceptance, real App Translocation, a
+  real UAC prompt and an NSIS update. Tracked in
+  [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
   A stale Windows installer that could replace a newer manual install is tracked in
   [#37](https://github.com/Cujuju/gpui-toolkit/issues/37).
 - **electron-demo-screenshots, page growth:** upstream finds hidden content in the DOM. A native

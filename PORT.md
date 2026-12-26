@@ -299,8 +299,12 @@ for arbitrary `.old.*` backups, and preserves existing targets, newer installati
 On Debian (x86_64, FUSE 3), disposable 2.2 MB Type 2 AppImages built with `appimagetool` updated
 from 1.0.0 to 1.0.1 over local HTTP (fetching 277 KB of delta chunks), swapped atomically and
 relaunched into a fresh FUSE mount with forwarded flags; a `SIGKILL`-interrupted two-rename swap
-was recovered via `recover_interrupted_swap` and relaunched v1.0.0 via FUSE. Real macOS `renamex_np`
-recovery verification is coordinated on macOS under [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
+was recovered via `recover_interrupted_swap` and relaunched v1.0.0 via FUSE.
+
+On Apple Silicon macOS, a [separate probe](https://github.com/Cujuju/gpui-toolkit/issues/39#issuecomment-8094934256)
+stopped the swap helper between the two renames. Calling `recover_interrupted_swap` restored the
+original ad hoc signed 1.0.0 bundle, and an explicit LaunchServices reopen started it. Automatic
+restart after an interrupted swap was not tested.
 
 Known limits: a process running as the user can change files between the last check and the rename or
 launch. On filesystems or platforms without atomic exchange, a crash between the two renames leaves
