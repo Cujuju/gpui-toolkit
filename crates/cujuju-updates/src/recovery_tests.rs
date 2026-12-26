@@ -793,6 +793,19 @@ esac
             SwapRecovery::InProgress
         );
         assert!(record_path.is_file(), "active journal must not be retired");
+        // After atomic exchange, the locked old inode sits at `$aside/new` while `$target` holds
+        // the new app; recovery must still report `InProgress` and preserve the journal.
+        let new_in_aside = after_app_exit.aside.join("new");
+        fs::rename(&target, &new_in_aside).unwrap();
+        write_linux_app(&target, "1.0.1");
+        assert_eq!(
+            recover_interrupted_swap(&update_dir).unwrap(),
+            SwapRecovery::InProgress
+        );
+        assert!(
+            record_path.is_file(),
+            "post-exchange active journal must not be retired"
+        );
         helper.kill().unwrap();
         helper.wait().unwrap();
         assert_eq!(

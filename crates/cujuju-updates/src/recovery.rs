@@ -442,11 +442,10 @@ mod unix {
 
     /// True if the swap helper still holds the target open via its inherited `stdin` flock.
     fn held_lock_active(record: &SwapRecord) -> bool {
-        if is_flock_held(&record.target) {
-            return true;
-        }
-        let old = record.aside.join("app");
-        if is_flock_held(&old) {
+        if is_flock_held(&record.target)
+            || is_flock_held(&record.aside.join("app"))
+            || is_flock_held(&record.aside.join("new"))
+        {
             return true;
         }
         if let Some(link) = &record.link {
@@ -496,6 +495,7 @@ mod unix {
         if (record.app_pid != 0 && record.app_pid != me && pid_alive_owned(record.app_pid))
             || helper_alive(&record.aside)
             || held_lock_active(&record)
+            || helper_alive(&record.aside)
         {
             return Ok(SwapRecovery::InProgress);
         }
