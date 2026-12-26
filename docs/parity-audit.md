@@ -139,12 +139,18 @@ A fourth review found two more:
 - **A tap whose release a row captured left another log's mouse contact held.**
 - **Notices stayed paused after a hovered custom card stopped rendering.**
 
-A fifth review found one more defect, plus an older one tracked in
+A fifth and sixth review found two more, plus an older defect tracked in
 [#44](https://github.com/Cujuju/gpui-toolkit/issues/44):
 
-- **A tap whose press a row captured released a mouse held on another log.** Logs now share the
-  tap mark. An element painted before every log can still hide a tap's press. The log then
-  treats the tap's release as the mouse's.
+- **A tap whose press a row captured released a mouse held on another log.** Logs in a
+  window now share the tap mark.
+- **A release or pan end that one log's row captured left another log in scrolling mode.** The
+  first log to hear it now tells every held log in the window.
+
+One limit remains: an element painted before every log can capture these events first. If it
+hides a tap's press, the tap's release ends the mouse's hold. If it hides a real release, the log
+stays held until the next mouse move, or for a pan, until the next pan ends or the window
+loses focus.
 
 The dock audit found these:
 
