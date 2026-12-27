@@ -26,6 +26,8 @@ enum Press {
     None,
     Mouse,
     Touch,
+    /// A pointer hold configured to continue after release outside.
+    ReleasedOutside,
     /// The key, and what had focus. The release goes unseen once focus moves.
     Key(String, Option<FocusHandle>),
 }
@@ -78,7 +80,9 @@ impl SensorMark {
                     // Keep the press until release so the interrupting key cannot take it over.
                     hold.update(cx, |s, _| s.suppress_release = true);
                     HoldAction::cancel(&hold, window, cx);
-                } else if current.hovered && current.state.config.trigger == HoldTrigger::Hover {
+                } else if current.press == Press::ReleasedOutside
+                    || (current.hovered && current.state.config.trigger == HoldTrigger::Hover)
+                {
                     HoldAction::vanish(&hold, window, cx);
                 }
             })
@@ -341,9 +345,15 @@ impl HoldAction {
     }
 
     fn end_press(hold: &Entity<Self>, inside: bool, window: &mut Window, cx: &mut App) {
-        hold.update(cx, |hold, _| hold.press = Press::None);
         if inside || hold.read(cx).state.config.cancel_on_release_outside {
+            hold.update(cx, |hold, _| hold.press = Press::None);
             Self::cancel(hold, window, cx);
+        } else {
+            hold.update(cx, |hold, _| {
+                if matches!(hold.press, Press::Mouse | Press::Touch) {
+                    hold.press = Press::ReleasedOutside;
+                }
+            });
         }
     }
 

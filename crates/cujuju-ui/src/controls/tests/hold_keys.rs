@@ -251,3 +251,24 @@ fn default_pointer_hold_continues_after_a_keystroke(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     assert_eq!(log.take(), ["complete"]);
 }
+
+#[gpui::test]
+fn key_cancels_a_hold_configured_to_outlive_outside_release(cx: &mut TestAppContext) {
+    let config = HoldConfig {
+        cancel_on_leave: false,
+        cancel_on_release_outside: false,
+        ..HoldConfig::new(STEP * 2)
+    };
+    let (log, action, cx) =
+        super::hold_action::configured_hold(cx, config, HoldAction::cancel_pointer_on_keydown);
+    let at = center(cx, "target");
+    let outside = at + point(px(200.), px(0.));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(outside, MouseButton::Left, Modifiers::none());
+    frame(cx, STEP);
+    assert_eq!(action.read_with(cx, |h, _| h.progress()), 0.5);
+    press(cx, "f6");
+    frame(cx, STEP);
+    assert_eq!(log.take(), ["cancel"]);
+}
