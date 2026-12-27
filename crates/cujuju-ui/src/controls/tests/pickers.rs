@@ -1266,6 +1266,7 @@ fn select_backdrop_keeps_hover_and_keyboard_choices_separate(cx: &mut TestAppCon
         })
         .match_trigger_width()
         .occlude_backdrop()
+        .cycle_tab()
         .with_style(SelectStyle {
             row_hover: Some(gpui::StyleRefinement::default().bg(gpui::rgb(0x353535))),
             ..Default::default()
@@ -1280,6 +1281,13 @@ fn select_backdrop_keeps_hover_and_keyboard_choices_separate(cx: &mut TestAppCon
     assert_eq!(row.left(), anchor.left() + px(3. + 1.));
     assert_eq!(row.top(), anchor.bottom() + px(4. - 2. + 1. + 4.));
     assert_eq!(row.size.width, anchor.size.width - px(3. + 5. + 2.));
+    press(cx, "shift-tab");
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    press(cx, "enter");
+    assert_eq!(log.take(), ["line"]);
+    click(cx, "trigger");
+    press(cx, "tab");
+    press(cx, "tab");
     let line = center(cx, "option-line");
     cx.simulate_mouse_move(line, None, Modifiers::none());
     press(cx, "enter");
@@ -1373,9 +1381,11 @@ fn menu_keys_controlled_select_uses_the_committed_value(cx: &mut TestAppContext)
     let picked = Log::default();
     let log = picked.clone();
     let (view, cx) = open(cx, (false, log), |(shown, log), _, cx| {
-        let owner = cx.entity();
+        let owner = cx.weak_entity();
+        let page = log.clone();
         let log = log.clone();
         div()
+            .on_key_down(move |event, _, _| page.push(event.keystroke.key.clone()))
             .child(
                 select_flyout(
                     "objects",
@@ -1392,10 +1402,12 @@ fn menu_keys_controlled_select_uses_the_committed_value(cx: &mut TestAppContext)
                 .without_typeahead()
                 .consume_unhandled_keys()
                 .on_open_change(move |open, _, cx| {
-                    owner.update(cx, |view, cx| {
-                        view.state.0 = open;
-                        cx.notify();
-                    })
+                    owner
+                        .update(cx, |view, cx| {
+                            view.state.0 = open;
+                            cx.notify();
+                        })
+                        .unwrap()
                 }),
             )
             .child(seg_button("after", "After"))
