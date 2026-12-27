@@ -309,15 +309,18 @@ The dock audit found these:
 The review of the integrated code, and a UI Automation client on Windows 11, found these:
 
 - **Buttons marked as selected had no action on Windows.** AccessKit offers neither an invoke nor a
-  selection action for them. This covered the playground's page list and every pattern workshop button.
+  selection action for them. This covered the playground's page list and the pattern workshop buttons
+  that share one helper.
   The page list now marks the current page. Workshop buttons with a state now report whether they
   are pressed, as upstream does, and the others report no state.
 - **Five playground headings and three text fields had no accessible name.** A
-  [playground test](../playground/src/main.rs) now checks names and button states on every page as it opens.
+  [playground test](../playground/src/main.rs) now checks names and button states on every page as it opens, and
+  [another](../playground/src/workspace/tests.rs) checks an open dock panel.
 - **The default breadcrumb arrow pointed backward in right-to-left layouts.**
 - **Disabled controls reported themselves as enabled.** macOS showed it on three samples. Fixed in
   [#68](https://github.com/Cujuju/gpui-toolkit/pull/68), and here for pattern workshop buttons.
 - **The Glass window had no keyboard access.** Fixed in [#70](https://github.com/Cujuju/gpui-toolkit/pull/70).
+- **A new macOS window did not report which control had focus.** Fixed in [#71](https://github.com/Cujuju/gpui-toolkit/pull/71).
 
 [Accessibility tests](../crates/cujuju-ui/tests/dock_accessibility.rs) read GPUI's tree, which
 omits the current-page mark. A UI Automation client on Windows 11 read `current=page` from the
@@ -334,7 +337,7 @@ been observed on hardware.
 | Touch | No touch events found in the Windows, macOS or Linux backends. Tests use GPUI's own dispatch. Tracked in [#12](https://github.com/Cujuju/gpui-toolkit/issues/12). | Source |
 | Reduced motion | Apps can set `App::set_reduce_motion`, and components honor it. No backend was found that reads the OS preference. | Tests for the app setting, source for the OS |
 | Window blur | An app can ask for the desktop behind a window to be blurred on Windows, macOS and some Wayland compositors. GPUI does not report whether it happened. | Source |
-| Current page | AccessKit's Windows adapter reports it. No use of it was found in the macOS or Linux adapters. | Windows run, source for the others |
+| Current page | AccessKit's Windows adapter reports it. The macOS one does not, and no use of it was found in the Linux one. | Windows and macOS runs, source for Linux |
 | Mixed checkboxes | AccessKit's macOS adapter reports every state but off as checked, so a mixed box reads as checked. | macOS run, source |
 | Element blur | No API was found to blur content inside a window, so in-window panels need an opaque or tinted fallback. | Source |
 | X11 work area | GPUI returns the full display, so automatic notice placement cannot avoid panels and uses the bottom right. | Source |
@@ -348,8 +351,8 @@ adapter. The Windows 10 machine was offline, so [#41](https://github.com/Cujuju/
 
 | Check | Windows 11 | Windows 10 | macOS | Linux |
 | --- | --- | --- | --- | --- |
-| Format, build, tests, Clippy | Passed at 4fc5726: 991 tests | Not run | Passed at 951be47: 991 tests | Pending |
-| Accessible names, roles and focus | A UI Automation client opened and read all ten pages at 4fc5726. Plain tooltip triggers have a description but no name | Not run | All ten pages reached by keyboard at 951be47. A new window can omit which control has focus ([#69](https://github.com/Cujuju/gpui-toolkit/issues/69)) | Pending |
+| Format, build, tests, Clippy | Passed at 4fc5726: 991 tests | Not run | Passed at 170f269: 1,000 tests, and six packaged checks | Pending |
+| Accessible names, roles and focus | A UI Automation client opened and read all ten pages at 4fc5726. Plain tooltip triggers have a description but no name | Not run | All ten pages reached by keyboard at 951be47, and opened by accessibility action at 170f269. Pressed and disabled states read correctly. Plain tooltip triggers have no name | Pending |
 | Spoken output, including tooltips ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) | Not run | Not run | Not run. Tooltip descriptions reach the accessibility tree, and a wrapped button keeps its own | Pending |
 | IME composition and candidate window | Needs a second input language | Not run | Needs a second input language | Pending |
 | Window blur over a patterned test window | Not visible over remote desktop | Not run | Passed at 951be47, and opaque with blur off | Pending |
@@ -359,7 +362,8 @@ adapter. The Windows 10 machine was offline, so [#41](https://github.com/Cujuju/
 | Notice pause as the pointer leaves | Not run | Not run | Paused under the pointer and expired after it left. Exact timing not established | Pending |
 | Physical touch | No digitizer | Not run | Not applicable | Pending |
 
-The macOS details are in [the run report](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8106957521),
+The macOS details are in the run reports for [951be47](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8106957521)
+and [170f269](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107432096),
 [the two-window check](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107033886) and
 [the wrapped-button check](https://github.com/Cujuju/gpui-toolkit/issues/58#issuecomment-8107016566).
 Frame times there are intervals between render callbacks, not GPU timings.
