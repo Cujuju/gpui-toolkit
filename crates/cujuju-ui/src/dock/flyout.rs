@@ -211,7 +211,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (theme, metrics) = (theme(cx), self.metrics());
+        let (theme, metrics) = (theme(window, cx), self.metrics());
         let flyout = self.flyouts.get(id)?;
         let (focus, escape) = (flyout.focus.clone(), flyout.escape.clone());
         let dock = self
@@ -286,7 +286,7 @@ impl Dock {
                     }
                 })
                 .child(bar)
-                .child(self.content(id, cx))
+                .child(self.content(id, window, cx))
                 .child(crate::hooks::measure(move |measured, _, _| {
                     bounds_of.set_bounds(vec![measured.bounds, anchor]);
                 }))

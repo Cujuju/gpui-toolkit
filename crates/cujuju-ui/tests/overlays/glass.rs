@@ -59,7 +59,7 @@ fn a_long_title_leaves_room_for_the_controls(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ink_stays_readable_on_light_and_dark_tints(cx: &mut TestAppContext) {
     let (_, _, cx) = host(cx, |_, _| (), |_, _, _| div());
-    cx.update(|_, cx| {
+    cx.update(|window, cx| {
         let ink = |darken: f32, cx: &mut App| {
             let knobs = MenuTintKnobs {
                 darken,
@@ -68,12 +68,12 @@ fn ink_stays_readable_on_light_and_dark_tints(cx: &mut TestAppContext) {
             };
             let overrides = GlassMenuOverrides::default();
             GlassStyle { knobs, overrides }.apply(cx);
-            menu_palette(cx).text.l
+            menu_palette(window, cx).text.l
         };
         assert_eq!(ink(95., cx), 1.);
         let light = cujuju_ui::theme::Theme {
             surface: gpui::rgb(0xffffff),
-            ..cujuju_ui::theme::theme(cx)
+            ..cujuju_ui::theme::theme(window, cx)
         };
         cx.set_global(light);
         assert_eq!(ink(0., cx), 0.);
@@ -88,7 +88,7 @@ fn ink_stays_readable_on_light_and_dark_tints(cx: &mut TestAppContext) {
             overrides: custom,
         }
         .apply(cx);
-        assert_eq!(menu_palette(cx).text, gpui::red());
+        assert_eq!(menu_palette(window, cx).text, gpui::red());
     });
 }
 

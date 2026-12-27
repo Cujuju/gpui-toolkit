@@ -26,7 +26,7 @@ impl PatternWorkshop {
         let ready = !input.read(cx).text().trim().is_empty();
         let chips = row().children(b.words.iter().enumerate().map(|(i, word)| {
             let word = word.clone();
-            edit(format!("{word}  ×"), NO_STATE, cx, move |s| {
+            edit(format!("{word}  ×"), NO_STATE, w, cx, move |s| {
                 s.patch(|p| p.words.retain(|x| x != &word))
             })
             .id(("alternative", i))
@@ -37,18 +37,21 @@ impl PatternWorkshop {
         } else {
             "Excluded words or phrases"
         };
-        stack().gap_1().child(hint(label, cx)).child(chips).child(
-            row()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(self.commit_field(ALTERNATIVE, input, cx)),
-                )
-                .child(action("Add", NO_STATE, ready, cx, |s, _, cx| {
-                    s.finish(ALTERNATIVE, cx)
-                })),
-        )
+        stack()
+            .gap_1()
+            .child(hint(label, w, cx))
+            .child(chips)
+            .child(
+                row()
+                    .child(div().flex_1().min_w_0().child(self.commit_field(
+                        ALTERNATIVE,
+                        input,
+                        cx,
+                    )))
+                    .child(action("Add", NO_STATE, ready, w, cx, |s, _, cx| {
+                        s.finish(ALTERNATIVE, cx)
+                    })),
+            )
     }
     fn structure(&mut self, d: &Draft, b: &Block, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let i = d.selected;
@@ -58,6 +61,7 @@ impl PatternWorkshop {
             .child(edit(
                 format!("{} ▾", b.kind.label()),
                 self.library,
+                w,
                 cx,
                 |s| {
                     s.library = !s.library;
@@ -68,7 +72,7 @@ impl PatternWorkshop {
                 },
             ));
         if b.inner.is_some() {
-            tools = tools.child(edit("Ungroup", NO_STATE, cx, move |s| {
+            tools = tools.child(edit("Ungroup", NO_STATE, w, cx, move |s| {
                 if let Some(parts) = ungroup(&s.draft().pattern.parts, i) {
                     s.replace(parts, i)
                 }
@@ -78,6 +82,7 @@ impl PatternWorkshop {
                 "Split",
                 self.cut,
                 b.text.chars().count() > 1,
+                w,
                 cx,
                 |s, _, _| {
                     s.fields.remove(CUT);
@@ -98,16 +103,23 @@ impl PatternWorkshop {
                         "Merge left"
                     },
                     NO_STATE,
+                    w,
                     cx,
                     move |s| s.join(join),
                 ))
-                .child(action("Move left", NO_STATE, i > 0, cx, move |s, _, _| {
-                    s.move_to(i, i - 1)
-                }))
+                .child(action(
+                    "Move left",
+                    NO_STATE,
+                    i > 0,
+                    w,
+                    cx,
+                    move |s, _, _| s.move_to(i, i - 1),
+                ))
                 .child(action(
                     "Move right",
                     NO_STATE,
                     i + 1 < len,
+                    w,
                     cx,
                     move |s, _, _| s.move_to(i, i + 1),
                 ));
@@ -127,19 +139,26 @@ impl PatternWorkshop {
                 })
                 .clone();
             panel = panel
-                .child(hint("Place the cursor where the text should split.", cx))
+                .child(hint("Place the cursor where the text should split.", w, cx))
                 .child(slot(CUT, position.clone()))
-                .child(action("Split here", NO_STATE, true, cx, move |s, _, cx| {
-                    let field = position.read(cx);
-                    if field.text() == text
-                        && let Some(parts) =
-                            split(&s.draft().pattern.parts, i, field.selection_utf16().start)
-                    {
-                        s.replace(parts, i + 1)
-                    } else {
-                        s.notice = "Choose a point inside the original text.".into()
-                    }
-                }));
+                .child(action(
+                    "Split here",
+                    NO_STATE,
+                    true,
+                    w,
+                    cx,
+                    move |s, _, cx| {
+                        let field = position.read(cx);
+                        if field.text() == text
+                            && let Some(parts) =
+                                split(&s.draft().pattern.parts, i, field.selection_utf16().start)
+                        {
+                            s.replace(parts, i + 1)
+                        } else {
+                            s.notice = "Choose a point inside the original text.".into()
+                        }
+                    },
+                ));
         }
         panel
     }
@@ -161,6 +180,7 @@ impl PatternWorkshop {
             Kind::Fixed => panel.child(edit(
                 "Add alternative words or phrases",
                 NO_STATE,
+                w,
                 cx,
                 |s| {
                     s.choose(Kind::List);
@@ -207,14 +227,18 @@ impl PatternWorkshop {
             Kind::Reuse => {
                 let names = named(&d.pattern.parts[..d.selected]);
                 if names.is_empty() {
-                    panel.child(hint("Name an earlier block in Captures first.", cx))
+                    panel.child(hint("Name an earlier block in Captures first.", w, cx))
                 } else {
                     panel.child(row().child("Use capture").children(
                         names.into_iter().enumerate().map(|(i, n)| {
                             let name = n.to_owned();
-                            edit(name.clone(), b.r#ref.as_deref() == Some(n), cx, move |s| {
-                                s.patch(|b| b.r#ref = Some(name.clone()))
-                            })
+                            edit(
+                                name.clone(),
+                                b.r#ref.as_deref() == Some(n),
+                                w,
+                                cx,
+                                move |s| s.patch(|b| b.r#ref = Some(name.clone())),
+                            )
                             .id(("reuse", i))
                         }),
                     ))
@@ -229,9 +253,13 @@ impl PatternWorkshop {
                 ("Range", Repeat::Many),
             ]
             .map(|(label, r)| {
-                edit(label, b.repeat.unwrap_or(Repeat::Once) == r, cx, move |s| {
-                    s.patch(|b| b.repeat = Some(r))
-                })
+                edit(
+                    label,
+                    b.repeat.unwrap_or(Repeat::Once) == r,
+                    w,
+                    cx,
+                    move |s| s.patch(|b| b.repeat = Some(r)),
+                )
             }),
         );
         if b.repeat == Some(Repeat::Many) {
@@ -251,17 +279,18 @@ impl PatternWorkshop {
                     |b, n| b.to = n,
                 ));
         }
-        options = options.child(edit("Whole words", b.edge == Some(true), cx, |s| {
+        options = options.child(edit("Whole words", b.edge == Some(true), w, cx, |s| {
             s.patch(|b| b.edge = Some(b.edge != Some(true)))
         }));
         if b.kind.supports_lazy() || b.repeat == Some(Repeat::Many) {
-            options = options.child(edit("Shortest first", b.lazy == Some(true), cx, |s| {
+            options = options.child(edit("Shortest first", b.lazy == Some(true), w, cx, |s| {
                 s.patch(|b| b.lazy = Some(b.lazy != Some(true)))
             }));
         }
         panel = panel.child(options.child(edit(
             "Lookarounds",
             self.more || b.context.is_some(),
+            w,
             cx,
             |s| s.more = !s.more,
         )));
@@ -277,7 +306,7 @@ impl PatternWorkshop {
                         ("Must not precede", Some(NotBefore)),
                     ]
                     .map(|(label, context)| {
-                        edit(label, b.context == context, cx, move |s| {
+                        edit(label, b.context == context, w, cx, move |s| {
                             s.patch(|b| b.context = context)
                         })
                     }),
@@ -298,6 +327,6 @@ impl PatternWorkshop {
         } else {
             b.kind.hint().into()
         };
-        panel.child(hint(lesson, cx))
+        panel.child(hint(lesson, w, cx))
     }
 }

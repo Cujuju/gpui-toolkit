@@ -467,8 +467,8 @@ fn badge(sign: &str, count: usize, color: Rgba) -> Div {
 }
 
 /// A small text button.
-fn text_button(id: &'static str, label: &'static str, cx: &App) -> Stateful<Div> {
-    let palette = theme(cx);
+fn text_button(id: &'static str, label: &'static str, window: &Window, cx: &App) -> Stateful<Div> {
+    let palette = theme(window, cx);
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -536,8 +536,14 @@ impl ChipFlyout {
             })
     }
 
-    fn trigger(&self, open: bool, opener: Opener, cx: &App) -> impl IntoElement + use<> {
-        let palette = theme(cx);
+    fn trigger(
+        &self,
+        open: bool,
+        opener: Opener,
+        window: &Window,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let palette = theme(window, cx);
         let rtl = TextDirection::is_rtl(cx);
         let (included, excluded) = self.counts();
         let mut name = self.label.to_string();
@@ -552,7 +558,7 @@ impl ChipFlyout {
             .role(Role::Button)
             .aria_label(name)
             .aria_expanded(open)
-            .aria_disabled(self.disabled)
+            .report_disabled(self.disabled)
             .flex_none()
             .items_center()
             .gap(px(TRIGGER_GAP))
@@ -606,8 +612,8 @@ impl ChipFlyout {
         )
     }
 
-    fn header(&self, state: &Entity<ChipState>, opener: &Opener, cx: &App) -> Div {
-        let palette = theme(cx);
+    fn header(&self, state: &Entity<ChipState>, opener: &Opener, window: &Window, cx: &App) -> Div {
+        let palette = theme(window, cx);
         let has_selection = self.counts() != (0, 0);
         let clear = {
             let (popover, on_change) = (state.read(cx).popover.clone(), self.on_change.clone());
@@ -638,7 +644,7 @@ impl ChipFlyout {
             .map(|header| {
                 if has_selection {
                     header.child(
-                        text_button("chip-clear", "Clear", cx)
+                        text_button("chip-clear", "Clear", window, cx)
                             .on_click(move |_, window, cx| clear(window, cx))
                             .child("Clear"),
                     )
@@ -656,7 +662,7 @@ impl ChipFlyout {
                 }
             })
             .child(
-                text_button("chip-close", "Close", cx)
+                text_button("chip-close", "Close", window, cx)
                     .on_click(move |_, window, cx| close.request(false, window, cx))
                     .text_size(px(TITLE_FONT_SIZE))
                     .child("×"),
@@ -665,7 +671,7 @@ impl ChipFlyout {
 
     /// A framed field around a plain input.
     fn field(input: &Entity<TextInput>, font_size: f32, window: &Window, cx: &App) -> Div {
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let focused = input.focus_handle(cx).is_focused(window);
         div()
             .h(px(CONTROL_HEIGHT))
@@ -690,7 +696,7 @@ impl ChipFlyout {
         window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement + use<> {
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let rtl = TextDirection::is_rtl(cx);
         let known: HashMap<&str, &ChipOption> = self
             .selected_options
@@ -837,6 +843,7 @@ impl ChipFlyout {
                         } else {
                             "No matching active options."
                         },
+                        window,
                         cx,
                     ))
                 } else {
@@ -883,7 +890,7 @@ impl ChipFlyout {
         window: &Window,
         cx: &mut App,
     ) -> impl IntoElement + use<> {
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let rtl = TextDirection::is_rtl(cx);
         let handles: Rc<[FocusHandle]> = state.update(cx, |state, cx| {
             let held = state.held.clone();
@@ -978,7 +985,7 @@ impl ChipFlyout {
         window: &Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let rtl = TextDirection::is_rtl(cx);
         let (focus, more, areas, leading) = state.update(cx, |state, cx| {
             let values: HashSet<&String> =
@@ -1040,9 +1047,9 @@ impl ChipFlyout {
             parts.push(self.chips(chips, rtl).into_any_element());
         }
         if self.loading {
-            parts.push(status("Loading…", cx).into_any_element());
+            parts.push(status("Loading…", window, cx).into_any_element());
         } else if self.search.is_some() && self.options.is_empty() {
-            parts.push(status("No matches.", cx).into_any_element());
+            parts.push(status("No matches.", window, cx).into_any_element());
         }
         if let Some(load) = self.on_load_more.clone().filter(|_| !self.loading) {
             let (click, state) = (load.clone(), state.clone());
@@ -1052,7 +1059,7 @@ impl ChipFlyout {
                     .justify_center()
                     .mt(px(GAP))
                     .child(
-                        text_button("chip-load-more", "Load more", cx)
+                        text_button("chip-load-more", "Load more", window, cx)
                             .border_1()
                             .border_color(palette.border)
                             .on_click(move |_, window, cx| click(window, cx))
@@ -1092,7 +1099,7 @@ fn load_ahead(
     }
 }
 
-fn status(text: &'static str, cx: &App) -> impl IntoElement + use<> {
+fn status(text: &'static str, window: &Window, cx: &App) -> impl IntoElement + use<> {
     div()
         .id(text)
         .debug_selector(move || text.into())
@@ -1102,7 +1109,7 @@ fn status(text: &'static str, cx: &App) -> impl IntoElement + use<> {
         .py(px(GAP))
         .text_center()
         .text_size(px(SMALL_FONT_SIZE))
-        .text_color(theme(cx).muted)
+        .text_color(theme(window, cx).muted)
         .child(text)
 }
 
@@ -1209,7 +1216,7 @@ impl RenderOnce for ChipFlyout {
             }
         }
 
-        let trigger = self.trigger(open, opener.clone(), cx);
+        let trigger = self.trigger(open, opener.clone(), window, cx);
         let panel = open.then(|| {
             let moved = state.update(cx, |state, cx| state.watch.moved(window, cx));
             let (body_scroll, catalog_scroll, slot_focus) = {
@@ -1217,7 +1224,7 @@ impl RenderOnce for ChipFlyout {
                 let (body, catalog) = (&state.body_scroll, &state.catalog_scroll);
                 (body.clone(), catalog.clone(), state.slot_focus.clone())
             };
-            let header = self.header(&state, &opener, cx);
+            let header = self.header(&state, &opener, window, cx);
             let active = self
                 .show_active
                 .then(|| self.active_section(&state, &selected, moved, window, cx));

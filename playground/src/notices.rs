@@ -26,19 +26,19 @@ impl Demo {
             center.appearance.renderers.insert(
                 JOB.into(),
                 Parts {
-                    body: Some(Box::new(|n, _, cx| {
+                    body: Some(Box::new(|n, window, cx| {
                         let data = &n.input.content.as_ref().unwrap().data;
                         Some(
                             div()
-                                .text_color(theme(cx).green)
+                                .text_color(theme(window, cx).green)
                                 .child(format!("{} files written", data["count"]))
                                 .into_any_element(),
                         )
                     })),
-                    foot: Some(Box::new(|_, _, cx| {
+                    foot: Some(Box::new(|_, window, cx| {
                         Some(
                             div()
-                                .text_color(theme(cx).muted)
+                                .text_color(theme(window, cx).muted)
                                 .child("Local snapshot")
                                 .into_any_element(),
                         )
@@ -121,8 +121,8 @@ impl Demo {
 }
 
 impl Render for Demo {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let config = self.center.read(cx).queue().config();
         let send = TONES.map(|tone| {
             button(tone, tone, t, false)

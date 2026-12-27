@@ -276,11 +276,11 @@ impl Dock {
         self.state.options.horizontal()
     }
 
-    pub(super) fn accent(&self, id: &str, cx: &App) -> Rgba {
+    pub(super) fn accent(&self, id: &str, window: &Window, cx: &App) -> Rgba {
         self.panels
             .get(id)
             .and_then(|entry| entry.look.accent)
-            .unwrap_or(crate::theme::theme(cx).accent)
+            .unwrap_or(crate::theme::theme(window, cx).accent)
     }
 
     pub(super) fn spot(&self, spot: &Spot) -> Option<Bounds<Pixels>> {

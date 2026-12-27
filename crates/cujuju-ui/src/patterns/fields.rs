@@ -78,7 +78,7 @@ impl PatternWorkshop {
         let input = self.input(label, value, lines, w, cx, change);
         stack()
             .gap_1()
-            .child(hint(label, cx))
+            .child(hint(label, w, cx))
             .child(slot(label, input))
     }
     pub(super) fn number(

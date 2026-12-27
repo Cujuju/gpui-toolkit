@@ -93,7 +93,7 @@ impl Render for Probe {
                 let Some(windows) = s.native.as_ref() else {
                     return Vec::new();
                 };
-                let t = s.appearance.palette.unwrap_or_else(|| theme(cx));
+                let t = s.appearance.palette.unwrap_or_else(|| theme(w, cx));
                 panels
                     .into_iter()
                     .filter(|panel| {

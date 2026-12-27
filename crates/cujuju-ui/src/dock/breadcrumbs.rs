@@ -163,9 +163,10 @@ impl DockBreadcrumbs {
         content: AnyElement,
         spoken: SharedString,
         tab_stop: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
-        let theme = theme(cx);
+        let theme = theme(window, cx);
         let selector = match &stop {
             Stop::Crumb(id) => format!("crumb-{id}"),
             // Panel ids follow "crumb-", so this cannot match one.
@@ -202,7 +203,7 @@ fn crumb(selector: String) -> Stateful<gpui::Div> {
 
 impl Render for DockBreadcrumbs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme(cx);
+        let theme = theme(window, cx);
         let (path, metrics) = {
             let dock = self.dock.read(cx);
             let partition = dock.state.partition();
@@ -258,6 +259,7 @@ impl Render for DockBreadcrumbs {
                         ELLIPSIS.into_any_element(),
                         spoken.into(),
                         stops_here,
+                        window,
                         cx,
                     )
                     .flex_none()
@@ -277,7 +279,7 @@ impl Render for DockBreadcrumbs {
                         None => label.clone().into_any_element(),
                     };
                     let dock = self.dock.read(cx);
-                    let (leaf, accent) = (dock.state.is_leaf(&id), dock.accent(&id, cx));
+                    let (leaf, accent) = (dock.state.is_leaf(&id), dock.accent(&id, window, cx));
                     if at == last {
                         crumb(format!("crumb-{id}"))
                             // A label's text is its value, not its name.
@@ -294,7 +296,7 @@ impl Render for DockBreadcrumbs {
                     } else {
                         let stop = Stop::Crumb(id.clone());
                         let stops_here = tab_stop.as_ref() == Some(&stop);
-                        self.button(stop, drawn, label, stops_here, cx)
+                        self.button(stop, drawn, label, stops_here, window, cx)
                             .when(leaf, |crumb| crumb.text_color(accent))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.dock.update(cx, |dock, cx| {

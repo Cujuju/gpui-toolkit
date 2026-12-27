@@ -863,8 +863,7 @@ fn send_touch(id: u64, phase: TouchPhase, position: Point<Pixels>, cx: &mut Visu
         id: TouchId(id),
         phase,
         position,
-        force: None,
-        predicted_position: None,
+        ..Default::default()
     });
     cx.run_until_parked();
 }

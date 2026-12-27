@@ -91,7 +91,7 @@ fn build(
         (layout, tiles, this.render_tile.clone())
     });
     // Headers report their boxes as they lay out, so the preview reads them before they reset.
-    let dock = dock_overlay(workspace, &layout, bounds, cx);
+    let dock = dock_overlay(workspace, &layout, bounds, window, cx);
     workspace.update(cx, |this, _| this.tab_targets.clear());
     let mut raised = Vec::new();
     let mut resting = Vec::new();
@@ -201,7 +201,7 @@ fn divider_element(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
-    let theme = theme(cx);
+    let theme = theme(window, cx);
     let row = divider.dir() == SplitDir::Row;
     let key = divider.key();
     let bottom = divider == Divider::Bottom;
@@ -324,6 +324,7 @@ fn dock_overlay(
     workspace: &Entity<TilingWorkspace>,
     layout: &TileLayout,
     bounds: Bounds<Pixels>,
+    window: &Window,
     cx: &App,
 ) -> Option<Div> {
     let this = workspace.read(cx);
@@ -332,7 +333,7 @@ fn dock_overlay(
     };
     this.dragged_id()?;
     let preview = this.dock_preview(&drag.id, drag.position, layout, cx)?;
-    let theme = theme(cx);
+    let theme = theme(window, cx);
     let labels: Vec<SharedString> = this
         .options
         .center_actions()
@@ -347,6 +348,7 @@ fn dock_overlay(
             preview.available.clone(),
             labels.join(" / ").into(),
             gpui::size(length(preview.rect.width), length(preview.rect.height)),
+            window,
             cx,
         ));
     let accepts = preview.available.contains(&preview.drop.zone);

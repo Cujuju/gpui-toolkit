@@ -29,10 +29,10 @@ impl PatternWorkshop {
                 list = list.child(title(category));
                 choices = row();
             }
-            choices = choices.child(edit(k.label(), k == b.kind, cx, move |s| s.choose(k)))
+            choices = choices.child(edit(k.label(), k == b.kind, w, cx, move |s| s.choose(k)))
         }
         stack()
-            .child(hint(SEARCH, cx))
+            .child(hint(SEARCH, w, cx))
             .child(slot(SEARCH, search))
             .child(list.child(choices).follow_focus(&self.catalog_scroll))
     }

@@ -193,6 +193,7 @@ Differences from the SolidJS packages:
 - Hosts supply today's date and store open sections themselves.
 - An open chip panel follows its trigger when the page scrolls or resizes. It closes once the trigger is out of view.
 - Holds, repeating steps, open panels and delete confirmations end when their control leaves the view or its section starts to close. A panel its owner keeps open is hidden for that time.
+- Holding Enter or Space starts a hold on a focused `HoldAction::target`. Releasing the key, moving focus or leaving the window cancels it. X11 does not mark key repeats, so there the root needs `track_held_space`, or a press after an unseen release is ignored once. Hover holds have no key.
 - A panel that its owner opens out of view does not take the focus.
 - When the owner removes the focused part of an open chip or list panel, the panel keeps the keyboard. The part gets it back if it returns before focus moves, once no newer panel or dialog is open.
 - A focused number field that is scrolled out of view still takes keys, as inputs do on the web. A picker without a visible trigger does not, since its list could not be seen.

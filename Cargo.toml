@@ -27,3 +27,10 @@ sha2 = "0.11"
 tempfile = "3"
 unicode-segmentation = "1"
 windows = "0.62"
+
+# GPUI #757 stops continuous Win32 redraws while a visible window is idle. Hosts need the same patch.
+[patch.crates-io]
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "b2d677057d67ae3c649e94a4115e660d85068bf9" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "b2d677057d67ae3c649e94a4115e660d85068bf9" }
+gpui_platform_apple = { git = "https://github.com/zed-industries/gpui", rev = "b2d677057d67ae3c649e94a4115e660d85068bf9" }
+gpui_renderer_d3d11 = { git = "https://github.com/zed-industries/gpui", rev = "b2d677057d67ae3c649e94a4115e660d85068bf9" }

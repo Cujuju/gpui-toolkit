@@ -14,7 +14,7 @@ use crate::{
     alert_dialog::{self, AlertDialog, AlertDialogOptions},
     hooks::FocusScrollExt,
     layer::{last_shown, overlay_probe},
-    theme::theme,
+    theme::{Theme, theme},
 };
 use gpui::{
     AnyElement, App, AsyncApp, Bounds, BoxShadow, Div, ElementId, Entity, FocusHandle, Global,
@@ -88,8 +88,8 @@ impl RowDrag {
 struct RowGhost(SharedString);
 
 impl gpui::Render for RowGhost {
-    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let palette = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let palette = theme(window, cx);
         div()
             .px(px(ROW_PADDING_X))
             .py(px(ROW_PADDING_Y))
@@ -627,15 +627,14 @@ fn icon_button(
     label: SharedString,
     hover: Rgba,
     disabled: bool,
-    cx: &App,
+    palette: Theme,
 ) -> Stateful<Div> {
-    let palette = theme(cx);
     div()
         .id(id)
         .debug_selector(move || id.into())
         .role(Role::Button)
         .aria_label(label)
-        .aria_disabled(disabled)
+        .report_disabled(disabled)
         .tooltip(hint(title.into()))
         .flex_none()
         .p(px(ICON_PADDING))
@@ -660,9 +659,10 @@ fn checkbox(
     focus: &FocusHandle,
     name: &SharedString,
     disabled: bool,
+    window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
-    let palette = theme(cx);
+    let palette = theme(window, cx);
     let Checkbox {
         checked, on_toggle, ..
     } = checkbox.clone();
@@ -672,7 +672,7 @@ fn checkbox(
         .role(Role::CheckBox)
         .aria_label(format!("Toggle {name}"))
         .aria_toggled(checked.into())
-        .aria_disabled(disabled)
+        .report_disabled(disabled)
         .flex_none()
         .size(px(CHECKBOX_SIZE))
         .flex()
@@ -727,9 +727,10 @@ impl Reorder {
         row: Stateful<Div>,
         state: &Entity<RowState>,
         name: SharedString,
+        window: &Window,
         cx: &App,
     ) -> Stateful<Div> {
-        let accent = theme(cx).accent;
+        let accent = theme(window, cx).accent;
         let index = self.index;
         let (over, list, target) = (self.list.clone(), self.list.clone(), self.list.clone());
         let (drop, keys) = (self.on_move.clone(), self);
@@ -768,7 +769,7 @@ impl Reorder {
 
 impl RenderOnce for EditableListRow {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let rtl = TextDirection::is_rtl(cx);
         let busy = self.busy;
         let key = ElementId::from((self.id.clone(), "row"));
@@ -797,7 +798,13 @@ impl RenderOnce for EditableListRow {
             }) as Action
         });
         let press = self.body_press(rename.as_ref());
-        let field = NameEdit::field(&edit, rename_label.clone(), SharedString::default(), cx);
+        let field = NameEdit::field(
+            &edit,
+            rename_label.clone(),
+            SharedString::default(),
+            window,
+            cx,
+        );
         let renaming = field.is_some();
 
         let name = match field {
@@ -812,7 +819,7 @@ impl RenderOnce for EditableListRow {
                     .debug_selector(|| "row-label".into())
                     .role(Role::Button)
                     .aria_label(self.name.clone())
-                    .aria_disabled(press.is_none())
+                    .report_disabled(press.is_none())
                     .track_focus(&edit.read(cx).home().clone().tab_stop(true))
                     .items_center()
                     .justify_between()
@@ -883,7 +890,7 @@ impl RenderOnce for EditableListRow {
                 label,
                 palette.text,
                 busy,
-                cx,
+                palette,
             )
             .when(!busy, |button| {
                 button
@@ -903,7 +910,7 @@ impl RenderOnce for EditableListRow {
                 label,
                 palette.red,
                 disabled,
-                cx,
+                palette,
             )
             // It keeps focus while the delete is pending.
             .track_focus(&focus)
@@ -937,7 +944,7 @@ impl RenderOnce for EditableListRow {
             .children(leading.map(|leading| div().flex().flex_none().items_center().child(leading)))
             .children((self.checkbox.as_ref()).map(|mark| {
                 let disabled = busy || mark.disabled;
-                checkbox(mark, &focus.checkbox, &self.name, disabled, cx)
+                checkbox(mark, &focus.checkbox, &self.name, disabled, window, cx)
             }))
             .child(name)
             .children(pencil)
@@ -968,7 +975,7 @@ impl RenderOnce for EditableListRow {
                         row.aria_description(info.clone()).tooltip(hint(info))
                     });
                 match self.reorder {
-                    Some(reorder) => reorder.attach(row, &state, self.name, cx),
+                    Some(reorder) => reorder.attach(row, &state, self.name, window, cx),
                     None => row,
                 }
             });

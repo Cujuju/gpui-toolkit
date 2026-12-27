@@ -1,8 +1,8 @@
 //! Shared accessibility helpers for GPUI 0.3.0 nodes.
 
 use gpui::{
-    A11ySubtreeBuilder, App, Entity, Render, StatefulInteractiveElement, Task, Window,
-    WindowHandle, WindowKind, WindowOptions,
+    App, Entity, Render, StatefulInteractiveElement, Task, Window, WindowHandle, WindowKind,
+    WindowOptions,
 };
 
 fn prepare_macos_window_options(options: &mut WindowOptions) -> bool {
@@ -36,33 +36,13 @@ pub fn open_window<V: 'static + Render>(
     })
 }
 
-fn apply_disabled(builder: &mut A11ySubtreeBuilder, disabled: bool) {
-    let node = builder.parent_node();
-    if disabled {
-        node.set_disabled();
-    }
-    #[cfg(test)]
-    test_probe::record(test_probe::ObservedNode {
-        role: node.role(),
-        label: node.label().map(str::to_owned),
-        disabled: node.is_disabled(),
-        children: node.children().len(),
-        toggled: node.toggled(),
-        value: node.value().map(str::to_owned),
-    });
-}
-
-/// Exposes the disabled state on an element's AccessKit node without adding synthetic children.
-///
-/// Uses [`StatefulInteractiveElement::a11y_synthetic_children`] to mutate the element's own
-/// parent node; do not combine with another `a11y_synthetic_children` callback on the same element.
+/// Reports the disabled state, and lets tests read the finished node. GPUI's debug tree omits it.
 pub(crate) trait A11yDisabledExt: StatefulInteractiveElement + Sized {
-    fn aria_disabled(self, disabled: bool) -> Self {
-        if disabled || cfg!(test) {
-            self.a11y_synthetic_children(move |builder| apply_disabled(builder, disabled))
-        } else {
-            self
-        }
+    fn report_disabled(self, disabled: bool) -> Self {
+        let element = self.aria_disabled(disabled);
+        #[cfg(test)]
+        let element = element.a11y_synthetic_children(test_probe::observe);
+        element
     }
 }
 
@@ -70,7 +50,7 @@ impl<T: StatefulInteractiveElement + Sized> A11yDisabledExt for T {}
 
 #[cfg(test)]
 pub(crate) mod test_probe {
-    use gpui::{Role, Toggled, VisualTestContext};
+    use gpui::{A11ySubtreeBuilder, Role, Toggled, VisualTestContext};
     use std::cell::RefCell;
 
     #[derive(Clone, Debug, Eq, PartialEq)]
@@ -87,7 +67,16 @@ pub(crate) mod test_probe {
         static NODES: RefCell<Vec<ObservedNode>> = const { RefCell::new(Vec::new()) };
     }
 
-    pub(crate) fn record(node: ObservedNode) {
+    pub(crate) fn observe(builder: &mut A11ySubtreeBuilder) {
+        let node = builder.parent_node();
+        let node = ObservedNode {
+            role: node.role(),
+            label: node.label().map(str::to_owned),
+            disabled: node.is_disabled(),
+            children: node.children().len(),
+            toggled: node.toggled(),
+            value: node.value().map(str::to_owned),
+        };
         NODES.with(|nodes| nodes.borrow_mut().push(node));
     }
 

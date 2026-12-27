@@ -35,6 +35,7 @@ impl Dock {
         id: &str,
         click: Click,
         lane: Lane,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let stop = self.tab_stop().as_deref() == Some(id);
@@ -43,7 +44,7 @@ impl Dock {
             .panels
             .get(id)
             .and_then(|entry| entry.look.tooltip.clone());
-        let accent = self.accent(id, cx);
+        let accent = self.accent(id, window, cx);
         let (clicked, pressed, keyed) = (id.to_owned(), id.to_owned(), id.to_owned());
         element
             .track_focus(&focus)

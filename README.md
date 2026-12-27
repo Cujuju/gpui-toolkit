@@ -70,6 +70,18 @@ holding Space pans a scrolling rail, and dialogs see Enter and Space released on
 draw above clipping parents, close from the front and return focus. Keep each state entity in
 your view. Render dialogs and context menus as children of the root view.
 
+[Themes](crates/cujuju-ui/src/theme.rs) are set for the app with `Theme::apply` or for one window
+with `Theme::apply_to`. Detached dock panels follow their dock's window. Native notice windows use
+the app's theme unless `appearance.palette` is set.
+
+Wrap a button in [`HoldAction::target`](crates/cujuju-ui/src/controls/hold_action.rs) so that the
+pointer, Enter and Space can hold it.
+
+### GPUI version
+
+The workspace patches GPUI to a revision newer than the 0.3.0 release. Cargo ignores the patches of
+a dependency, so an app must copy the `[patch.crates-io]` entries of [Cargo.toml](Cargo.toml).
+
 ### App updates
 
 [cujuju-updates](crates/cujuju-updates/src/lib.rs) has no UI and reads the same signed GitHub

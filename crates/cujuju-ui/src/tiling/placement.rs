@@ -298,7 +298,7 @@ pub(super) fn placement_layer(
     });
     let this = workspace.read(cx);
     let placing = this.placing.as_ref()?;
-    let theme = theme(cx);
+    let theme = theme(window, cx);
     let choice = placing.choice.clone();
     let title = format!("Place {}", placing.label);
     let caption = this.caption(choice.as_ref());

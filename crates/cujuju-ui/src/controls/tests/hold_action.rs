@@ -3,9 +3,9 @@ use crate::controls::{HoldAction, HoldShape, chip_flyout, hold_indicator};
 use cujuju_core::hold::{HoldConfig, HoldTrigger};
 use gpui::{Entity, point};
 
-const STEP: Duration = Duration::from_millis(100);
+pub(super) const STEP: Duration = Duration::from_millis(100);
 
-struct Hold {
+pub(super) struct Hold {
     action: Entity<HoldAction>,
     clicks: Log<&'static str>,
 }
@@ -17,19 +17,18 @@ fn target(hold: &Hold, _: &mut Window, cx: &mut Context<Harness<Hold>>) -> AnyEl
     div()
         .id("target")
         .debug_selector(|| "target".into())
-        .relative()
         .size(px(100.))
         .on_click(move |_, _, cx| {
             if !action.update(cx, |action, _| action.take_suppressed_click()) {
                 clicks.push("click");
             }
         })
-        .child(HoldAction::sensor(&hold.action))
+        .map(|target| HoldAction::target(&hold.action, target))
         .children(shape.map(|shape| hold_indicator(progress, gpui::white()).shape(shape)))
         .into_any_element()
 }
 
-fn hold(
+pub(super) fn hold(
     cx: &mut TestAppContext,
     config: HoldConfig,
 ) -> (
@@ -67,7 +66,7 @@ fn hold(
     (log, action, cx)
 }
 
-fn staged() -> HoldConfig {
+pub(super) fn staged() -> HoldConfig {
     HoldConfig {
         stages: vec![STEP * 2],
         ..HoldConfig::new(STEP * 4)
@@ -203,8 +202,7 @@ fn a_second_pointer_neither_restarts_nor_ends_a_hold(cx: &mut TestAppContext) {
             id: TouchId(2),
             phase,
             position: at,
-            force: None,
-            predicted_position: None,
+            ..Default::default()
         });
     }
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
@@ -245,8 +243,8 @@ fn a_key_press_does_not_hide_where_the_mouse_was_released(cx: &mut TestAppContex
     cx.simulate_keystrokes("a");
     cx.simulate_mouse_up(at, LEFT, Modifiers::none());
     frame(cx, STEP * 5);
-    // GPUI itself makes no click of such a release.
-    assert_eq!(log.take(), ["cancel"]);
+    // An early release is a click, as without the key.
+    assert_eq!(log.take(), ["cancel", "click"]);
 }
 
 #[gpui::test]

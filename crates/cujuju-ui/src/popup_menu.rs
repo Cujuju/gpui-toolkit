@@ -174,8 +174,8 @@ impl PopupMenu {
 }
 
 impl Render for PopupMenu {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme(window, cx);
         let rows = self.items.iter().enumerate().map(|(index, item)| {
             let enabled = item.disabled.is_none();
             let mark = match (item.checked, &item.icon) {
@@ -192,7 +192,7 @@ impl Render for PopupMenu {
                     None => item.label.clone(),
                 })
                 .when_some(item.checked, |row, on| row.aria_toggled(on.into()))
-                .aria_disabled(!enabled)
+                .report_disabled(!enabled)
                 .flex()
                 .items_center()
                 .gap_2()

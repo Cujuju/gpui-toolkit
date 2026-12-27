@@ -85,9 +85,10 @@ pub fn dock_zone_guides(
     available: Vec<DropZone>,
     center_label: SharedString,
     tile: Size<Pixels>,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
-    let theme = theme(cx);
+    let theme = theme(window, cx);
     let blocked = active.is_some_and(|zone| !available.contains(&zone));
     let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
         for zone in DropZone::ALL {

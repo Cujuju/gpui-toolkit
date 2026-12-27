@@ -405,6 +405,7 @@ impl NameEdit {
         state: &Entity<Self>,
         label: SharedString,
         placeholder: SharedString,
+        window: &Window,
         cx: &mut App,
     ) -> Option<Stateful<Div>> {
         let input = state.read(cx).field.as_ref()?.input.clone();
@@ -412,7 +413,7 @@ impl NameEdit {
             input.set_aria_label(label, cx);
             input.set_placeholder(placeholder, cx);
         });
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let (keys, focus) = (state.clone(), input.focus_handle(cx));
         Some(
             div()

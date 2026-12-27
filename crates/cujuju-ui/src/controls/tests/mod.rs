@@ -7,6 +7,7 @@ mod editable;
 mod focus;
 mod hidden;
 mod hold_action;
+mod hold_keys;
 mod number;
 mod options;
 mod pickers;
@@ -76,8 +77,7 @@ pub(super) fn touch(cx: &mut VisualTestContext, phase: TouchPhase, position: Poi
         id: TouchId(1),
         phase,
         position,
-        force: None,
-        predicted_position: None,
+        ..Default::default()
     });
     cx.run_until_parked();
 }

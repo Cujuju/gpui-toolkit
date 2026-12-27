@@ -33,8 +33,8 @@ pub(super) fn reading_pad<E: Styled>(element: E, start: Pixels, end: Pixels, cx:
 struct Hint(SharedString);
 
 impl Render for Hint {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme(window, cx);
         div()
             .debug_selector(|| "dock-hint".into())
             .px_2()
@@ -106,9 +106,9 @@ impl Dock {
         Some(div().flex().flex_none().child(content).into_any_element())
     }
 
-    pub(super) fn count(&self, id: &str, cx: &App) -> Option<AnyElement> {
+    pub(super) fn count(&self, id: &str, window: &Window, cx: &App) -> Option<AnyElement> {
         let count = self.panels.get(id)?.look.count.clone()?;
-        let (theme, metrics) = (theme(cx), self.metrics());
+        let (theme, metrics) = (theme(window, cx), self.metrics());
         Some(
             div()
                 .flex_none()
@@ -123,9 +123,9 @@ impl Dock {
         )
     }
 
-    pub(super) fn badge(&self, id: &str, cx: &App) -> Option<AnyElement> {
+    pub(super) fn badge(&self, id: &str, window: &Window, cx: &App) -> Option<AnyElement> {
         let badge = self.panels.get(id)?.look.badge?;
-        let color = badge.color(theme(cx), self.accent(id, cx));
+        let color = badge.color(theme(window, cx), self.accent(id, window, cx));
         let selector = format!("badge-{id}");
         Some(
             div()
@@ -160,7 +160,7 @@ impl Dock {
         self.icon(id, window, cx)
             .into_iter()
             .chain([title])
-            .chain(self.count(id, cx))
+            .chain(self.count(id, window, cx))
             .collect()
     }
 
@@ -207,7 +207,7 @@ impl Dock {
             .gap(metrics.tiny_gap)
             .children(actions)
             .when(pinnable, |tail| {
-                let pin = self.control(Control::Pin, id, bar, cx);
+                let pin = self.control(Control::Pin, id, bar, window, cx);
                 // Unpinned pins stay out of the way until the bar is hovered.
                 let pin = pin.when(!pinned, |pin| {
                     pin.opacity(0.)
@@ -222,7 +222,7 @@ impl Dock {
                 )))
             })
             .when(detachable, |tail| {
-                let button = self.control(Control::Detach, id, bar, cx);
+                let button = self.control(Control::Detach, id, bar, window, cx);
                 let id = id.to_owned();
                 tail.child(button.on_click(cx.listener(move |this, _, window, cx| {
                     if this.is_detached(&id) {
@@ -233,7 +233,7 @@ impl Dock {
                 })))
             })
             .when(closes, |tail| {
-                let close = self.control(Control::Close, id, bar, cx);
+                let close = self.control(Control::Close, id, bar, window, cx);
                 let id = id.to_owned();
                 tail.child(
                     close.on_click(cx.listener(move |this, _, window, cx| match bar {
@@ -267,10 +267,11 @@ impl Dock {
         control: Control,
         id: &str,
         bar: Bar,
+        window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let (theme, metrics) = (theme(cx), self.metrics());
-        let accent = self.accent(id, cx);
+        let (theme, metrics) = (theme(window, cx), self.metrics());
+        let accent = self.accent(id, window, cx);
         let (kind, size) = match control {
             Control::Pin => ("pin", metrics.pin),
             Control::Detach => ("detach", metrics.icon),
@@ -307,8 +308,8 @@ impl Dock {
     }
 
     /// A panel's content box, or a note while the content is in its own window.
-    pub(super) fn content(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
-        let (theme, metrics) = (theme(cx), self.metrics());
+    pub(super) fn content(&self, id: &str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let (theme, metrics) = (theme(window, cx), self.metrics());
         let Some(entry) = self.panels.get(id) else {
             return div().into_any_element();
         };

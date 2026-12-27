@@ -9,7 +9,7 @@ impl PatternBuilder {
         cx: &App,
     ) -> impl IntoElement + use<> {
         let size = w.viewport_size();
-        let t = theme(cx);
+        let t = theme(w, cx);
         let focus = view.focus_handle(cx);
         let content = div()
             .id("pattern-dialog")

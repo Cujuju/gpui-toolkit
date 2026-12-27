@@ -98,7 +98,7 @@ impl Foundation {
 
 impl Render for Foundation {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+        let t = theme(w, cx);
         let shortcut = Hotkey::new("ctrl+k");
         let label = move |s| div().text_xs().text_color(t.muted).child(s);
         let card = move || {

@@ -51,8 +51,8 @@ impl PatternBuilder {
         });
         self.terms[i].update(cx, |input, cx| input.set_text("", w, cx));
     }
-    pub(super) fn lists(&self, cx: &mut Context<Self>) -> Div {
-        let t = theme(cx);
+    pub(super) fn lists(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t = theme(window, cx);
         let Some(spec) = self.value.spec.as_ref() else {
             return stack();
         };
@@ -96,7 +96,9 @@ impl PatternBuilder {
                     w.prevent_default();
                     cx.stop_propagation()
                 }));
-            panel = panel.child(chips.child(hint(HEADINGS[i], cx))).child(field);
+            panel = panel
+                .child(chips.child(hint(HEADINGS[i], window, cx)))
+                .child(field);
         }
         panel = panel
             .child(
@@ -123,6 +125,7 @@ impl PatternBuilder {
             )
             .child(hint(
                 "Enter or comma adds. * matches any run of letters or digits, ? matches one.",
+                window,
                 cx,
             ));
         if let Ok(pattern) = build_pattern(spec) {

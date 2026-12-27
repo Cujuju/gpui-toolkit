@@ -125,7 +125,7 @@ impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| SliderState::new(cx));
         let focus = self.focus.unwrap_or_else(|| state.read(cx).focus.clone());
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let (min, max) = (*self.range.start(), *self.range.end());
         let place = move |value: f32| ((value - min) / (max - min).max(f32::EPSILON)).clamp(0., 1.);
         let fraction = place(self.value);

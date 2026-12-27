@@ -77,8 +77,8 @@ impl EventLog {
 }
 
 impl Render for EventLog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         div()
             .flex_none()
             .rounded_md()

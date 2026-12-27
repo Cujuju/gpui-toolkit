@@ -216,14 +216,14 @@ impl Focusable for TextInput {
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme(window, cx);
         div()
             .id(("input", cx.entity_id()))
             .track_focus(&self.focus.clone().tab_stop(!self.disabled))
             .key_context(INPUT_CONTEXT)
             .role(Role::TextInput)
-            .aria_disabled(self.disabled)
+            .report_disabled(self.disabled)
             .when_some(self.label.clone(), |field, label| field.aria_label(label))
             .when(self.rows > 1, |field| {
                 field.on_key_down(cx.listener(Self::line_key))

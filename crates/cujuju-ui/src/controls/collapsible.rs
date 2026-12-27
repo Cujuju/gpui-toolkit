@@ -243,7 +243,7 @@ fn leave_region(
 
 impl RenderOnce for Collapsible {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let rtl = TextDirection::is_rtl(cx);
         let key = |part: &'static str| ElementId::from((self.id.clone(), part));
         let (default_open, force_open) = (self.default_open, self.force_open);

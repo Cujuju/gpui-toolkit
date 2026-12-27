@@ -193,8 +193,8 @@ impl Playground {
 }
 
 impl Render for Playground {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let nav = PAGES.iter().map(|page| {
             let current = self.page.id == page.id;
             div()
@@ -342,8 +342,8 @@ fn page_switch_remounts_and_appearance_refreshes_live_views(cx: &mut gpui::TestA
         let p = cx.debug_bounds(id).unwrap().center();
         cx.simulate_click(p, gpui::Modifiers::none());
         cx.run_until_parked();
-        shell.read_with(cx, |s, cx| {
-            assert_eq!(theme(cx), expected);
+        assert_eq!(cx.update(|window, cx| theme(window, cx)), expected);
+        shell.read_with(cx, |s, _| {
             if id == "Light" {
                 assert_eq!(first, s.view.entity_id());
             }

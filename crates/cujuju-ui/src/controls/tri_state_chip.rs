@@ -185,10 +185,10 @@ impl InteractiveElement for TriStateChip {
 }
 
 impl RenderOnce for TriStateChip {
-    fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // Applied last, so the owner's styles win over the chip's own.
         let overrides = std::mem::take(self.base.style());
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let rtl = TextDirection::is_rtl(cx);
         let selected = self.state != TriState::Unselected;
         let excluded = self.state == TriState::Excluded;
@@ -341,7 +341,7 @@ impl RenderOnce for TriStateChip {
             .role(Role::Button)
             .aria_label(name)
             .aria_toggled(selected.into())
-            .aria_disabled(self.disabled)
+            .report_disabled(self.disabled)
             .when(selected, |chip| chip.bg(color.opacity(TINT)))
             .children(decoration)
             .children(self.overlay)

@@ -911,7 +911,7 @@ fn row_base(
         .gap_2()
         .px(px(ROW_PADDING_X))
         .py(px(ROW_PADDING_Y))
-        .aria_disabled(disabled)
+        .report_disabled(disabled)
         .map(|row| {
             if disabled {
                 row.opacity(DISABLED_OPACITY)
@@ -990,11 +990,11 @@ fn icon_slot(icon: AnyElement) -> impl IntoElement {
 }
 
 impl ContextMenu {
-    fn palette(&self, cx: &App) -> GlassMenuPalette {
+    fn palette(&self, window: &Window, cx: &App) -> GlassMenuPalette {
         if self.options.solid {
-            host_palette(cx)
+            host_palette(window, cx)
         } else {
-            menu_palette(cx)
+            menu_palette(window, cx)
         }
     }
 
@@ -1005,7 +1005,7 @@ impl ContextMenu {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let palette = self.palette(cx);
+        let palette = self.palette(window, cx);
         let this = cx.entity();
         let entry = self.levels[level].entries[row].clone();
         let open = self.levels[level].hover.active() == Some(row);
@@ -1018,7 +1018,7 @@ impl ContextMenu {
                 .bg(palette.border)
                 .into_any_element(),
             MenuEntry::Item(item) => {
-                let danger = readable(theme(cx).red, palette.chrome_bg);
+                let danger = readable(theme(window, cx).red, palette.chrome_bg);
                 let icon = item.icon.as_ref().and_then(|icon| icon(window, cx));
                 let checked = item.checked.as_ref().map(|checked| checked(cx));
                 let focus = self.stop(level, (row, 0), cx);
@@ -1228,7 +1228,7 @@ impl ContextMenu {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let palette = self.palette(cx);
+        let palette = self.palette(window, cx);
         let bounds = floating_bounds(window, cx);
         let rows = self.levels[index].shown(cx);
         self.levels[index].triggers.clear();
@@ -1328,8 +1328,8 @@ impl ContextMenu {
 struct Reason(SharedString);
 
 impl Render for Reason {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme(window, cx);
         div()
             .debug_selector(|| "menu-reason".into())
             .px_2()

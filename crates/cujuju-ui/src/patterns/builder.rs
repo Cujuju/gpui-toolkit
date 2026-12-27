@@ -193,7 +193,7 @@ impl PatternBuilder {
         }
     }
     fn test(&self, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        let t = theme(cx);
+        let t = theme(w, cx);
         if !self.testing {
             return row().child(button("Test it", "Test it", NO_STATE, true, t).on_click(
                 cx.listener(|s, _, w, cx| {
@@ -204,7 +204,7 @@ impl PatternBuilder {
             ));
         }
         let mut panel = stack()
-            .child(hint("Try it", cx))
+            .child(hint("Try it", w, cx))
             .child(fields::slot("Try it", self.sample.clone()));
         let sample = self.sample.read(cx).text();
         if !sample.is_empty() {
@@ -242,7 +242,7 @@ impl Render for PatternBuilder {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.layer.place_in_tree(None, w, cx);
         let mode = self.mode();
-        let t = theme(cx);
+        let t = theme(w, cx);
         let methods = row().children(METHODS.map(|m| {
             let label = match m {
                 Keywords => "Keywords",
@@ -259,8 +259,8 @@ impl Render for PatternBuilder {
         panel = match mode {
             Keywords => panel
                 .child(fields::slot("keywords-input", self.keywords.clone()))
-                .child(hint("Comma-separated whole words, any case.", cx)),
-            Lists => panel.child(self.lists(cx)),
+                .child(hint("Comma-separated whole words, any case.", w, cx)),
+            Lists => panel.child(self.lists(w, cx)),
             _ => {
                 let regex = self
                     .prepared
@@ -272,7 +272,7 @@ impl Render for PatternBuilder {
                         .workshop
                         .as_ref()
                         .filter(|s| s.filter != Filter::Off),
-                    |p, s| p.child(hint(format!("Additional filter · {:?}", s.filter), cx)),
+                    |p, s| p.child(hint(format!("Additional filter · {:?}", s.filter), w, cx)),
                 )
             }
         };

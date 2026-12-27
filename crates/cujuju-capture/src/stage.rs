@@ -1,7 +1,7 @@
 use crate::{Error, Result, renderer};
 use gpui::{
-    AnyWindowHandle, App, Entity, HeadlessAppContext, Pixels, Render, Size, Window, WindowHandle,
-    size,
+    AnyWindowHandle, App, BgraImage, Entity, HeadlessAppContext, Pixels, Render, Size, Window,
+    WindowHandle, size,
 };
 use image::RgbaImage;
 use std::{sync::Arc, time::Duration};
@@ -113,7 +113,7 @@ impl Stage {
     /// Draws the window at `height`, whatever size the last frame had.
     pub(crate) fn screenshot(&mut self, height: Pixels) -> Result<RgbaImage> {
         let window = self.window()?;
-        let image = self.cx.capture_screenshot(window)?;
+        let image = rgba(self.cx.capture_screenshot(window)?)?;
         let expected = (
             f32::from(self.viewport.width).ceil() as u32,
             f32::from(height).ceil() as u32,
@@ -124,4 +124,15 @@ impl Stage {
         }
         Ok(image)
     }
+}
+
+/// PNG files store red first. GPUI captures store blue first.
+fn rgba(image: BgraImage) -> Result<RgbaImage> {
+    let size = image.size();
+    let (width, height) = (size.width.0.try_into()?, size.height.0.try_into()?);
+    let mut pixels = image.into_bytes();
+    for [blue, _, red, _] in pixels.as_chunks_mut().0 {
+        std::mem::swap(blue, red);
+    }
+    RgbaImage::from_raw(width, height, pixels).ok_or_else(|| "the image has no valid size".into())
 }

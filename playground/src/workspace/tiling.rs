@@ -94,9 +94,9 @@ impl TilingDemo {
         };
         let demo = cx.weak_entity();
         let workspace = cx.new(|cx| {
-            let render = move |context: &TileContext, _: &mut Window, cx: &mut App| {
+            let render = move |context: &TileContext, window: &mut Window, cx: &mut App| {
                 let icons = demo.read_with(cx, |demo, _| demo.icons).unwrap_or(false);
-                tile(context, icons, cx)
+                tile(context, icons, window, cx)
             };
             TilingWorkspace::new(Some(initial()), options, render, window, cx)
         });
@@ -139,8 +139,8 @@ impl TilingDemo {
         cx.notify();
     }
 
-    fn controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let options = self.workspace.read(cx).options();
         let (gap, grows) = (options.gap_px, options.grow_height);
         let reflow = options.placement == PlacementMode::Reflow;
@@ -227,7 +227,7 @@ impl TilingDemo {
 
     /// The divider readout on its own, for hosts that draw their own chrome.
     fn readout(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let t = theme(cx);
+        let t = theme(window, cx);
         let tiles = ["tile-1", "tile-2", "tile-3"].map(TileNode::tile);
         let row = TileNode::row([self.share, 1., 1.], tiles);
         let layout = compute_tile_layout(Some(&row), READOUT_BOX, &TileLayoutOptions::default());
@@ -271,8 +271,8 @@ impl TilingDemo {
     }
 
     /// The zone map on its own. Hover it to light a zone.
-    fn guides(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let t = theme(cx);
+    fn guides(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = theme(window, cx);
         let above = DropZone::Side(DockSide::Top);
         let available = DropZone::ALL
             .into_iter()
@@ -328,14 +328,15 @@ impl TilingDemo {
                         available,
                         "Swap / Tab".into(),
                         size(px(width), px(height)),
+                        window,
                         cx,
                     )),
             )
     }
 }
 
-fn tile(context: &TileContext, icons: bool, cx: &mut App) -> AnyElement {
-    let t = theme(cx);
+fn tile(context: &TileContext, icons: bool, window: &Window, cx: &mut App) -> AnyElement {
+    let t = theme(window, cx);
     let tint = color(&context.id);
     let grip = context.clone();
     let folded = context.collapsed.is_some();
@@ -430,7 +431,7 @@ fn tile(context: &TileContext, icons: bool, cx: &mut App) -> AnyElement {
 
 impl Render for TilingDemo {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+        let t = theme(window, cx);
         let push = self.workspace.read(cx).options().vertical_resize == VerticalResize::Push;
         let grows = self.workspace.read(cx).options().grow_height;
         div()
@@ -438,7 +439,7 @@ impl Render for TilingDemo {
             .flex_none()
             .flex_col()
             .gap_3()
-            .child(self.controls(cx))
+            .child(self.controls(window, cx))
             .child(div().text_xs().text_color(t.muted).child(
                 "Drag a header to dock, swap or tab. Drag a gap to resize, and double-click it to \
                  equalize. Add tile, then Tab and Enter place it from the keyboard.",
@@ -461,7 +462,7 @@ impl Render for TilingDemo {
                     .flex_wrap()
                     .gap_8()
                     .child(self.readout(window, cx))
-                    .child(self.guides(cx)),
+                    .child(self.guides(window, cx)),
             )
     }
 }

@@ -21,15 +21,17 @@ use cujuju_core::number::{
 };
 use gpui::{
     AccessibleAction, AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
-    FocusHandle, Focusable, FontFeatures, FontWeight, HitboxBehavior, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, ScrollEvent,
-    SharedString, Subscription, Task, TouchDragEvent, TouchPhase, Window, black, canvas, div,
-    prelude::*, px,
+    FocusHandle, Focusable, FontFeatureTag, FontFeatures, FontWeight, HitboxBehavior, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role,
+    ScrollEvent, SharedString, Subscription, Task, TouchDragEvent, TouchPhase, Window, black,
+    canvas, div, prelude::*, px,
 };
-use std::{rc::Rc, sync::Arc, time::Duration};
+use std::{rc::Rc, time::Duration};
 
 const REPEAT_DELAY: Duration = Duration::from_millis(400);
 const REPEAT_INTERVAL: Duration = Duration::from_millis(60);
+/// Digits of equal width, so the value does not shift as it changes.
+const TABULAR_FIGURES: FontFeatureTag = FontFeatureTag::expect_valid(*b"tnum");
 const DISABLED_OPACITY: f32 = 0.3;
 const OPEN_ANCHOR_OPACITY: f32 = 0.45;
 const BORDER: f32 = 1.;
@@ -1044,8 +1046,8 @@ impl NumberPicker {
         px(self.height.unwrap_or(self.size.metrics().height))
     }
 
-    fn cell(&self, seat: Seat, cx: &App) -> Div {
-        let palette = theme(cx);
+    fn cell(&self, seat: Seat, window: &Window, cx: &App) -> Div {
+        let palette = theme(window, cx);
         let font_size = self.font_size.unwrap_or(self.size.metrics().font_size);
         div()
             .flex()
@@ -1059,7 +1061,7 @@ impl NumberPicker {
             .text_color(palette.text)
             .text_size(px(font_size))
             .font_weight(FontWeight::BOLD)
-            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+            .font_features(FontFeatures::new([(TABULAR_FIGURES, 1)]))
             .whitespace_nowrap()
             .map(|cell| seat.shape(cell))
     }
@@ -1073,14 +1075,15 @@ impl NumberPicker {
         state: &Entity<NumberState>,
         seat: Seat,
         collapsed: bool,
+        window: &Window,
         cx: &App,
     ) -> AnyElement {
         let this = state.read(cx);
         let (value, spec) = (this.current(), self.props.spec);
         let (disabled, editable) = (self.props.disabled, self.props.editable);
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let cell = self
-            .cell(seat, cx)
+            .cell(seat, window, cx)
             .map(|cell| {
                 // A collapsed value hugs its digits, so it is never cut off.
                 if collapsed {
@@ -1097,7 +1100,7 @@ impl NumberPicker {
             .aria_min_numeric_value(spec.min)
             .aria_max_numeric_value(spec.max)
             .aria_value(self.text(value))
-            .aria_disabled(disabled);
+            .report_disabled(disabled);
         if this.editing && editable && !disabled && !collapsed {
             let (keys, home, end) = (state.clone(), state.clone(), state.clone());
             let focus = this.input.focus_handle(cx);
@@ -1218,15 +1221,16 @@ impl NumberPicker {
         seat: Seat,
         hold: Option<(Entity<NumberState>, StepDirection)>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let width = width
             .or(self.button_width)
             .unwrap_or(self.size.metrics().button_width);
         let shade = |opacity| palette.surface_2.blend(palette.text.opacity(opacity));
         let button = self
-            .cell(seat, cx)
+            .cell(seat, window, cx)
             .relative()
             .map(|button| {
                 if seat.vertical {
@@ -1239,7 +1243,7 @@ impl NumberPicker {
             .debug_selector(move || format!("number-{key}"))
             .role(Role::Button)
             .aria_label(label)
-            .aria_disabled(disabled)
+            .report_disabled(disabled)
             .child(icon);
         if disabled {
             // Only the symbol fades. A fading background would show what is behind a pop-out.
@@ -1267,7 +1271,7 @@ impl NumberPicker {
             .into_any_element()
     }
 
-    fn items(&self, state: &Entity<NumberState>, rtl: bool, cx: &App) -> Div {
+    fn items(&self, state: &Entity<NumberState>, rtl: bool, window: &Window, cx: &App) -> Div {
         let value = state.read(cx).current();
         let disabled = self.props.disabled;
         let vertical = self.layout.is_vertical();
@@ -1304,7 +1308,7 @@ impl NumberPicker {
             };
             let state = state.clone();
             match item {
-                Item::Part(Part::Value) => self.value_cell(&state, seat, false, cx),
+                Item::Part(Part::Value) => self.value_cell(&state, seat, false, window, cx),
                 Item::Part(Part::Step(direction)) => {
                     let (index, key) = match direction {
                         StepDirection::Down => (0, "dec"),
@@ -1322,6 +1326,7 @@ impl NumberPicker {
                         move |event, window, cx| {
                             NumberState::click_step(&state, direction, event, window, cx);
                         },
+                        window,
                         cx,
                     )
                 }
@@ -1342,6 +1347,7 @@ impl NumberPicker {
                             let state = state.clone();
                             on_select(&SegmentApi { value, state }, window, cx);
                         },
+                        window,
                         cx,
                     )
                 }
@@ -1458,7 +1464,7 @@ fn hold_listener(state: Entity<NumberState>, direction: StepDirection) -> impl I
 
 impl RenderOnce for NumberPicker {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let rtl = TextDirection::is_rtl(cx);
         self.props.controlled_open = self.open.is_some();
         let key = ElementId::from((self.id.clone(), "number"));
@@ -1534,12 +1540,12 @@ impl RenderOnce for NumberPicker {
         };
 
         let row = if !collapsible {
-            self.items(&state, rtl, cx).into_any_element()
+            self.items(&state, rtl, window, cx).into_any_element()
         } else if open {
             // This keeps the row's layout. The live control is in the pop-out, so it has no role.
             let commit = state.clone();
             let placeholder = self
-                .cell(Seat::ALONE, cx)
+                .cell(Seat::ALONE, window, cx)
                 .min_w(self.min_value_width())
                 .px(px(self.size.metrics().padding_x))
                 .opacity(OPEN_ANCHOR_OPACITY)
@@ -1556,14 +1562,14 @@ impl RenderOnce for NumberPicker {
                 .child(self.text(value));
             popover_anchor(&popover, placeholder).into_any_element()
         } else {
-            let cell = self.value_cell(&state, Seat::ALONE, true, cx);
+            let cell = self.value_cell(&state, Seat::ALONE, true, window, cx);
             popover_anchor(&popover, cell).into_any_element()
         };
         let panel = (collapsible && open).then(|| {
             let shadow = BoxShadow::new(px(0.), px(SHADOW_OFFSET), black().opacity(SHADOW_OPACITY))
                 .blur_radius(px(SHADOW_BLUR));
             let surface = self
-                .items(&state, rtl, cx)
+                .items(&state, rtl, window, cx)
                 .rounded_full()
                 .bg(palette.surface_2)
                 .shadow(vec![shadow])

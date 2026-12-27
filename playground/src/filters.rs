@@ -31,8 +31,8 @@ impl Playground {
 }
 
 impl Render for Playground {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let chips = FILTERS.map(|name| {
             tri_state_chip(
                 name,
