@@ -66,11 +66,7 @@ fn a_fractional_slider_step_stays_exact(cx: &mut TestAppContext) {
     for step in 1..=10 {
         cx.simulate_keystrokes("right");
         let expected = step as f32 / 10.;
-        assert!(
-            (*value.borrow() - expected).abs() < 1e-5,
-            "{} at {step}",
-            value.borrow()
-        );
+        assert_eq!(*value.borrow(), expected, "at step {step}");
     }
 }
 
