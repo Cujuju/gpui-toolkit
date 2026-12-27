@@ -766,3 +766,34 @@ fn menu_rounds_after_placement_when_requested(cx: &mut TestAppContext) {
     open_at(&menu, 100.25, 120.5, edit(&log).round_offset(), cx);
     assert_eq!(cx.bounds("menu-level-0").origin, at(100., 121.));
 }
+
+#[gpui::test]
+fn menu_keydown_cancels_a_pointer_confirmation(cx: &mut TestAppContext) {
+    let (menu, _, cx) = page(cx);
+    let log = Log::default();
+    let duration = Duration::from_millis(400);
+    let options = ContextMenuOptions::new([item(&log, "Clear").hold_to_confirm(duration).into()])
+        .cancel_pointer_on_keydown();
+    open_at(&menu, 100., 100., options, cx);
+    let at = cx.bounds("menu-Clear").center();
+    let left = gpui::MouseButton::Left;
+    let advance = |cx: &mut VisualTestContext, elapsed| {
+        cx.executor().advance_clock(elapsed);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    };
+    cx.simulate_mouse_down(at, left, Modifiers::none());
+    let almost = duration - Duration::from_millis(1);
+    advance(cx, almost);
+    cx.press("f6");
+    advance(cx, duration);
+    cx.simulate_mouse_up(at, left, Modifiers::none());
+    assert!(is_open(&menu, cx));
+    assert!(taken(&log).is_empty());
+    cx.simulate_mouse_down(at, left, Modifiers::none());
+    advance(cx, almost);
+    assert!(taken(&log).is_empty());
+    advance(cx, duration - almost);
+    cx.simulate_mouse_up(at, left, Modifiers::none());
+    assert_eq!(taken(&log), ["Clear"]);
+}

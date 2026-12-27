@@ -56,7 +56,10 @@ a GPUI `StyleRefinement` with your fill, border and text colors. Unset fields re
 control defaults. See the [pickers and segments](playground/src/controls.rs) and
 [menus, sliders, dialogs and tooltips](playground/src/surfaces.rs). Pass trigger bounds
 in window coordinates to `ContextMenu::open_anchored`. Use `MenuItem::hold_to_confirm`
-to require a continuous pointer, Enter or Space press.
+to require a continuous pointer, Enter or Space press. Opt into
+`.cancel_pointer_on_keydown()` on `HoldAction` or `ContextMenuOptions` to cancel
+a pending pointer confirmation when a key is pressed in that window. Keyboard holds
+continue normally. Check `take_suppressed_click()` in a custom target’s click handler.
 
 Use `.match_trigger_width()` for a select panel at least as wide as its anchor.
 Use `.anchor_insets(edges)` to exclude trigger borders from panel width and placement.

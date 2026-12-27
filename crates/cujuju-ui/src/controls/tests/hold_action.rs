@@ -36,6 +36,18 @@ pub(super) fn hold(
     Entity<HoldAction>,
     &mut VisualTestContext,
 ) {
+    configured_hold(cx, config, |hold| hold)
+}
+
+pub(super) fn configured_hold(
+    cx: &mut TestAppContext,
+    config: HoldConfig,
+    configure: fn(HoldAction) -> HoldAction,
+) -> (
+    Log<&'static str>,
+    Entity<HoldAction>,
+    &mut VisualTestContext,
+) {
     let log = Log::default();
     let events = log.clone();
     let window = cx.add_window(move |window, cx| {
@@ -45,7 +57,7 @@ pub(super) fn hold(
         };
         let (complete, stage, cancel) = (on("complete"), on("stage"), on("cancel"));
         let action = cx.new(|cx| {
-            HoldAction::new(config, window, cx, move |_, _| complete())
+            configure(HoldAction::new(config, window, cx, move |_, _| complete()))
                 .on_stage(move |_, _, _| stage())
                 .on_cancel(move |_, _| cancel())
         });
