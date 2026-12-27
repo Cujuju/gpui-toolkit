@@ -109,6 +109,7 @@ pub struct TextInput {
     selecting: bool,
     plain: bool,
     disabled: bool,
+    tab_stop: bool,
     placeholder: SharedString,
     label: Option<SharedString>,
 }
@@ -126,6 +127,7 @@ impl TextInput {
             plain: false,
             style: TextInputStyle::default(),
             disabled: false,
+            tab_stop: true,
             placeholder: SharedString::default(),
             label: None,
         }
@@ -151,10 +153,17 @@ impl TextInput {
         self
     }
 
+    /// Set the traversal position, including where Tab continues after direct focus.
+    #[must_use]
+    pub fn tab_index(mut self, index: isize) -> Self {
+        self.focus = self.focus.tab_index(index);
+        self
+    }
+
     /// Keep direct focus and editing available when skipping this field during Tab traversal.
     #[must_use]
     pub fn tab_stop(mut self, enabled: bool) -> Self {
-        self.focus = self.focus.tab_stop(enabled);
+        self.tab_stop = enabled;
         self
     }
 
@@ -266,11 +275,7 @@ impl Render for TextInput {
         let palette = theme(window, cx);
         div()
             .id(("input", cx.entity_id()))
-            .track_focus(&if self.disabled {
-                self.focus.clone().tab_stop(false)
-            } else {
-                self.focus.clone()
-            })
+            .track_focus(&self.focus.clone().tab_stop(self.tab_stop && !self.disabled))
             .key_context(INPUT_CONTEXT)
             .role(if self.rows > 1 {
                 Role::MultilineTextInput

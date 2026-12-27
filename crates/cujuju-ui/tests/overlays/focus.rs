@@ -353,7 +353,11 @@ fn tab_skips_directly_focusable_editors(cx: &mut TestAppContext) {
         |_, cx| {
             (
                 cx.focus_handle().tab_stop(true),
-                cx.new(|cx| TextInput::multiline("", 2, cx).tab_stop(false)),
+                cx.new(|cx| {
+                    TextInput::multiline("", 2, cx)
+                        .tab_index(-1)
+                        .tab_stop(false)
+                }),
                 cx.focus_handle().tab_stop(true),
             )
         },
@@ -375,4 +379,6 @@ fn tab_skips_directly_focusable_editors(cx: &mut TestAppContext) {
         field
     });
     assert!(cx.has_focus(&field));
+    cx.update(|w, cx| w.focus_next(cx));
+    assert!(cx.has_focus(&before));
 }
