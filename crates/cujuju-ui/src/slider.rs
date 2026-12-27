@@ -1,7 +1,7 @@
 //! A labelled range control.
 
 use crate::{
-    hooks::{DragReason, PointerDrag},
+    hooks::{DragReason, FocusScrollExt, PointerDrag},
     theme::{Theme, theme},
 };
 use cujuju_core::snap_to_step;
@@ -205,6 +205,7 @@ impl RenderOnce for Slider {
                     .collect(),
                 palette,
             ))
+            .reveal_on_focus()
     }
 }
 

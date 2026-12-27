@@ -1,7 +1,7 @@
 //! A filter chip that is unselected, included or excluded.
 
 use super::support::{DISABLED_OPACITY, TextDirection, focus_ring, row};
-use crate::{a11y::A11yDisabledExt, theme::theme};
+use crate::{a11y::A11yDisabledExt, hooks::FocusScrollExt, theme::theme};
 use cujuju_core::{TriState, chips::ChipMode};
 use gpui::{
     AnyElement, App, Background, Div, ElementId, FontWeight, Interactivity, Role, SharedString,
@@ -379,5 +379,6 @@ impl RenderOnce for TriStateChip {
                 on_cycle(&next, window, cx);
             }
         })
+        .reveal_on_focus()
     }
 }

@@ -2,6 +2,7 @@
 mod drag;
 mod escape;
 mod events;
+mod focus_scroll;
 mod space;
 mod timing;
 mod tracking;
@@ -10,6 +11,7 @@ pub use crate::layer::track_activation_keys;
 pub use drag::*;
 pub use escape::*;
 pub use events::*;
+pub use focus_scroll::*;
 pub use space::track_held_space;
 pub(crate) use space::{claim_space, space_held, use_held_space, watch_held_space};
 pub use timing::*;

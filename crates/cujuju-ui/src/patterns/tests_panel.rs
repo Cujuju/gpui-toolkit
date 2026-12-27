@@ -97,7 +97,8 @@ impl PatternWorkshop {
                         .on_click(cx.listener(move |s, _, _, cx| {
                             s.edit_example(i);
                             cx.notify()
-                        })),
+                        }))
+                        .reveal_on_focus(),
                 );
             }
             rows = rows.child(

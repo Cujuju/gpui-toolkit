@@ -4,7 +4,7 @@ use super::support::{
     Action, DISABLED_OPACITY, EYE, EYE_OFF, Motion, SPINNER, TextIcon, cubic_bezier, focus_ring,
     icon, transition,
 };
-use crate::{a11y::A11yDisabledExt, theme::theme};
+use crate::{a11y::A11yDisabledExt, hooks::FocusScrollExt, theme::theme};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, Interactivity,
     KeyboardButton, Rgba, Role, SharedString, Stateful, StyleRefinement, Toggled, Transformation,
@@ -378,6 +378,7 @@ impl RenderOnce for PillToggle {
                     on_toggle(window, cx);
                 }
             })
+            .reveal_on_focus()
     }
 }
 

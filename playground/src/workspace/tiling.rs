@@ -1,4 +1,5 @@
 use crate::{button, log::EventLog};
+use cujuju_ui::hooks::FocusScrollExt;
 use cujuju_ui::theme::theme;
 use cujuju_ui::tiling::{
     CollapseStrips, Readout, ReadoutSide, TabStripOptions, TileContext, TilingEvent, TilingOptions,
@@ -371,6 +372,7 @@ fn tile(context: &TileContext, icons: bool, cx: &mut App) -> AnyElement {
             .cursor_pointer()
             .focus_visible(|style| style.underline())
             .child(glyph)
+            .reveal_on_focus()
     };
     let (fold, remove) = (context.clone(), context.clone());
     div()

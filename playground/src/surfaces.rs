@@ -9,6 +9,7 @@ use cujuju_ui::{
         GlassBackdrop, GlassStyle, MenuTintKnobs, can_request_window_blur, glass_menu, glass_panel,
         menu_tint_section, set_window_blur,
     },
+    hooks::FocusScrollExt,
     popover::{Placement, PopoverState, anchored_popover, popover_anchor},
     theme::theme,
     tooltip::{TooltipPlacement, kv_tooltip, native_tooltip},
@@ -70,6 +71,7 @@ impl Render for DeleteHint {
 
 struct Surfaces {
     scroll: ScrollHandle,
+    clipped_scroll: ScrollHandle,
     saved_tint: Option<Setting<String>>,
     outer: Entity<PopoverState>,
     nested: Entity<PopoverState>,
@@ -100,6 +102,7 @@ impl Surfaces {
         }
         Self {
             scroll: page_scroll(cx),
+            clipped_scroll: ScrollHandle::new(),
             saved_tint,
             outer: cx.new(|cx| PopoverState::new(window, cx)),
             nested: cx.new(|cx| PopoverState::new(window, cx)),
@@ -359,6 +362,7 @@ impl Surfaces {
             .debug_selector(|| "clipped-list".into())
             .h(px(LIST_HEIGHT))
             .overflow_y_scroll()
+            .track_scroll(&self.clipped_scroll)
             .rounded_md()
             .border_1()
             .border_color(t.border)
@@ -377,10 +381,15 @@ impl Surfaces {
                 kv_tooltip(
                     ("tip-row", index),
                     [("Row", index.to_string()), ("State", "Ready".to_owned())],
-                    div().py_1().child(format!("Row {index}")),
+                    div()
+                        .debug_selector(move || format!("tip-row-{index}"))
+                        .py_1()
+                        .child(format!("Row {index}")),
                 )
+                .focusable()
                 .hide_on_scroll()
             }))
+            .follow_focus(&self.clipped_scroll)
     }
 }
 
@@ -521,6 +530,7 @@ impl Render for Surfaces {
             .child(
                 div()
                     .id("surfaces")
+                    .debug_selector(|| "surfaces".into())
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
@@ -530,7 +540,8 @@ impl Render for Surfaces {
                     .p_6()
                     .child(crate::heading("Surfaces").flex_none())
                     .child(div().flex_none().flex().gap_4().child(left).child(right))
-                    .child(self.log.clone()),
+                    .child(self.log.clone())
+                    .follow_focus(&self.scroll),
             )
             .child(self.menu.clone())
             .child(self.dialog.clone())
@@ -701,20 +712,73 @@ mod tests {
     #[gpui::test]
     fn every_sample_tooltip_shows_from_the_keyboard(cx: &mut TestAppContext) {
         const SAMPLES: usize = 3;
-        const TAB_STOPS: usize = 40;
-        cx.update(crate::bind_keys);
-        let (_, cx) = cx.add_window_view(Surfaces::new);
-        cx.update(|window, _| window.activate_window());
-        cx.simulate_resize(gpui::size(px(1200.), px(2400.)));
-        cx.run_until_parked();
-        let mut places = Vec::new();
-        for _ in 0..TAB_STOPS {
-            cx.update(|window, cx| window.focus_next(cx));
-            cx.run_until_parked();
-            let panel = cx.debug_bounds("kv-tooltip-panel");
-            places.extend(panel.filter(|panel| !places.contains(panel)));
+        const EXPECTED: usize = LIST_ROWS + SAMPLES;
+        const TAB_STOPS: usize = 50;
+
+        struct Host {
+            focus: FocusHandle,
+            page: Entity<Surfaces>,
         }
-        assert_eq!(places.len(), SAMPLES);
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .track_focus(&self.focus)
+                    .size_full()
+                    .on_action(cx.listener(|_, _: &crate::Next, w, cx| w.focus_next(cx)))
+                    .on_action(cx.listener(|_, _: &crate::Previous, w, cx| w.focus_prev(cx)))
+                    .child(self.page.clone())
+            }
+        }
+
+        cx.update(crate::bind_keys);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            Host {
+                focus,
+                page: cx.new(|cx| Surfaces::new(window, cx)),
+            }
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_resize(gpui::size(px(1008.), px(500.)));
+        cx.run_until_parked();
+
+        // Clipped row 10 starts outside its nested scroll list before Tab.
+        let list_before = cx.debug_bounds("clipped-list").unwrap();
+        let row10_before = cx.debug_bounds("tip-row-10").unwrap();
+        assert!(row10_before.bottom() > list_before.bottom());
+
+        let mut triggers = Vec::new();
+        let mut saw_row10_visible = false;
+        let mut first_stop = None;
+        for _ in 0..TAB_STOPS {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            let focused = cx.update(|w, cx| w.focused(cx).map(|f| f.downgrade()));
+            if first_stop.is_none() {
+                first_stop = focused.clone();
+            } else if focused == first_stop {
+                break;
+            }
+            if let Some(panel) = cx.debug_bounds("kv-tooltip-panel") {
+                assert!(
+                    panel.bottom() <= px(500.) && panel.top() >= px(0.),
+                    "tooltip panel outside 500pt window: {panel:?}"
+                );
+                if let Some(focus) = focused
+                    && !triggers.contains(&focus)
+                {
+                    triggers.push(focus);
+                }
+                let list = cx.debug_bounds("clipped-list").unwrap();
+                let row10 = cx.debug_bounds("tip-row-10").unwrap();
+                if row10.top() >= list.top() && row10.bottom() <= list.bottom() {
+                    saw_row10_visible = true;
+                }
+            }
+        }
+        assert!(saw_row10_visible, "row 10 never scrolled into clipped-list");
+        assert_eq!(triggers.len(), EXPECTED);
     }
 
     #[gpui::test]

@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
     a11y::A11yDisabledExt,
+    hooks::FocusScrollExt,
     input::{End, Home, TextInput},
     popover::{Placement, PopoverState, anchored_popover, popover_anchor},
     theme::theme,
@@ -1199,6 +1200,7 @@ impl NumberPicker {
                     cx.stop_propagation();
                 }
             })
+            .reveal_on_focus()
             .into_any_element()
     }
 
@@ -1261,6 +1263,7 @@ impl NumberPicker {
                 button.child(HoldSensor { state, direction })
             })
             .on_click(on_click)
+            .reveal_on_focus()
             .into_any_element()
     }
 

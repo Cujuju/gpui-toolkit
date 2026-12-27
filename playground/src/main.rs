@@ -13,7 +13,10 @@ mod virtual_log;
 mod workspace;
 
 use cujuju_core::settings::Setting;
-use cujuju_ui::theme::{Theme, theme};
+use cujuju_ui::{
+    hooks::{FocusScrollExt, Reveal},
+    theme::{Theme, theme},
+};
 use gpui::{
     AnyView, App, Bounds, Context, Div, FocusHandle, FontWeight, Global, KeyBinding, Role,
     ScrollHandle, Stateful, Window, WindowBounds, WindowOptions, accesskit::AriaCurrent, actions,
@@ -62,6 +65,7 @@ const PAGES: &[Page] = &[
 
 struct Playground {
     focus: FocusHandle,
+    nav_scroll: ScrollHandle,
     page: &'static Page,
     view: AnyView,
     mode: &'static str,
@@ -97,7 +101,12 @@ fn setting(name: &str, default: &str) -> Option<Setting<String>> {
     ))
 }
 
-fn button(id: &'static str, label: &'static str, t: Theme, selected: bool) -> Stateful<Div> {
+fn button(
+    id: &'static str,
+    label: &'static str,
+    t: Theme,
+    selected: bool,
+) -> Reveal<Stateful<Div>> {
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -117,6 +126,7 @@ fn button(id: &'static str, label: &'static str, t: Theme, selected: bool) -> St
         .hover(move |s| s.bg(t.border))
         .focus_visible(move |s| s.border_color(t.accent).underline())
         .child(label)
+        .reveal_on_focus()
 }
 
 /// A page's title. GPUI does not name a heading from its text.
@@ -152,6 +162,7 @@ impl Playground {
         .detach();
         let shell = Self {
             focus,
+            nav_scroll: ScrollHandle::new(),
             page,
             view: (page.build)(window, cx),
             mode,
@@ -209,6 +220,7 @@ impl Render for Playground {
                 .child(page.label)
                 .child(div().text_xs().text_color(t.muted).child(page.id))
                 .on_click(cx.listener(move |s, _, w, cx| s.open(page, w, cx)))
+                .reveal_on_focus()
         });
         let modes = MODES.map(|mode| {
             button(mode, mode, t, self.mode == mode).on_click(cx.listener(move |s, _, w, cx| {
@@ -249,7 +261,16 @@ impl Render for Playground {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("CUJUJU   /   GPUI"),
                     )
-                    .child(div().id("pages").flex_1().overflow_y_scroll().children(nav))
+                    .child(
+                        div()
+                            .id("pages")
+                            .debug_selector(|| "pages".into())
+                            .flex_1()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.nav_scroll)
+                            .children(nav)
+                            .follow_focus(&self.nav_scroll),
+                    )
                     .child(div().p_3().flex().gap_1().flex_wrap().children(modes)),
             )
             .child(
@@ -383,4 +404,124 @@ fn assistive_technology_can_name_and_use_every_page(cx: &mut gpui::TestAppContex
             page.id
         );
     }
+}
+
+#[gpui::test]
+fn short_window_tab_and_shift_tab_scroll_sidebar_and_surfaces_into_view(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(bind_keys);
+    let (shell, cx) = cx.add_window_view(Playground::new);
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_resize(size(px(1008.), px(500.)));
+    cx.run_until_parked();
+
+    let visible_in = |item: Bounds<gpui::Pixels>, view: Bounds<gpui::Pixels>| {
+        item.top() >= view.top() && item.bottom() <= view.bottom()
+    };
+
+    // Sidebar rail: bottom pages start below the 500pt window's rail viewport.
+    let rail = cx.debug_bounds("pages").unwrap();
+    assert!(!visible_in(
+        cx.debug_bounds("electron-updates").unwrap(),
+        rail
+    ));
+    assert!(!visible_in(cx.debug_bounds("controls").unwrap(), rail));
+
+    // Focus the shell root so Tab starts at the first sidebar item.
+    let root_focus = shell.read_with(cx, |s, _| s.focus.clone());
+    cx.update(|window, cx| window.focus(&root_focus, cx));
+    cx.run_until_parked();
+
+    // Tab down through all 10 nav items so App updates and Controls scroll into view.
+    for _ in 0..PAGES.len() {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+    }
+    assert!(visible_in(
+        cx.debug_bounds("electron-updates").unwrap(),
+        rail
+    ));
+    assert!(visible_in(cx.debug_bounds("controls").unwrap(), rail));
+
+    // Shift+Tab back to the first nav item scrolls Foundation back into view.
+    for _ in 1..PAGES.len() {
+        cx.simulate_keystrokes("shift-tab");
+        cx.run_until_parked();
+    }
+    assert!(visible_in(cx.debug_bounds("hooks").unwrap(), rail));
+
+    // Open Surfaces in the same 500pt short window.
+    let surfaces_page = PAGES.iter().find(|p| p.id == "surfaces").unwrap();
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open(surfaces_page, window, cx)
+    });
+    cx.run_until_parked();
+
+    let page = cx.debug_bounds("surfaces").unwrap();
+    let list_before = cx.debug_bounds("clipped-list").unwrap();
+    assert!(!visible_in(cx.debug_bounds("delete").unwrap(), page));
+    assert!(!visible_in(cx.debug_bounds("delete-fails").unwrap(), page));
+    assert!(!visible_in(
+        cx.debug_bounds("tip-row-10").unwrap(),
+        list_before
+    ));
+
+    // Tab across sidebar + modes + Surfaces controls: verify nested row 10, Delete, and tooltips.
+    let mut saw_row10_panel = false;
+    let mut saw_delete_visible = false;
+    let mut saw_delete_fails_visible = false;
+    let mut tooltip_stops = 0;
+    for _ in 0..55 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        let page = cx.debug_bounds("surfaces").unwrap();
+        let list = cx.debug_bounds("clipped-list").unwrap();
+        let row10 = cx.debug_bounds("tip-row-10").unwrap();
+        if let Some(panel) = cx.debug_bounds("kv-tooltip-panel") {
+            assert!(
+                panel.bottom() <= px(500.) && panel.top() >= px(0.),
+                "tooltip panel outside 500pt window: {panel:?}"
+            );
+            tooltip_stops += 1;
+            if visible_in(row10, list) && visible_in(row10, page) {
+                saw_row10_panel = true;
+            }
+        }
+        if visible_in(cx.debug_bounds("delete").unwrap(), page) {
+            saw_delete_visible = true;
+        }
+        if visible_in(cx.debug_bounds("delete-fails").unwrap(), page) {
+            saw_delete_fails_visible = true;
+        }
+    }
+    assert!(
+        saw_row10_panel,
+        "nested tip-row-10 never showed inside clipped-list and page"
+    );
+    assert!(saw_delete_visible, "Delete never scrolled into view");
+    assert!(
+        saw_delete_fails_visible,
+        "Fail once never scrolled into view"
+    );
+    assert!(
+        tooltip_stops >= 13,
+        "expected 10 clipped rows + 3 sample tooltips, got {tooltip_stops}"
+    );
+
+    // Shift+Tab back up brings open-popover back into view.
+    let mut saw_popover_again = false;
+    for _ in 0..55 {
+        cx.simulate_keystrokes("shift-tab");
+        cx.run_until_parked();
+        let page = cx.debug_bounds("surfaces").unwrap();
+        if visible_in(cx.debug_bounds("open-popover").unwrap(), page) {
+            saw_popover_again = true;
+            break;
+        }
+    }
+    assert!(
+        saw_popover_again,
+        "Shift+Tab never scrolled open-popover back into view"
+    );
 }

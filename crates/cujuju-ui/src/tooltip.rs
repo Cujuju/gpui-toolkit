@@ -1,7 +1,7 @@
 //! Key and value tooltips.
 
 use crate::{
-    hooks::floating_bounds,
+    hooks::{FocusScrollExt, floating_bounds},
     layer::{
         Layer, LayerKind, Overlay, any_surface_open, extent, floating, hint_order, modal_above,
         overlay_probe, position, rect, watch_escape,
@@ -108,6 +108,16 @@ struct Frozen {
     anchor: Option<Bounds<Pixels>>,
 }
 
+/// Trigger position when the panel appeared, to notice content scrolling under it.
+#[derive(Clone, Copy, Default)]
+enum ShownOrigin {
+    #[default]
+    Hidden,
+    /// Latches after the opening frame's layout, so a focus scroll does not count as scrolling away.
+    Pending,
+    At(Point<Pixels>),
+}
+
 struct TooltipState {
     layer: Layer,
     intent: HoverIntent,
@@ -119,8 +129,7 @@ struct TooltipState {
     trigger: Bounds<Pixels>,
     /// False while the trigger is scrolled out of view.
     trigger_visible: bool,
-    /// Trigger position when the panel appeared, to notice content scrolling under it.
-    shown_at: Option<Point<Pixels>>,
+    shown_at: ShownOrigin,
     panel: Option<Hitbox>,
     over_trigger: bool,
     over_panel: bool,
@@ -175,7 +184,7 @@ impl TooltipState {
             cursor: Point::default(),
             trigger: Bounds::default(),
             trigger_visible: true,
-            shown_at: None,
+            shown_at: ShownOrigin::Hidden,
             panel: None,
             over_trigger: false,
             over_panel: false,
@@ -250,7 +259,7 @@ impl TooltipState {
     fn appear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.layer.open(window, cx);
         self.placement.reset();
-        self.shown_at = Some(self.trigger.origin);
+        self.shown_at = ShownOrigin::Pending;
         let this = cx.weak_entity();
         let current = &mut cx.default_global::<Current>().0;
         current.retain(|_, tooltip| tooltip.upgrade().is_some());
@@ -272,7 +281,7 @@ impl TooltipState {
         self.layer.leave_scope(window, cx);
         self.panel = None;
         self.over_panel = false;
-        self.shown_at = None;
+        self.shown_at = ShownOrigin::Hidden;
     }
 
     fn pointer_moved(
@@ -568,7 +577,8 @@ impl RenderOnce for KvTooltip {
                     state.frozen = Some(Frozen {
                         entries: entries.clone(),
                         cursor: state.cursor,
-                        anchor: anchor_for(requested, state),
+                        // Trigger-relative anchors latch after layout so focus scrolls settle first.
+                        anchor: requested.flatten(),
                     });
                 }
             }
@@ -622,9 +632,14 @@ impl RenderOnce for KvTooltip {
             floating(&layer, content, move |measured, window, cx| {
                 let bounds = rect(floating_bounds(window, cx));
                 state.update(cx, |state, _| {
-                    let anchor = match &frozen {
-                        Some(frozen) => frozen.anchor,
-                        None => anchor_for(requested, state),
+                    let computed = anchor_for(requested, state);
+                    let anchor = if let Some(frozen) = &mut state.frozen {
+                        if frozen.anchor.is_none() {
+                            frozen.anchor = computed;
+                        }
+                        frozen.anchor
+                    } else {
+                        computed
                     };
                     // Beside a trigger, as opposed to the pointer or a place the host chose.
                     let beside_trigger = anchor.is_some() && requested.flatten().is_none();
@@ -645,7 +660,10 @@ impl RenderOnce for KvTooltip {
                             )
                         }
                         None => {
-                            let cursor = frozen.map_or(state.cursor, |frozen| frozen.cursor);
+                            let cursor = state
+                                .frozen
+                                .as_ref()
+                                .map_or(state.cursor, |frozen| frozen.cursor);
                             let cursor = (cursor.x.into(), cursor.y.into());
                             state.placement.place(cursor, size, bounds)
                         }
@@ -666,6 +684,7 @@ impl RenderOnce for KvTooltip {
             .child(self.trigger)
             .child(watch_pointer(state))
             .children(floating)
+            .reveal_on_focus()
     }
 }
 
@@ -688,13 +707,18 @@ fn watch_pointer(state: Entity<TooltipState>) -> impl IntoElement {
             measured.update(cx, |state, cx| {
                 state.trigger = bounds;
                 state.trigger_visible = visible_part(bounds, window).is_some();
-                let moved = state.shown_at.is_some_and(|shown| shown != bounds.origin);
-                if moved && state.config.hide_on_scroll {
-                    state.shown_at = None;
-                    let state = cx.weak_entity();
-                    window.defer(cx, move |window, cx| {
-                        state.update(cx, |state, cx| state.hide(window, cx)).ok();
-                    });
+                match state.shown_at {
+                    ShownOrigin::Pending => state.shown_at = ShownOrigin::At(bounds.origin),
+                    ShownOrigin::At(shown)
+                        if shown != bounds.origin && state.config.hide_on_scroll =>
+                    {
+                        state.shown_at = ShownOrigin::Hidden;
+                        let state = cx.weak_entity();
+                        window.defer(cx, move |window, cx| {
+                            state.update(cx, |state, cx| state.hide(window, cx)).ok();
+                        });
+                    }
+                    _ => {}
                 }
             });
             window.insert_hitbox(bounds, HitboxBehavior::Normal)

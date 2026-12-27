@@ -9,6 +9,7 @@ use super::{
 use crate::{
     a11y::A11yDisabledExt,
     glass::glass_menu,
+    hooks::{FocusScrollExt, Reveal},
     layer::{KeyClaim, Overlay},
     popover::{DismissReason, Placement, PopoverState, anchored_popover, popover_anchor},
 };
@@ -355,7 +356,7 @@ pub(crate) fn combobox(
     cx: &mut App,
     face: impl FnOnce(&ComboView, &mut Window, &mut App) -> AnyElement,
     list: impl FnOnce(&ComboView, &mut Window, &mut App) -> ComboList,
-) -> Stateful<Div> {
+) -> Reveal<Stateful<Div>> {
     let key = ElementId::from((spec.id.clone(), "combo"));
     let state = window.use_keyed_state(key, cx, Combo::new);
     let list_state = Rc::new(List {
@@ -615,6 +616,7 @@ pub(crate) fn combobox(
         .children(current)
         .child(panel)
         .child(presence)
+        .reveal_on_focus()
 }
 
 const FOCUS_RADIUS: f32 = 6.;

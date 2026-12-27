@@ -557,3 +557,116 @@ fn a_popover_hides_the_tooltip_only_once_it_appears(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!cx.shows(PANEL));
 }
+
+#[gpui::test]
+fn focus_scrolled_hide_on_scroll_tooltip_stays_open_until_scrolled(cx: &mut TestAppContext) {
+    use cujuju_ui::hooks::FocusScrollExt;
+    gpui::actions!(tooltip_scroll_test, [TabNext]);
+
+    cx.update(|cx| cx.bind_keys([gpui::KeyBinding::new("tab", TabNext, None)]));
+    let (_, _, cx) = host(
+        cx,
+        |window, cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            (focus, gpui::ScrollHandle::new())
+        },
+        |(focus, scroll), _, _| {
+            div()
+                .track_focus(focus)
+                .on_action(|_: &TabNext, window, cx| window.focus_next(cx))
+                .child(
+                    place(80., 80., 180., 60.)
+                        .id("list")
+                        .debug_selector(|| "list".into())
+                        .overflow_y_scroll()
+                        .track_scroll(scroll)
+                        .children((1..=6usize).map(|index| {
+                            kv_tooltip(
+                                ("row", index),
+                                [("Row", index.to_string())],
+                                div()
+                                    .debug_selector(move || format!("row-{index}"))
+                                    .h(px(30.))
+                                    .child(format!("Row {index}")),
+                            )
+                            .focusable()
+                            .hide_on_scroll()
+                        }))
+                        .follow_focus(scroll),
+                )
+        },
+    );
+
+    let list = cx.bounds("list");
+    let before = cx.bounds("row-6");
+    assert!(before.bottom() > list.bottom());
+    assert!(!cx.shows(PANEL));
+
+    for _ in 0..6 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+    }
+    let after = cx.bounds("row-6");
+    assert!(after.top() >= list.top() && after.bottom() <= list.bottom());
+    assert!(cx.shows(PANEL));
+
+    // A subsequent user scroll still hides the tooltip.
+    cx.wheel(after.center(), 10.);
+    assert!(!cx.shows(PANEL));
+}
+
+#[gpui::test]
+fn focus_scrolled_interactive_tooltip_anchors_at_scrolled_position(cx: &mut TestAppContext) {
+    use cujuju_ui::hooks::FocusScrollExt;
+    gpui::actions!(tooltip_interactive_scroll_test, [TabNext]);
+
+    cx.update(|cx| cx.bind_keys([gpui::KeyBinding::new("tab", TabNext, None)]));
+    let (_, _, cx) = host(
+        cx,
+        |window, cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            (focus, gpui::ScrollHandle::new())
+        },
+        |(focus, scroll), _, _| {
+            div()
+                .track_focus(focus)
+                .on_action(|_: &TabNext, window, cx| window.focus_next(cx))
+                .child(
+                    place(80., 80., 220., 80.)
+                        .id("list")
+                        .debug_selector(|| "list".into())
+                        .overflow_y_scroll()
+                        .track_scroll(scroll)
+                        .child(div().h(px(240.)))
+                        .child(
+                            kv_tooltip(
+                                "tip",
+                                ROWS,
+                                div()
+                                    .debug_selector(|| "trigger".into())
+                                    .h(px(30.))
+                                    .child("Trigger"),
+                            )
+                            .placement(TooltipPlacement::BelowStart)
+                            .focusable()
+                            .interactive(),
+                        )
+                        .follow_focus(scroll),
+                )
+        },
+    );
+
+    let list = cx.bounds("list");
+    assert!(cx.bounds("trigger").bottom() > list.bottom());
+
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+
+    let trigger = cx.bounds("trigger");
+    assert!(trigger.top() >= list.top() && trigger.bottom() <= list.bottom());
+    let panel = cx.bounds(PANEL);
+    // Panel must sit right below the post-scroll trigger (with 4px anchor gap), not at y > 300.
+    assert_eq!(panel.top(), trigger.bottom() + px(4.));
+}
