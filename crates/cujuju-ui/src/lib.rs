@@ -19,5 +19,6 @@ pub mod theme;
 pub mod tiling;
 pub mod tooltip;
 pub mod virtual_log;
+pub use a11y::open_window;
 pub use controls::tri_state_chip;
 pub use cujuju_core::{TriState, TriStateSelection};

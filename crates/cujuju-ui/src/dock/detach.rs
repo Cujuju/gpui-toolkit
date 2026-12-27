@@ -161,7 +161,7 @@ impl Dock {
         };
         self.detached.insert(id.to_owned(), detached);
         let (dock, panel) = (cx.weak_entity(), id.to_owned());
-        let opening = cx.open_window(options, move |window, cx| {
+        let opening = crate::open_window(cx, options, move |window, cx| {
             window.set_window_title(&title);
             cx.new(|cx| {
                 let focus = cx.focus_handle();

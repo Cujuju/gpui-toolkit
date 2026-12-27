@@ -563,7 +563,8 @@ impl BlurWindow {
 fn open_blur_window(cx: &mut App) {
     let (width, height) = BLUR_WINDOW;
     let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-    cx.open_window(
+    cujuju_ui::open_window(
+        cx,
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
