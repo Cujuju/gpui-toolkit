@@ -86,10 +86,10 @@ Reading the code also showed these differences:
 - **hold-action:** the indicator takes one border width, not one per side. The host applies any easing to the
   progress it passes.
 
-[Overlay tests](../crates/cujuju-ui/tests/overlays/upstream.rs) now also cover upstream cases that had no
-native test: closing submenus when a menu moves, fractional slider steps, touch on neighboring
-submenus, centered and side placement, custom margins and hide delays, and where a tooltip stays
-as focus or the window changes.
+[Overlay tests](../crates/cujuju-ui/tests/overlays/upstream.rs) add direct checks of upstream cases:
+closing submenus when a menu moves, fractional slider steps, touch on neighboring submenus,
+centered and side placement, custom margins and hide delays, and where a tooltip stays as focus
+or the window changes.
 
 Rechecked on the combined code:
 
@@ -112,9 +112,16 @@ One limit remains. Hover on a page element can stick beneath a dialog after a lo
 
 ## Other differences
 
+- **Focus and scrolling:** a browser scrolls a focused control into view. GPUI does not, so Tab can
+  reach controls that a short window hides. In a 500-pixel-tall window, a test found that none of the
+  Surfaces page's sample tooltips showed from the keyboard. The tooltip rows in that page's clipped list
+  stay mouse-only until this is fixed. Tracked in [#67](https://github.com/Cujuju/gpui-toolkit/issues/67).
+- **Disabled controls:** on macOS, three disabled samples reported themselves as enabled. Tracked in
+  [#65](https://github.com/Cujuju/gpui-toolkit/issues/65).
 - **accordion-dock, reading direction:** breadcrumbs, headers, their buttons and indents follow the
   host's `TextDirection`, and Left and Right move the way they point. Rails and columns keep their
-  side. A host's own directional separator is not flipped
+  side. The default breadcrumb arrow follows it, and a host's own
+  separator is drawn as given
   ([#18](https://github.com/Cujuju/gpui-toolkit/issues/18)).
   [Tests](../crates/cujuju-ui/tests/dock_direction.rs) cover both directions.
 - **accordion-dock, rail tab to panel:** upstream links each rail tab to the panel it controls.
@@ -301,6 +308,16 @@ The dock audit found these:
   returns a panel from its own window. GPUI does not name a button from its text. Fixed in
   [#43](https://github.com/Cujuju/gpui-toolkit/pull/43).
 
+The review of the integrated code, and a UI Automation client on Windows 11, found these:
+
+- **Buttons marked as selected had no action on Windows.** AccessKit offers neither an invoke nor a
+  selection action for them. This covered the playground's page list and every pattern workshop button.
+  The page list now marks the current page. Workshop buttons with a state now report whether they
+  are pressed, as upstream does, and the others report no state.
+- **Five playground headings and three text fields had no accessible name.** A
+  [playground test](../playground/src/main.rs) now checks names and button states on every page as it opens.
+- **The default breadcrumb arrow pointed backward in right-to-left layouts.**
+
 [Accessibility tests](../crates/cujuju-ui/tests/dock_accessibility.rs) read GPUI's tree, which
 omits the current-page mark. A UI Automation client on Windows 11 read `current=page` from the
 last breadcrumb of a running window, and from the new last one after the path was shortened.
@@ -317,26 +334,34 @@ been observed on hardware.
 | Reduced motion | Apps can set `App::set_reduce_motion`, and components honor it. No backend was found that reads the OS preference. | Tests for the app setting, source for the OS |
 | Window blur | An app can ask for the desktop behind a window to be blurred on Windows, macOS and some Wayland compositors. GPUI does not report whether it happened. | Source |
 | Current page | AccessKit's Windows adapter reports it. No use of it was found in the macOS or Linux adapters. | Windows run, source for the others |
+| Mixed checkboxes | AccessKit's macOS adapter reports every state but off as checked, so a mixed box reads as checked. | macOS run, source |
 | Element blur | No API was found to blur content inside a window, so in-window panels need an opaque or tinted fallback. | Source |
 | X11 work area | GPUI returns the full display, so automatic notice placement cannot avoid panels and uses the bottom right. | Source |
 | Wayland notices | Inline or host delivery. No overlay window. | [PORT.md](../PORT.md) |
 
 ## Evidence matrix
 
-Collect this on the final integrated revision. Automated rows run everywhere. Other
-rows need a person or a visible desktop.
+Results name the revision they ran on. The macOS runs used an M4 Max on macOS 26.6.2 with one 2×
+display, and synthetic input. The Windows 11 session was remote and locked, with a software display
+adapter. The Windows 10 machine was offline, so [#41](https://github.com/Cujuju/gpui-toolkit/issues/41) stays open.
 
 | Check | Windows 11 | Windows 10 | macOS | Linux |
 | --- | --- | --- | --- | --- |
-| Format, build, tests, Clippy | Pending | Pending | Pending | Pending |
-| Screen reader names, roles and focus | Pending | Pending | Pending | Pending |
-| Screen reader announcement of a tooltip's rows on a plain trigger, and on a wrapped button with its own description ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) | Pending | Pending | Pending | Pending |
-| IME composition and candidate window | Needs a second input language | Pending | Pending | Pending |
-| Window blur over a patterned test window | Not visible over remote desktop | Pending | Pending | Pending |
-| Mixed scale and moving between displays | Needs a second display | Pending | Pending | Pending |
-| 100,000-row scrolling, frame times | Remote display only | Pending | Pending | Pending |
-| Two windows, Escape and focus isolation | Pending | Pending | Pending | Pending |
-| Physical touch | No digitizer | Pending | Not applicable | Pending |
+| Format, build, tests, Clippy | @WIN@ | Not run | Passed at 951be47: 991 tests | Pending |
+| Accessible names, roles and focus | @UIA@ | Not run | All ten pages reached by keyboard at 951be47. The Glass window was not ([#66](https://github.com/Cujuju/gpui-toolkit/issues/66)) | Pending |
+| Spoken output, including tooltips ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) | Not run | Not run | Not run. Tooltip descriptions reach the accessibility tree, and a wrapped button keeps its own | Pending |
+| IME composition and candidate window | Needs a second input language | Not run | Needs a second input language | Pending |
+| Window blur over a patterned test window | Not visible over remote desktop | Not run | Passed at 951be47, and opaque with blur off | Pending |
+| Mixed scale and moving between displays | Needs a second display | Not run | Needs a second display | Pending |
+| 100,000-row scrolling, frame times | Remote display only | Not run | Debug build at 951be47: median 8.33 ms, p95 10.83 ms, maximum 66.66 ms between renders | Pending |
+| Two windows, Escape and focus isolation | Automated tests only | Not run | Passed at 951be47 | Pending |
+| Notice pause as the pointer leaves | Not run | Not run | Paused under the pointer and expired after it left. Exact timing not established | Pending |
+| Physical touch | No digitizer | Not run | Not applicable | Pending |
+
+The macOS details are in [the run report](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8106957521),
+[the two-window check](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107033886) and
+[the wrapped-button check](https://github.com/Cujuju/gpui-toolkit/issues/58#issuecomment-8107016566).
+Frame times there are intervals between render callbacks, not GPU timings.
 
 ## Running the checks
 
