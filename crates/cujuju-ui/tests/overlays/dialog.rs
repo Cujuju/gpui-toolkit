@@ -557,3 +557,22 @@ fn styled_dialog_respects_the_host_width_limit_and_button_sizes(cx: &mut TestApp
     assert_eq!(cx.bounds("alert-dialog").size.width, px(240.));
     assert_eq!(cx.bounds(CONFIRM).size.height, px(38.));
 }
+
+#[gpui::test]
+fn backdrop_dismissal_is_optional_and_respects_pending(cx: &mut TestAppContext) {
+    let (dialog, trigger, cx) = page(cx);
+    let options = delete().dismiss_on_backdrop(true);
+    open(&dialog, options.clone(), cx);
+    cx.click_on("alert-dialog-title");
+    assert!(is_open(&dialog, cx));
+    cx.click_at(10., 10.);
+    assert!(!is_open(&dialog, cx));
+    assert!(cx.has_focus(&trigger));
+    open(&dialog, options.on_confirm(after(100, Ok(()))), cx);
+    cx.click_on(CONFIRM);
+    assert!(is_pending(&dialog, cx));
+    cx.click_at(10., 10.);
+    assert!(is_pending(&dialog, cx));
+    cx.wait(100);
+    assert!(!is_open(&dialog, cx));
+}
