@@ -517,6 +517,7 @@ fn segment_styles_follow_the_active_state(cx: &mut TestAppContext) {
                     .with_style(SegStyle {
                         active: gpui::StyleRefinement::default().h(px(34.)),
                         inactive: gpui::StyleRefinement::default().h(px(24.)),
+                        ..Default::default()
                     })
                     .buttons([seg_button("pen", "Pen").active(*active)]),
             )
@@ -568,4 +569,22 @@ fn an_indicator_leaves_activation_and_accessibility_to_the_row(cx: &mut TestAppC
     press(cx, "space");
     click(cx, "visual");
     assert_eq!(log.take(), ["toggle", "toggle", "toggle"]);
+}
+
+#[gpui::test]
+fn standalone_segments_accept_host_styles(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, (), |_, _, _| {
+        div()
+            .debug_selector(|| "tool-height".into())
+            .child(
+                seg_button("tool", "Pen")
+                    .shortcut("P")
+                    .with_style(SegStyle {
+                        inactive: gpui::StyleRefinement::default().h(px(36.)),
+                        ..Default::default()
+                    }),
+            )
+            .into_any_element()
+    });
+    assert_eq!(cx.debug_bounds("tool-height").unwrap().size.height, px(36.));
 }

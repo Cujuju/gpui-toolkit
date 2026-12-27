@@ -22,22 +22,15 @@ const TRACK_OPACITY: f32 = 0.35;
 
 type OnChange = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 
-struct SliderState {
-    focus: FocusHandle,
-    drag: PointerDrag,
-    bounds: Bounds<Pixels>,
-    hitbox: Option<HitboxId>,
-}
+mod pointer;
+use pointer::{OnDrag, SliderState};
 
-impl SliderState {
-    fn new(cx: &mut Context<Self>) -> Self {
-        Self {
-            focus: cx.focus_handle(),
-            drag: PointerDrag::default(),
-            bounds: Bounds::default(),
-            hitbox: None,
-        }
-    }
+/// Pointer editing is transactional when a drag listener is present.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SliderDrag {
+    Preview(f32),
+    Commit(f32),
+    Cancel,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -48,6 +41,10 @@ pub struct SliderStyle {
     pub track: Option<Hsla>,
     pub fill: Option<Hsla>,
     pub thumb: Option<Hsla>,
+    /// Align the rail ends with the thumb center at the range limits.
+    pub inset_track: bool,
+    /// Replace the knob stroke with a keyboard focus background.
+    pub focus_visible: Option<Hsla>,
 }
 
 impl Default for SliderStyle {
@@ -59,6 +56,8 @@ impl Default for SliderStyle {
             track: None,
             fill: None,
             thumb: None,
+            inset_track: false,
+            focus_visible: None,
         }
     }
 }
@@ -74,6 +73,9 @@ impl SliderStyle {
 pub struct Slider {
     style: SliderStyle,
     disabled: bool,
+    mixed: bool,
+    exact_max: bool,
+    on_drag: Option<OnDrag>,
     value_text: Option<SharedString>,
     id: ElementId,
     label: SharedString,
@@ -97,6 +99,9 @@ pub fn slider(
         id: id.into(),
         style: SliderStyle::default(),
         disabled: false,
+        mixed: false,
+        exact_max: false,
+        on_drag: None,
         value_text: None,
         label: label.into(),
         value,
@@ -110,6 +115,21 @@ pub fn slider(
 }
 
 impl Slider {
+    /// Hide the thumb, fill and numeric value until the selection agrees.
+    pub fn mixed(mut self, mixed: bool) -> Self {
+        self.mixed = mixed;
+        self
+    }
+    /// Replace pointer changes with previews and one commit or cancellation.
+    /// Keys and accessibility actions still call the original change listener.
+    pub fn on_drag(
+        mut self,
+        listener: impl Fn(SliderDrag, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_drag = Some(Rc::new(listener));
+        self
+    }
+
     pub fn with_style(mut self, style: SliderStyle) -> Self {
         self.style = style;
         self
@@ -121,6 +141,12 @@ impl Slider {
     /// Spoken value including units. Numeric range and step remain available.
     pub fn value_text(mut self, text: impl Into<SharedString>) -> Self {
         self.value_text = Some(text.into());
+        self
+    }
+
+    /// Make the upper limit reachable even when it falls between steps.
+    pub fn exact_max(mut self) -> Self {
+        self.exact_max = true;
         self
     }
 
@@ -154,38 +180,53 @@ struct Change {
     range: RangeInclusive<f32>,
     step: f32,
     listener: OnChange,
+    mixed: bool,
+    exact_max: bool,
 }
 
 impl Change {
+    fn snap(&self, value: f32) -> f32 {
+        let (min, max) = (*self.range.start(), *self.range.end());
+        if self.exact_max && value >= max {
+            max.max(min)
+        } else {
+            snap_to_step(value, min, max, self.step)
+        }
+    }
+
     fn to(&self, value: f32, window: &mut Window, cx: &mut App) {
-        let value = snap_to_step(value, *self.range.start(), *self.range.end(), self.step);
-        if value != self.value {
+        let value = self.snap(value);
+        if self.mixed || value != self.value {
             (self.listener)(value, window, cx);
         }
     }
 
-    fn to_pointer(&self, x: Pixels, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    fn pointer_value(&self, x: Pixels, bounds: Bounds<Pixels>) -> f32 {
         let thumb = self.style.thumb_width(bounds);
         let travel = f32::from(bounds.size.width) - thumb;
         let fraction = (f32::from(x - bounds.left()) - thumb / 2.) / travel.max(1.);
         let (min, max) = (*self.range.start(), *self.range.end());
-        self.to(min + fraction.clamp(0., 1.) * (max - min), window, cx);
+        self.snap(if fraction >= 1. {
+            max
+        } else {
+            min + fraction.max(0.) * (max - min)
+        })
     }
 }
 
 impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| SliderState::new(cx));
+        let state = window.use_keyed_state(self.id.clone(), cx, SliderState::new);
         let focus = self.focus.unwrap_or_else(|| state.read(cx).focus.clone());
         let palette = theme(window, cx);
         let (min, max) = (*self.range.start(), *self.range.end());
         let place = move |value: f32| ((value - min) / (max - min).max(f32::EPSILON)).clamp(0., 1.);
         let fraction = place(self.value);
         if self.disabled && state.read(cx).drag.active() {
-            state.update(cx, |state, _| {
-                state.drag.finish(DragReason::Dispose);
-                state.drag.release_capture(window);
-            });
+            let listener = state.update(cx, |s, _| s.finish(DragReason::Dispose, window));
+            if let Some(listener) = listener {
+                window.defer(cx, move |w, cx| listener(SliderDrag::Cancel, w, cx));
+            }
         }
         let change = Change {
             style: self.style,
@@ -193,6 +234,8 @@ impl RenderOnce for Slider {
             range: self.range,
             step: self.step,
             listener: self.on_change,
+            mixed: self.mixed,
+            exact_max: self.exact_max,
         };
         let (value, step, vertical) = (self.value, self.step, self.vertical_keys);
         let nudge = |direction: f32| {
@@ -209,7 +252,7 @@ impl RenderOnce for Slider {
             .role(Role::Slider)
             .aria_label(self.label)
             .aria_orientation(Orientation::Horizontal)
-            .aria_numeric_value(value.into())
+            .when(!self.mixed, |el| el.aria_numeric_value(value.into()))
             .aria_numeric_value_step(step.into())
             .aria_min_numeric_value(min.into())
             .aria_max_numeric_value(max.into())
@@ -224,12 +267,24 @@ impl RenderOnce for Slider {
             .when(!self.disabled, |element| {
                 element
                     .track_focus(&focus.clone().tab_stop(true))
+                    .when_some(self.style.focus_visible, |el, color| {
+                        el.focus_visible(move |s| s.bg(color))
+                    })
                     .on_a11y_action(AccessibleAction::Increment, nudge(1.))
                     .on_a11y_action(AccessibleAction::Decrement, nudge(-1.))
                     .cursor_pointer()
                     .on_key_down({
                         let change = change.clone();
+                        let state = state.clone();
                         move |event: &KeyDownEvent, window, cx| {
+                            if state.read(cx).listener.is_some() {
+                                if event.keystroke.key == "escape" {
+                                    cx.stop_propagation();
+                                    window.prevent_default();
+                                    SliderState::cancel(&state, DragReason::Escape, window, cx);
+                                }
+                                return;
+                            }
                             if event.keystroke.modifiers.modified() {
                                 return;
                             }
@@ -252,14 +307,14 @@ impl RenderOnce for Slider {
                             window.focus(&focus, cx);
                             window.prevent_default();
                             cx.stop_propagation();
-                            let bounds = state.update(cx, |state, _| {
-                                state.drag.press(true);
-                                if let Some(hitbox) = state.hitbox {
-                                    state.drag.capture(hitbox, window);
-                                }
-                                state.bounds
-                            });
-                            change.to_pointer(event.position.x, bounds, window, cx);
+                            SliderState::start(
+                                &state,
+                                self.on_drag.clone(),
+                                &change,
+                                event.position.x,
+                                window,
+                                cx,
+                            );
                         }
                     })
             })
@@ -278,94 +333,5 @@ impl RenderOnce for Slider {
     }
 }
 
-/// Draws the track and follows a drag that leaves the control.
-fn paint_slider(
-    state: Entity<SliderState>,
-    change: Change,
-    focus: FocusHandle,
-    fraction: f32,
-    ticks: Vec<(f32, Hsla)>,
-    palette: Theme,
-) -> impl IntoElement {
-    let style = change.style;
-    let accent = style.fill.unwrap_or_else(|| palette.accent.into());
-    let muted: Hsla = palette.muted.into();
-    let measured = state.clone();
-    canvas(
-        move |bounds, window, cx| {
-            let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-            measured.update(cx, |state, _| {
-                state.bounds = bounds;
-                state.hitbox = Some(hitbox.id);
-            });
-        },
-        move |bounds, _, window, _| {
-            let center = bounds.center().y;
-            let thumb = style.thumb_width(bounds);
-            let thickness = f32::from(style.track_height);
-            let at = |fraction: f32| {
-                bounds.left() + px(thumb / 2.) + (bounds.size.width - px(thumb)) * fraction
-            };
-            let bar = |left: Pixels, right: Pixels, height: f32| {
-                Bounds::from_corners(
-                    gpui::point(left, center - px(height / 2.)),
-                    gpui::point(right, center + px(height / 2.)),
-                )
-            };
-            let radius = px(thickness / 2.);
-            let track = bar(bounds.left(), bounds.right(), thickness);
-            window.paint_quad(
-                gpui::fill(
-                    track,
-                    style.track.unwrap_or_else(|| muted.opacity(TRACK_OPACITY)),
-                )
-                .corner_radii(radius),
-            );
-            let filled = bar(bounds.left(), at(fraction), thickness);
-            window.paint_quad(gpui::fill(filled, accent).corner_radii(radius));
-            for (fraction, color) in ticks {
-                let left = at(fraction) - px(TICK_WIDTH / 2.);
-                window.paint_quad(gpui::fill(
-                    bar(left, left + px(TICK_WIDTH), TICK_HEIGHT),
-                    color,
-                ));
-            }
-            let left = at(fraction) - px(thumb / 2.);
-            let knob_bounds = bar(left, left + px(thumb), thumb);
-            let mut knob =
-                gpui::fill(knob_bounds, style.thumb.unwrap_or(accent)).corner_radii(px(thumb / 2.));
-            if focus.is_focused(window) {
-                knob = knob.border_widths(px(2.)).border_color(palette.text);
-            }
-            window.paint_quad(knob);
-
-            let (moved, released) = (state.clone(), state);
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture || !moved.read(cx).drag.active() {
-                    return;
-                }
-                // A dialog that opens during the drag takes the pointer away.
-                if moved.read(cx).drag.lost_capture(window) {
-                    moved.update(cx, |state, _| state.drag.finish(DragReason::LostCapture));
-                } else if event.pressed_button == Some(MouseButton::Left) {
-                    let bounds = moved.read(cx).bounds;
-                    change.to_pointer(event.position.x, bounds, window, cx);
-                } else {
-                    moved.update(cx, |state, _| {
-                        state.drag.finish(DragReason::LostRelease);
-                        state.drag.release_capture(window);
-                    });
-                }
-            });
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture {
-                    released.update(cx, |state, _| {
-                        state.drag.release(event);
-                        state.drag.release_capture(window);
-                    });
-                }
-            });
-        },
-    )
-    .size_full()
-}
+mod paint;
+use paint::paint_slider;

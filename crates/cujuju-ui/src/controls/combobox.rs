@@ -134,6 +134,8 @@ pub(crate) struct ComboSpec {
     /// Always have an active row while open, and search by typing.
     pub is_menu: bool,
     pub placement: Placement,
+    pub match_trigger_width: bool,
+    pub consume_outside_press: bool,
     /// Set for a pop-out, which opens this far away on the side that has room.
     pub popout_gap: Option<Pixels>,
     /// Set when the owner decides whether the list is open.
@@ -533,6 +535,7 @@ pub(crate) fn combobox(
             .child(content);
         anchored_popover(&popover, place.around(surface))
             .placement(spec.placement)
+            .when(spec.match_trigger_width, |panel| panel.match_anchor_width())
             .when_some(spec.popout_gap, pop_out)
             .role(Role::ListBox)
             .aria_label(spec.label.clone())
@@ -540,6 +543,18 @@ pub(crate) fn combobox(
                 if let Some(state) = dismiss.upgrade() {
                     let list = list_state.clone();
                     let controller = Controller { state, list };
+                    if spec.consume_outside_press
+                        && let DismissReason::OutsidePress(position) = reason
+                    {
+                        controller
+                            .state
+                            .read(cx)
+                            .popover
+                            .read(cx)
+                            .layer()
+                            .clone()
+                            .consume_press(position, window, cx);
+                    }
                     if reason == DismissReason::Escape {
                         controller.focus_trigger(window, cx);
                     }

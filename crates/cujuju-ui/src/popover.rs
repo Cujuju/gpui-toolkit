@@ -312,6 +312,7 @@ pub struct AnchoredPopover {
     state: Entity<PopoverState>,
     content: AnyElement,
     placement: PopoverPlacement,
+    match_anchor_width: bool,
     side_anchor: Option<Bounds<Pixels>>,
     parent: Option<Entity<PopoverState>>,
 
@@ -332,6 +333,7 @@ pub fn anchored_popover(
         state: state.clone(),
         content: content.into_any_element(),
         placement: PopoverPlacement::default(),
+        match_anchor_width: false,
         side_anchor: None,
         parent: None,
 
@@ -344,6 +346,12 @@ pub fn anchored_popover(
 }
 
 impl AnchoredPopover {
+    /// Use the anchor as a minimum width, bounded by available window space.
+    pub fn match_anchor_width(mut self) -> Self {
+        self.match_anchor_width = true;
+        self
+    }
+
     pub fn placement(mut self, placement: Placement) -> Self {
         self.placement.placement = placement;
         self
@@ -453,6 +461,12 @@ impl RenderOnce for AnchoredPopover {
 
         let margin = px(self.placement.margin) * 2.;
         let room = floating_bounds(window, cx).size;
+        let anchor_width = self
+            .state
+            .read(cx)
+            .anchor
+            .map(|anchor| anchor.bounds.size.width);
+        let max_width = (room.width - margin).max(px(0.));
         let panel = div()
             .id(("popover", self.state.entity_id()))
             .track_focus(&focus)
@@ -460,7 +474,11 @@ impl RenderOnce for AnchoredPopover {
             .when_some(self.label, |panel, label| panel.aria_label(label))
             .flex()
             .flex_col()
-            .max_w((room.width - margin).max(px(0.)))
+            .when_some(
+                anchor_width.filter(|_| self.match_anchor_width),
+                |panel, width| panel.min_w(width.min(max_width)),
+            )
+            .max_w(max_width)
             .max_h((room.height - margin).max(px(0.)))
             .child(self.content);
 
@@ -471,12 +489,14 @@ impl RenderOnce for AnchoredPopover {
                 let anchor = this.anchor;
                 this.placed_for = anchor;
                 let shown = anchor.is_some_and(|anchor| anchor.visible.is_some());
-                if this.shown != shown {
+                let resized =
+                    self.match_anchor_width && anchor.map(|a| a.bounds.size.width) != anchor_width;
+                if this.shown != shown || resized {
                     this.shown = shown;
                     // Observers may read `is_shown`, so tell them once drawing is done.
                     let state = cx.weak_entity();
                     window.defer(cx, move |_, cx| {
-                        state.update(cx, |_, cx| cx.notify()).ok();
+                        state.update(cx, |state, cx| state.redraw(cx)).ok();
                     });
                 }
                 let anchor = anchor.filter(|_| shown)?;

@@ -94,6 +94,7 @@ pub struct SegButton {
     min_width: Option<f32>,
     reserve_bold_width: bool,
     title: Option<SharedString>,
+    shortcut: Option<SharedString>,
     tooltip_delay: Option<Duration>,
     place: Place,
 }
@@ -125,6 +126,7 @@ pub fn seg_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> S
         min_width: None,
         reserve_bold_width: true,
         title: None,
+        shortcut: None,
         tooltip_delay: None,
         place: Place {
             style: None,
@@ -139,6 +141,20 @@ pub fn seg_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> S
 }
 
 impl SegButton {
+    /// A local style takes precedence over the group style.
+    #[must_use]
+    pub fn with_style(mut self, style: SegStyle) -> Self {
+        self.place.style = Some(Rc::new(style));
+        self
+    }
+
+    /// Report the host's keyboard binding to assistive technology.
+    #[must_use]
+    pub fn shortcut(mut self, keys: impl Into<SharedString>) -> Self {
+        self.shortcut = Some(keys.into());
+        self
+    }
+
     #[must_use]
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
@@ -275,6 +291,7 @@ impl RenderOnce for SegButton {
                 Role::Button
             })
             .aria_label(name)
+            .when_some(self.shortcut, |button, keys| button.aria_keyshortcuts(keys))
             .aria_toggled(active.into())
             .report_disabled(disabled)
             .flex()
@@ -332,16 +349,22 @@ impl RenderOnce for SegButton {
                     Some(focus) => button.track_focus(&focus),
                     None => button.focusable().tab_stop(true),
                 };
+                let hover = place.style.as_ref().and_then(|s| s.hover.clone());
+                let focus = place.style.as_ref().and_then(|s| s.focus_visible.clone());
                 button
                     .cursor_pointer()
                     .when(!active, |button| {
                         button.hover(move |style| {
-                            style
-                                .bg(palette.text.opacity(HOVER_OPACITY))
-                                .text_color(palette.text)
+                            hover.unwrap_or_else(|| {
+                                style
+                                    .bg(palette.text.opacity(HOVER_OPACITY))
+                                    .text_color(palette.text)
+                            })
                         })
                     })
-                    .focus_visible(move |style| style.shadow(focus_ring(palette.border)))
+                    .focus_visible(move |style| {
+                        focus.unwrap_or_else(|| style.shadow(focus_ring(palette.border)))
+                    })
             })
             .child(
                 self.content
@@ -349,12 +372,16 @@ impl RenderOnce for SegButton {
             )
             .children(reserve)
             .when_some(self.title, |button, title| {
-                button
+                let button = button
                     .aria_description(title.clone())
-                    .tooltip_show_delay(self.tooltip_delay.unwrap_or(tooltips.delay))
-                    .tooltip(native_tooltip(move |window, cx| {
+                    .tooltip_show_delay(self.tooltip_delay.unwrap_or(tooltips.delay));
+                if let Some(style) = place.style.as_ref().and_then(|s| s.tooltip.clone()) {
+                    button.tooltip(crate::tooltip::text_tooltip(title, style))
+                } else {
+                    button.tooltip(native_tooltip(move |window, cx| {
                         (tooltips.build)(title.clone(), window, cx)
                     }))
+                }
             })
             .on_click(move |_, window, cx| {
                 if let Some(on_click) = on_click.as_ref().filter(|_| !disabled) {
@@ -390,6 +417,9 @@ pub struct SegTrack {
 pub struct SegStyle {
     pub active: gpui::StyleRefinement,
     pub inactive: gpui::StyleRefinement,
+    pub hover: Option<gpui::StyleRefinement>,
+    pub focus_visible: Option<gpui::StyleRefinement>,
+    pub tooltip: Option<gpui::StyleRefinement>,
 }
 
 /// Segments drawn as one control.
@@ -498,7 +528,7 @@ impl RenderOnce for SegGroup {
             .enumerate()
             .map(|(index, mut button)| {
                 button.place = Place {
-                    style: self.style.clone(),
+                    style: button.place.style.or_else(|| self.style.clone()),
                     first: index == 0,
                     last: index + 1 == len,
                     after_active: index > 0 && active == Some(index - 1),
