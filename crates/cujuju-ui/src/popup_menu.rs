@@ -1,4 +1,5 @@
 //! The menu shared by the tiling workspace and the accordion dock.
+use crate::a11y::A11yDisabledExt;
 use crate::hooks::EscapeOwner;
 use crate::theme::theme;
 use gpui::{
@@ -191,6 +192,7 @@ impl Render for PopupMenu {
                     None => item.label.clone(),
                 })
                 .when_some(item.checked, |row, on| row.aria_toggled(on.into()))
+                .aria_disabled(!enabled)
                 .flex()
                 .items_center()
                 .gap_2()

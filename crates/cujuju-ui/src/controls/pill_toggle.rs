@@ -4,7 +4,7 @@ use super::support::{
     Action, DISABLED_OPACITY, EYE, EYE_OFF, Motion, SPINNER, TextIcon, cubic_bezier, focus_ring,
     icon, transition,
 };
-use crate::theme::theme;
+use crate::{a11y::A11yDisabledExt, theme::theme};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, Interactivity,
     KeyboardButton, Rgba, Role, SharedString, Stateful, StyleRefinement, Toggled, Transformation,
@@ -356,6 +356,7 @@ impl RenderOnce for PillToggle {
             .role(if mixed { Role::CheckBox } else { Role::Switch })
             .aria_label(self.label)
             .aria_toggled(toggled)
+            .aria_disabled(self.disabled)
             .map(|toggle| if eye { toggle.rounded_sm() } else { toggle.rounded_full().bg(track) })
             .map(|toggle| {
                 if self.disabled {

@@ -10,6 +10,7 @@ use super::{
     },
 };
 use crate::{
+    a11y::A11yDisabledExt,
     input::{End, Home, TextInput},
     popover::{Placement, PopoverState, anchored_popover, popover_anchor},
     theme::theme,
@@ -1094,7 +1095,8 @@ impl NumberPicker {
             .aria_numeric_value(value)
             .aria_min_numeric_value(spec.min)
             .aria_max_numeric_value(spec.max)
-            .aria_value(self.text(value));
+            .aria_value(self.text(value))
+            .aria_disabled(disabled);
         if this.editing && editable && !disabled && !collapsed {
             let (keys, home, end) = (state.clone(), state.clone(), state.clone());
             let focus = this.input.focus_handle(cx);
@@ -1235,6 +1237,7 @@ impl NumberPicker {
             .debug_selector(move || format!("number-{key}"))
             .role(Role::Button)
             .aria_label(label)
+            .aria_disabled(disabled)
             .child(icon);
         if disabled {
             // Only the symbol fades. A fading background would show what is behind a pop-out.

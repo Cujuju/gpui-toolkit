@@ -1,7 +1,7 @@
 //! Joined buttons that act alone or as one selection.
 
 use super::support::{Action, TextDirection, focus_ring, inset_ring, row};
-use crate::{theme::theme, tooltip::native_tooltip};
+use crate::{a11y::A11yDisabledExt, theme::theme, tooltip::native_tooltip};
 use cujuju_core::list::{ListMove, move_in_list};
 use gpui::{
     AnyElement, AnyView, App, ElementId, FocusHandle, FontWeight, Global, KeyDownEvent, Pixels,
@@ -296,6 +296,7 @@ impl RenderOnce for SegButton {
             })
             .aria_label(name)
             .aria_toggled(active.into())
+            .aria_disabled(disabled)
             .flex()
             .flex_none()
             .flex_col()

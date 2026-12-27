@@ -7,6 +7,7 @@ use super::{
     support::{FocusWatch, On, has_focus, pop_out},
 };
 use crate::{
+    a11y::A11yDisabledExt,
     glass::glass_menu,
     layer::{KeyClaim, Overlay},
     popover::{DismissReason, Placement, PopoverState, anchored_popover, popover_anchor},
@@ -490,6 +491,7 @@ pub(crate) fn combobox(
                 .role(Role::ListBoxOption)
                 .aria_label(label.clone())
                 .aria_selected(*selected)
+                .aria_disabled(!*enabled)
                 .aria_position_in_set(index + 1)
                 .aria_size_of_set(len)
                 .flex_none()
@@ -559,6 +561,7 @@ pub(crate) fn combobox(
                 node.aria_description(title)
             })
             .aria_selected(row.selected)
+            .aria_disabled(!row.enabled)
             .aria_position_in_set(index + 1)
             .aria_size_of_set(controller.rows.len())
             .aria_active_descendant()
@@ -594,6 +597,7 @@ pub(crate) fn combobox(
         .aria_label(spec.label)
         .aria_value(spec.value)
         .aria_expanded(open)
+        .aria_disabled(spec.disabled)
         .flex_none()
         .rounded(px(FOCUS_RADIUS))
         .when(!spec.disabled, |root| {
