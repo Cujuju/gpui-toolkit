@@ -1,4 +1,5 @@
 use super::*;
+use crate::a11y::A11yDisabledExt;
 use gpui::{HighlightStyle, Rgba};
 use std::ops::Range;
 
@@ -62,6 +63,7 @@ pub(super) fn button(
         .role(Role::Button)
         .aria_label(label.clone())
         .when_some(pressed, |b, pressed| b.aria_toggled(pressed.into()))
+        .aria_disabled(!enabled)
         .min_w_0()
         .max_w_full()
         .rounded_md()
@@ -123,4 +125,49 @@ pub(super) fn marked(
         ))
     });
     StyledText::new(text.to_owned()).with_highlights(highlights)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::a11y::test_probe::capture;
+    use gpui::{Role, TestAppContext, Toggled};
+
+    struct Buttons;
+
+    impl Render for Buttons {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let t = theme(cx);
+            div()
+                .child(button("Undo", "Undo", NO_STATE, false, t))
+                .child(button("Reset", "Reset", NO_STATE, true, t))
+                .child(button("Guided", "Guided", true, true, t))
+                .child(button("Manual", "Manual", false, true, t))
+        }
+    }
+
+    #[gpui::test]
+    fn buttons_report_only_the_states_they_have(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Buttons);
+        let (tree, nodes) = capture(cx);
+        for (label, disabled, toggled) in [
+            ("Undo", true, None),
+            ("Reset", false, None),
+            ("Guided", false, Some(Toggled::True)),
+            ("Manual", false, Some(Toggled::False)),
+        ] {
+            let node = nodes
+                .iter()
+                .find(|node| node.label.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("{label}: {tree}"));
+            assert_eq!(node.role, Role::Button);
+            assert_eq!(
+                (node.disabled, node.toggled),
+                (disabled, toggled),
+                "{label}"
+            );
+        }
+        // Windows offers no action for a button that reports itself as selected.
+        assert!(!tree.contains("\"selected\""), "{tree}");
+    }
 }
