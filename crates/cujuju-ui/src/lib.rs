@@ -22,3 +22,15 @@ pub mod virtual_log;
 pub use a11y::open_window;
 pub use controls::tri_state_chip;
 pub use cujuju_core::{TriState, TriStateSelection};
+
+/// Apply just the host's overrides after the control's defaults.
+trait HostStyle: gpui::Styled + Sized {
+    fn host_style(mut self, overrides: Option<&gpui::StyleRefinement>) -> Self {
+        use gpui::prelude::*;
+        if let Some(style) = overrides {
+            self.style().refine(style);
+        }
+        self
+    }
+}
+impl<E: gpui::Styled> HostStyle for E {}

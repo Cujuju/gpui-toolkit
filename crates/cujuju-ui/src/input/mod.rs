@@ -36,7 +36,8 @@ actions!(
     ]
 );
 
-const INPUT_CONTEXT: &str = "CujujuInput";
+/// Use with GPUI's KeyBinding to add host shortcuts for these fields.
+pub const INPUT_CONTEXT: &str = "CujujuInput";
 
 /// Register once in the host application's startup callback.
 pub fn bind_input_keys(cx: &mut App) {
@@ -74,7 +75,31 @@ pub fn bind_input_keys(cx: &mut App) {
     ]);
 }
 
+/// Unset colors follow the window accent.
+#[derive(Clone, Copy, Debug)]
+pub struct TextInputStyle {
+    /// Paint the caret over glyphs and placeholder text. Selection stays behind text.
+    pub caret_on_top: bool,
+    pub caret_width: Pixels,
+    pub caret_color: Option<gpui::Rgba>,
+    pub selection_color: Option<gpui::Rgba>,
+    /// Plain multiline fields only. Single lines fill their host.
+    pub row_height: Pixels,
+}
+impl Default for TextInputStyle {
+    fn default() -> Self {
+        Self {
+            caret_on_top: false,
+            caret_width: gpui::px(1.5),
+            caret_color: None,
+            selection_color: None,
+            row_height: gpui::px(paint::FIELD_HEIGHT),
+        }
+    }
+}
+
 pub struct TextInput {
+    style: TextInputStyle,
     focus: FocusHandle,
     editor: Editor,
     rows: usize,
@@ -99,6 +124,7 @@ impl TextInput {
             scroll: Pixels::default(),
             selecting: false,
             plain: false,
+            style: TextInputStyle::default(),
             disabled: false,
             placeholder: SharedString::default(),
             label: None,
@@ -109,6 +135,19 @@ impl TextInput {
     #[must_use]
     pub fn plain(mut self) -> Self {
         self.plain = true;
+        self
+    }
+
+    #[must_use]
+    pub fn with_style(mut self, mut style: TextInputStyle) -> Self {
+        let defaults = TextInputStyle::default();
+        if !f32::from(style.row_height).is_finite() || style.row_height <= gpui::px(0.) {
+            style.row_height = defaults.row_height;
+        }
+        if !f32::from(style.caret_width).is_finite() || style.caret_width <= gpui::px(0.) {
+            style.caret_width = defaults.caret_width;
+        }
+        self.style = style;
         self
     }
 
@@ -222,7 +261,11 @@ impl Render for TextInput {
             .id(("input", cx.entity_id()))
             .track_focus(&self.focus.clone().tab_stop(!self.disabled))
             .key_context(INPUT_CONTEXT)
-            .role(Role::TextInput)
+            .role(if self.rows > 1 {
+                Role::MultilineTextInput
+            } else {
+                Role::TextInput
+            })
             .report_disabled(self.disabled)
             .when_some(self.label.clone(), |field, label| field.aria_label(label))
             .when(self.rows > 1, |field| {

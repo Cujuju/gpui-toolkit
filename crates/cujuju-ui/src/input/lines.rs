@@ -65,8 +65,11 @@ impl TextInput {
             return;
         }
         let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
         match key {
-            "enter" if !self.disabled => self.insert("\n", w, cx),
+            "enter" if !self.disabled && !modifiers.platform && !modifiers.control => {
+                self.insert("\n", w, cx)
+            }
             "down" | "up" => {
                 let pos = self.editor.cursor();
                 let start = self.text()[..pos].rfind('\n').map_or(0, |i| i + 1);
@@ -99,7 +102,9 @@ impl TextInput {
     }
     /// A single line fills the field, which a plain input takes from its host.
     pub(super) fn row_height(&self, bounds: Bounds<Pixels>) -> Pixels {
-        if self.rows > 1 {
+        if self.rows > 1 && self.plain {
+            self.style.row_height
+        } else if self.rows > 1 {
             px(FIELD_HEIGHT)
         } else {
             bounds.size.height

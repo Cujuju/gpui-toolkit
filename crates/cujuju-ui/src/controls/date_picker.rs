@@ -551,12 +551,11 @@ impl RenderOnce for DatePicker {
                     })
                     .collect();
                 ComboList {
-                    surface: |surface| {
-                        surface
-                            .min_w(px(LIST_MIN_WIDTH))
-                            .max_h(px(LIST_MAX_HEIGHT))
-                            .py(px(LIST_PADDING))
-                    },
+                    panel_style: None,
+                    surface: div()
+                        .min_w(px(LIST_MIN_WIDTH))
+                        .max_h(px(LIST_MAX_HEIGHT))
+                        .py(px(LIST_PADDING)),
                     notice,
                     rows,
                 }

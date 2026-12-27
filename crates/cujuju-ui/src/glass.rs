@@ -4,6 +4,7 @@
 //! uses `GlassBackdrop::Opaque`, which keeps text readable. Use `GlassBackdrop::WindowBlur`
 //! where the desktop shows through, after `set_window_blur`.
 
+use crate::HostStyle;
 use crate::{hooks::FocusScrollExt, slider::slider, theme::theme};
 pub use cujuju_core::glass::{MenuTintKnobs, MenuTintPreset, TintKnob};
 use gpui::{
@@ -233,6 +234,7 @@ type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
 /// A menu shell with an optional header, a scrolling body and an optional footer.
 #[derive(IntoElement)]
 pub struct GlassMenu {
+    surface_style: Option<Box<gpui::StyleRefinement>>,
     id: ElementId,
     title: Option<AnyElement>,
     actions: Vec<AnyElement>,
@@ -249,6 +251,7 @@ pub struct GlassMenu {
 
 pub fn glass_menu(id: impl Into<ElementId>) -> GlassMenu {
     GlassMenu {
+        surface_style: None,
         id: id.into(),
         title: None,
         actions: Vec::new(),
@@ -265,6 +268,11 @@ pub fn glass_menu(id: impl Into<ElementId>) -> GlassMenu {
 }
 
 impl GlassMenu {
+    pub(crate) fn surface_style(mut self, style: Option<Box<gpui::StyleRefinement>>) -> Self {
+        self.surface_style = style;
+        self
+    }
+
     /// Long text is shortened with an ellipsis. An empty title counts as omitted.
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         let title = title.into();
@@ -427,6 +435,7 @@ impl RenderOnce for GlassMenu {
             .flex_col()
             .min_h_0()
             .text_sm()
+            .host_style(self.surface_style.as_deref())
             .when(!self.overflow_visible, |menu| menu.overflow_hidden())
             .children(header)
             .children(self.pinned.map(|pinned| div().flex_none().child(pinned)))

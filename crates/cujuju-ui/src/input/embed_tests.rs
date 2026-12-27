@@ -5,19 +5,26 @@ use gpui::{
 };
 
 struct Host {
+    height: Pixels,
+    enter_keys: usize,
     input: Entity<TextInput>,
     other: FocusHandle,
 }
 
 impl Render for Host {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .on_key_down(cx.listener(|host, event: &gpui::KeyDownEvent, _, _| {
+                if event.keystroke.key == "enter" {
+                    host.enter_keys += 1;
+                }
+            }))
             .p(px(10.))
             .child(
                 div()
                     .debug_selector(|| "cell".into())
                     .w(px(60.))
-                    .h(px(18.))
+                    .h(self.height)
                     .text_size(px(10.))
                     .text_center()
                     .child(self.input.clone()),
@@ -32,6 +39,8 @@ fn host(
 ) -> (Entity<TextInput>, FocusHandle, &mut VisualTestContext) {
     cx.update(bind_input_keys);
     let (host, cx) = cx.add_window_view(|_, cx| Host {
+        enter_keys: 0,
+        height: px(18.),
         input: cx.new(|cx| build(TextInput::new("12", cx))),
         other: cx.focus_handle().tab_stop(true),
     });
@@ -154,6 +163,8 @@ fn a_disabled_input_blocks_edits_until_it_is_enabled(cx: &mut TestAppContext) {
 fn several_lines_take_a_placeholder_and_can_be_disabled(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     let (host, cx) = cx.add_window_view(|_, cx| Host {
+        enter_keys: 0,
+        height: px(18.),
         input: cx.new(|cx| {
             TextInput::multiline("", 3, cx)
                 .plain()
@@ -173,6 +184,8 @@ fn several_lines_take_a_placeholder_and_can_be_disabled(cx: &mut TestAppContext)
     cx.simulate_input("ab");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("cd");
+    cx.simulate_keystrokes("cmd-enter ctrl-enter");
+    host.read_with(cx, |host, _| assert_eq!(host.enter_keys, 2));
     assert_eq!(text(&input, cx), "ab\ncd");
     // The host has room for one line, so that is the line with the caret.
     let field = input.read_with(cx, |input, _| {
@@ -191,4 +204,35 @@ fn several_lines_take_a_placeholder_and_can_be_disabled(cx: &mut TestAppContext)
     cx.run_until_parked();
     cx.simulate_keystrokes("enter backspace");
     assert_eq!(text(&input, cx), edited);
+}
+
+#[gpui::test]
+fn plain_rows_fit_and_hit_the_same_two_lines(cx: &mut TestAppContext) {
+    cx.update(bind_input_keys);
+    let (host, cx) = cx.add_window_view(|_, cx| Host {
+        enter_keys: 0,
+        height: px(36.),
+        input: cx.new(|cx| {
+            TextInput::multiline("ab\ncd", 3, cx)
+                .plain()
+                .with_style(TextInputStyle {
+                    row_height: px(18.),
+                    ..Default::default()
+                })
+        }),
+        other: cx.focus_handle(),
+    });
+    cx.run_until_parked();
+    let input = host.read_with(cx, |host, _| host.input.clone());
+    let field = input.read_with(cx, |input, _| {
+        let field = input.bounds.unwrap();
+        let lines = input.rectangles(0..5, field);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1].bottom(), field.bottom());
+        field
+    });
+    cx.simulate_click(field.origin + point(px(1.), px(19.)), Modifiers::none());
+    input.read_with(cx, |input, _| assert_eq!(input.selection_utf16(), 3..3));
+    cx.simulate_keystrokes("up");
+    input.read_with(cx, |input, _| assert_eq!(input.selection_utf16(), 0..0));
 }

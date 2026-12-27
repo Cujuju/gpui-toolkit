@@ -1,5 +1,6 @@
 //! A modal confirmation for actions that destroy data or cannot be undone.
 
+use crate::HostStyle;
 use crate::{
     hooks::claim_space,
     layer::{
@@ -44,30 +45,62 @@ type OnError = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
 type Settle = Box<dyn FnOnce(&mut Window, &mut App)>;
 
+#[derive(Clone, Default)]
+pub struct AlertDialogStyle {
+    pub panel: gpui::StyleRefinement,
+    pub backdrop: gpui::StyleRefinement,
+    pub title: gpui::StyleRefinement,
+    pub description: gpui::StyleRefinement,
+    pub text: gpui::StyleRefinement,
+    pub actions: gpui::StyleRefinement,
+    pub confirm_hover: gpui::StyleRefinement,
+    pub cancel_hover: gpui::StyleRefinement,
+    /// Replace the default focus border with a keyboard-only focus treatment.
+    pub focus_visible: Option<gpui::StyleRefinement>,
+    pub confirm: gpui::StyleRefinement,
+    pub cancel: gpui::StyleRefinement,
+}
+
 #[derive(Clone)]
 pub struct AlertDialogOptions {
+    style: Option<Rc<AlertDialogStyle>>,
     title: SharedString,
     description: Option<SharedString>,
     confirm_label: SharedString,
     cancel_label: SharedString,
     destructive: bool,
+    dismiss_on_backdrop: bool,
     on_confirm: Option<OnConfirm>,
     on_confirm_error: Option<OnError>,
     on_close: Option<OnClose>,
 }
 
 impl AlertDialogOptions {
+    #[must_use]
+    pub fn with_style(mut self, style: AlertDialogStyle) -> Self {
+        self.style = Some(Rc::new(style));
+        self
+    }
+
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
             title: title.into(),
+            style: None,
             description: None,
             confirm_label: "Confirm".into(),
             cancel_label: "Cancel".into(),
             destructive: false,
+            dismiss_on_backdrop: false,
             on_confirm: None,
             on_confirm_error: None,
             on_close: None,
         }
+    }
+
+    /// Treat a left press outside the panel as Cancel, except while confirmation is pending.
+    pub fn dismiss_on_backdrop(mut self, dismiss: bool) -> Self {
+        self.dismiss_on_backdrop = dismiss;
+        self
     }
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -627,7 +660,19 @@ impl Render for AlertDialog {
                         .aria_description("Unavailable while the action is running")
                 })
                 .when(!pending, |button| button.cursor_pointer())
-                .focus(move |style| style.border_color(palette.text))
+                .map(|button| {
+                    match options
+                        .style
+                        .as_ref()
+                        .and_then(|s| s.focus_visible.as_ref())
+                    {
+                        Some(visible) => {
+                            let visible = visible.clone();
+                            button.focus_visible(move |_| visible)
+                        }
+                        None => button.focus(move |style| style.border_color(palette.text)),
+                    }
+                })
         };
         let this = cx.entity();
         let settling = this.clone();
@@ -652,10 +697,18 @@ impl Render for AlertDialog {
             .flex_none()
             .justify_end()
             .gap_2()
+            .host_style(options.style.as_ref().map(|s| &s.actions))
             .child(
                 button("cancel", &options.cancel_label, &self.cancel)
                     .border_color(palette.border)
                     .bg(palette.surface_2)
+                    .host_style(options.style.as_ref().map(|s| &s.cancel))
+                    .when_some(
+                        options.style.clone().filter(|_| !pending),
+                        |button, style| {
+                            button.hover(move |hover| hover.host_style(Some(&style.cancel_hover)))
+                        },
+                    )
                     .relative()
                     .child(touch(Button::Cancel))
                     .child(options.cancel_label.clone())
@@ -674,6 +727,13 @@ impl Render for AlertDialog {
                     .border_color(fill)
                     .bg(fill)
                     .text_color(white())
+                    .host_style(options.style.as_ref().map(|s| &s.confirm))
+                    .when_some(
+                        options.style.clone().filter(|_| !pending),
+                        |button, style| {
+                            button.hover(move |hover| hover.host_style(Some(&style.confirm_hover)))
+                        },
+                    )
                     .relative()
                     .child(probe)
                     .child(touch(Button::Confirm))
@@ -703,6 +763,7 @@ impl Render for AlertDialog {
             .flex()
             .flex_col()
             .gap_3()
+            .host_style(options.style.as_ref().map(|s| &s.text))
             .child(
                 div()
                     .debug_selector(|| "alert-dialog-title".into())
@@ -710,14 +771,16 @@ impl Render for AlertDialog {
                     .text_base()
                     .line_height(rems(TITLE_LINE_HEIGHT))
                     .font_weight(FontWeight::SEMIBOLD)
+                    .host_style(options.style.as_ref().map(|s| &s.title))
                     .child(options.title.clone()),
             )
-            .children(
-                options
-                    .description
-                    .clone()
-                    .map(|text| div().flex_none().text_color(palette.muted).child(text)),
-            )
+            .children(options.description.clone().map(|text| {
+                div()
+                    .flex_none()
+                    .text_color(palette.muted)
+                    .host_style(options.style.as_ref().map(|s| &s.description))
+                    .child(text)
+            }))
             .children(self.error.clone().map(|error| {
                 div()
                     .id("error")
@@ -732,6 +795,9 @@ impl Render for AlertDialog {
             .id("alert-dialog")
             .debug_selector(|| "alert-dialog".into())
             .track_focus(&self.scope)
+            .when(options.dismiss_on_backdrop, |panel| {
+                panel.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            })
             .capture_key_down(move |event, window, cx| {
                 Self::settle_key(&settling, event, window, cx);
             })
@@ -748,6 +814,7 @@ impl Render for AlertDialog {
                 panel.aria_description(text)
             })
             .w(px(WIDTH).min(viewport.width - px(WINDOW_MARGIN * 2.)))
+            .max_w((viewport.width - px(WINDOW_MARGIN * 2.)).max(px(0.)))
             .max_h(viewport.height - px(WINDOW_MARGIN * 2.))
             .overflow_hidden()
             .flex()
@@ -761,6 +828,7 @@ impl Render for AlertDialog {
             .shadow_xl()
             .text_sm()
             .text_color(palette.text)
+            .host_style(options.style.as_ref().map(|s| &s.panel))
             .child(text)
             .child(actions);
 
@@ -773,6 +841,18 @@ impl Render for AlertDialog {
             .items_center()
             .justify_center()
             .bg(black().opacity(BACKDROP_OPACITY))
+            .host_style(options.style.as_ref().map(|s| &s.backdrop))
+            .when(options.dismiss_on_backdrop, |backdrop| {
+                backdrop.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|dialog, _, window, cx| {
+                        cx.stop_propagation();
+                        if dialog.is_in_front(window) {
+                            dialog.request_close(window, cx);
+                        }
+                    }),
+                )
+            })
             .child(panel);
         floating(&self.layer, backdrop, |_, _, _| Some(Point::default())).into_any_element()
     }

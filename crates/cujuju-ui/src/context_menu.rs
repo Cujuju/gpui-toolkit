@@ -1,7 +1,9 @@
 //! A menu opened at a point, with submenus, sliders, checks and button rows.
 
+use crate::HostStyle;
 use crate::{
     a11y::A11yDisabledExt,
+    controls::{HoldAction, HoldShape, hold_indicator},
     glass::{GlassMenuPalette, glass_menu, host_palette, menu_palette, readable},
     hooks::floating_bounds,
     input::TextInput,
@@ -13,8 +15,10 @@ use crate::{
     theme::theme,
     tooltip::native_tooltip,
 };
+use cujuju_core::hold::HoldConfig;
 use cujuju_core::overlay::{
-    PointerSample, SubmenuHover, place_at_point, place_submenu, submenu_max_height,
+    Placement, PointerSample, PopoverPlacement, SubmenuHover, place_at_point, place_submenu,
+    submenu_max_height,
 };
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, DispatchPhase, ElementId, Entity, FocusHandle,
@@ -26,6 +30,7 @@ use std::{
     ops::RangeInclusive,
     rc::Rc,
     sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
 };
 
 static NEXT_LEVEL: AtomicUsize = AtomicUsize::new(0);
@@ -47,6 +52,8 @@ type RenderHeader = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 #[derive(Clone)]
 pub struct MenuItem {
+    hold: Option<Duration>,
+    indicator: Option<Rc<dyn Fn(f32) -> AnyElement>>,
     label: SharedString,
     on_click: Action,
     danger: bool,
@@ -68,6 +75,8 @@ impl MenuItem {
             label: label.into(),
             on_click: Rc::new(on_click),
             danger: false,
+            hold: None,
+            indicator: None,
             disabled: false,
             disabled_reason: None,
             icon: None,
@@ -76,6 +85,18 @@ impl MenuItem {
             checked: None,
             shortcut: None,
         }
+    }
+
+    /// Require an uninterrupted pointer, Enter or Space press. Short clicks never activate.
+    pub fn hold_to_confirm(mut self, duration: Duration) -> Self {
+        self.hold = Some(duration);
+        self
+    }
+
+    /// Draw the progress of a hold-to-confirm item over its row.
+    pub fn hold_indicator<E: IntoElement>(mut self, build: impl Fn(f32) -> E + 'static) -> Self {
+        self.indicator = Some(Rc::new(move |progress| build(progress).into_any_element()));
+        self
     }
 
     pub fn danger(mut self) -> Self {
@@ -191,6 +212,7 @@ impl Submenu {
             label: label.into(),
             icon: None,
             entries: entries.into_iter().collect(),
+
             searchable: false,
             disabled: false,
         }
@@ -335,8 +357,20 @@ impl From<Submenu> for MenuEntry {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct ContextMenuStyle {
+    pub panel: gpui::StyleRefinement,
+    pub row: gpui::StyleRefinement,
+    pub hover: gpui::StyleRefinement,
+    pub checked: gpui::StyleRefinement,
+    pub danger: gpui::StyleRefinement,
+    pub shortcut: gpui::StyleRefinement,
+    pub icon: gpui::StyleRefinement,
+}
+
 #[derive(Clone)]
 pub struct ContextMenuOptions {
+    style: Option<Rc<ContextMenuStyle>>,
     entries: Rc<[MenuEntry]>,
     header: Option<RenderHeader>,
     min_width: Pixels,
@@ -345,8 +379,15 @@ pub struct ContextMenuOptions {
 }
 
 impl ContextMenuOptions {
+    #[must_use]
+    pub fn with_style(mut self, style: ContextMenuStyle) -> Self {
+        self.style = Some(Rc::new(style));
+        self
+    }
+
     pub fn new(entries: impl IntoIterator<Item = MenuEntry>) -> Self {
         Self {
+            style: None,
             entries: entries.into_iter().collect(),
             header: None,
             min_width: px(MIN_WIDTH),
@@ -401,6 +442,7 @@ struct Level {
     bounds: Option<Bounds<Pixels>>,
     triggers: HashMap<usize, Bounds<Pixels>>,
     stops: HashMap<Stop, FocusHandle>,
+    holds: HashMap<usize, Entity<HoldAction>>,
     _search_changed: Option<Subscription>,
 }
 
@@ -418,6 +460,7 @@ impl Level {
             bounds: None,
             triggers: HashMap::new(),
             stops: HashMap::new(),
+            holds: HashMap::new(),
             _search_changed: None,
         }
     }
@@ -476,6 +519,7 @@ pub struct ContextMenu {
     focus: FocusHandle,
     options: ContextMenuOptions,
     position: Point<Pixels>,
+    anchor: Option<(Bounds<Pixels>, Placement)>,
     levels: Vec<Level>,
     timer: Option<Task<()>>,
     /// The control that the last touch began on, with the id of its level and the appearance of the
@@ -494,6 +538,7 @@ impl ContextMenu {
             focus,
             options: ContextMenuOptions::new([]),
             position: Point::default(),
+            anchor: None,
             levels: Vec::new(),
             timer: None,
             touched: None,
@@ -516,10 +561,24 @@ impl ContextMenu {
         self.levels = vec![Level::new(options.entries.clone(), "".into(), cx)];
         self.options = options;
         self.position = position;
+        self.anchor = None;
         self.timer = None;
         self.layer.open(window, cx);
         self.layer.focus(&self.focus, window, cx);
         cx.notify();
+    }
+
+    /// Open against the trigger's window bounds. Vertical placements flip when space runs out.
+    pub fn open_anchored(
+        &mut self,
+        anchor: Bounds<Pixels>,
+        placement: Placement,
+        options: ContextMenuOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open(anchor.origin, options, window, cx);
+        self.anchor = Some((anchor, placement));
     }
 
     /// Moves an open menu. Its submenus close.
@@ -529,7 +588,7 @@ impl ContextMenu {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.position != position {
+        if self.anchor.take().is_some() || self.position != position {
             self.position = position;
             if let Some(focus) = self.set_submenu(0, None, window, cx) {
                 window.focus(&focus, cx);
@@ -869,6 +928,7 @@ impl Overlay for ContextMenu {
 
 /// Lets host content open a submenu from inside a custom row.
 pub struct CustomRow {
+    style: Option<Rc<ContextMenuStyle>>,
     menu: WeakEntity<ContextMenu>,
     level: usize,
     row: usize,
@@ -891,7 +951,7 @@ impl CustomRow {
             submenu,
             self.open,
             focus,
-            self.palette,
+            (self.palette, self.style.clone()),
         )
         .child(content)
         .into_any_element()
@@ -902,6 +962,7 @@ fn row_base(
     id: impl Into<ElementId>,
     palette: GlassMenuPalette,
     disabled: bool,
+    style: Option<Rc<ContextMenuStyle>>,
 ) -> Stateful<gpui::Div> {
     div()
         .id(id)
@@ -911,14 +972,19 @@ fn row_base(
         .gap_2()
         .px(px(ROW_PADDING_X))
         .py(px(ROW_PADDING_Y))
+        .host_style(style.as_ref().map(|s| &s.row))
         .report_disabled(disabled)
         .map(|row| {
             if disabled {
                 row.opacity(DISABLED_OPACITY)
             } else {
+                let highlight = move |s: gpui::StyleRefinement| {
+                    s.bg(palette.surface_raised)
+                        .host_style(style.as_ref().map(|s| &s.hover))
+                };
                 row.cursor_pointer()
-                    .hover(move |style| style.bg(palette.surface_raised))
-                    .focus(move |style| style.bg(palette.surface_raised))
+                    .hover(highlight.clone())
+                    .focus(highlight)
             }
         })
 }
@@ -942,11 +1008,11 @@ fn submenu_trigger(
     submenu: &Submenu,
     open: bool,
     focus: &FocusHandle,
-    palette: GlassMenuPalette,
+    (palette, style): (GlassMenuPalette, Option<Rc<ContextMenuStyle>>),
 ) -> Stateful<gpui::Div> {
     let measured = menu.clone();
     let stop = (row, 0);
-    row_base(("submenu", row), palette, submenu.disabled)
+    row_base(("submenu", row), palette, submenu.disabled, style)
         .role(Role::MenuItem)
         .aria_label(submenu.label.clone())
         .aria_expanded(open)
@@ -980,10 +1046,11 @@ fn submenu_trigger(
         }))
 }
 
-fn icon_slot(icon: AnyElement) -> impl IntoElement {
+fn icon_slot(icon: AnyElement, style: Option<&ContextMenuStyle>) -> impl IntoElement {
     div()
         .flex_none()
         .w(px(ICON_WIDTH))
+        .host_style(style.map(|s| &s.icon))
         .flex()
         .justify_center()
         .child(icon)
@@ -998,6 +1065,39 @@ impl ContextMenu {
         }
     }
 
+    fn item_hold(
+        &mut self,
+        level: usize,
+        row: usize,
+        item: &MenuItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<HoldAction>> {
+        let duration = item.hold.filter(|_| !item.disabled)?;
+        let menu = cx.weak_entity();
+        let id = self.levels[level].id;
+        let hold = self.levels[level].holds.entry(row).or_insert_with(|| {
+            let action = item.on_click.clone();
+            let keep = item.keep_open;
+            let hold = cx.new(|cx| {
+                HoldAction::new(HoldConfig::new(duration), window, cx, move |window, cx| {
+                    let Some(menu) = menu.upgrade() else { return };
+                    let state = menu.read(cx);
+                    if state.levels.get(level).is_some_and(|current| {
+                        current.id == id && current.enabled_stops(cx).contains(&(row, 0))
+                    }) && !state.layer.is_covered(window, cx)
+                        && !state.layer.is_superseded(window, cx)
+                    {
+                        Self::activate(&menu, &action, keep, window, cx);
+                    }
+                })
+            });
+            cx.observe(&hold, |_, _, cx| cx.notify()).detach();
+            hold
+        });
+        Some(hold.clone())
+    }
+
     fn render_entry(
         &mut self,
         level: usize,
@@ -1007,6 +1107,7 @@ impl ContextMenu {
     ) -> AnyElement {
         let palette = self.palette(window, cx);
         let this = cx.entity();
+        let style = self.options.style.clone();
         let entry = self.levels[level].entries[row].clone();
         let open = self.levels[level].hover.active() == Some(row);
         let id = self.levels[level].id;
@@ -1026,7 +1127,10 @@ impl ContextMenu {
                 let label = item.label.clone();
                 let selector = label.clone();
                 let (action, keep) = (item.on_click.clone(), item.keep_open);
-                let content = row_base(("item", row), palette, item.disabled)
+                let item_danger = item.danger;
+                let indicator = item.indicator.clone();
+                let hold = self.item_hold(level, row, &item, window, cx);
+                let content = row_base(("item", row), palette, item.disabled, style.clone())
                     .debug_selector(move || format!("menu-{selector}"))
                     .role(if checked.is_some() {
                         Role::MenuItemCheckBox
@@ -1039,27 +1143,57 @@ impl ContextMenu {
                         item.aria_keyshortcuts(keys)
                     })
                     .when_some(reason.clone(), |item, reason| item.aria_description(reason))
-                    .when(item.danger, |item| item.text_color(danger))
+                    .when(checked == Some(true), |item| {
+                        item.host_style(style.as_ref().map(|s| &s.checked))
+                    })
+                    .when(item.danger, |item| {
+                        item.text_color(danger)
+                            .host_style(style.as_ref().map(|s| &s.danger))
+                    })
                     .when(!item.disabled, |item| {
                         item.when_some(focus, |item, focus| item.track_focus(&focus))
-                            .child(note_touch(this.downgrade(), level, (row, 0)))
-                            .on_click(move |click: &ClickEvent, window, cx| {
-                                let takes = this.update(cx, |menu, _| {
-                                    menu.takes_click(id, (row, 0), click, window)
-                                });
-                                if !takes {
-                                    return;
+                            .map(|item| {
+                                if let Some(hold) = hold {
+                                    let progress = hold.read(cx).progress();
+                                    let color = if item_danger {
+                                        danger
+                                    } else {
+                                        theme(window, cx).accent.into()
+                                    };
+                                    return HoldAction::target(
+                                        &hold,
+                                        item.aria_description("Hold to confirm").child(
+                                            indicator.map_or_else(
+                                                || {
+                                                    hold_indicator(progress, color)
+                                                        .shape(HoldShape::Rect)
+                                                        .into_any_element()
+                                                },
+                                                |build| build(progress),
+                                            ),
+                                        ),
+                                    );
                                 }
-                                Self::activate(&this, &action, keep, window, cx);
+                                item.child(note_touch(this.downgrade(), level, (row, 0)))
+                                    .on_click(move |click: &ClickEvent, window, cx| {
+                                        let takes = this.update(cx, |menu, _| {
+                                            menu.takes_click(id, (row, 0), click, window)
+                                        });
+                                        if !takes {
+                                            return;
+                                        }
+                                        Self::activate(&this, &action, keep, window, cx);
+                                    })
                             })
                     })
-                    .children(icon.map(icon_slot))
+                    .children(icon.map(|icon| icon_slot(icon, style.as_deref())))
                     .child(div().flex_1().min_w_0().truncate().child(label))
                     .children(item.shortcut.clone().map(|keys| {
                         div()
                             .flex_none()
                             .text_xs()
                             .text_color(palette.text_muted)
+                            .host_style(style.as_ref().map(|s| &s.shortcut))
                             .child(keys)
                     }))
                     .children(checked.map(|checked| {
@@ -1106,6 +1240,7 @@ impl ContextMenu {
                     .gap_1()
                     .px(px(ROW_PADDING_X))
                     .py(px(ROW_PADDING_Y))
+                    .host_style(style.as_ref().map(|s| &s.row))
                     // Arrow keys adjust the slider under the pointer without a click.
                     .on_hover(move |hovered, window, cx| {
                         if *hovered {
@@ -1143,10 +1278,10 @@ impl ContextMenu {
                     &submenu,
                     open,
                     &focus,
-                    palette,
+                    (palette, style.clone()),
                 )
                 .debug_selector(move || format!("menu-{selector}"))
-                .children(icon.map(icon_slot))
+                .children(icon.map(|icon| icon_slot(icon, style.as_deref())))
                 .child(
                     div()
                         .flex_1()
@@ -1166,7 +1301,7 @@ impl ContextMenu {
                         let icon = button.icon.as_ref().and_then(|icon| icon(window, cx));
                         let (this, action) = (this.clone(), button.on_click.clone());
                         let selector = button.label.clone();
-                        row_base(("button", index), palette, button.disabled)
+                        row_base(("button", index), palette, button.disabled, style.clone())
                             .debug_selector(move || format!("menu-{selector}"))
                             .role(Role::MenuItem)
                             .aria_label(button.label.clone())
@@ -1188,7 +1323,7 @@ impl ContextMenu {
                                         Self::activate(&this, &action, false, window, cx);
                                     })
                             })
-                            .children(icon.map(icon_slot))
+                            .children(icon.map(|icon| icon_slot(icon, style.as_deref())))
                             .child(button.label)
                     })
                     .collect();
@@ -1206,6 +1341,7 @@ impl ContextMenu {
                     .as_ref()
                     .and_then(|_| self.stop(level, (row, 0), cx));
                 let custom = CustomRow {
+                    style,
                     menu: this.downgrade(),
                     level,
                     row,
@@ -1247,6 +1383,12 @@ impl ContextMenu {
             .map(|header| header(window, cx));
 
         let list = glass_menu(("menu", index))
+            .surface_style(
+                self.options
+                    .style
+                    .as_ref()
+                    .map(|s| Box::new(s.panel.clone())),
+            )
             .when(self.options.solid, |menu| menu.plain())
             .track_scroll(&self.levels[index].scroll)
             .when_some(header, |menu, header| menu.title_element(header))
@@ -1295,13 +1437,28 @@ impl ContextMenu {
             }));
 
         let position_at = self.position;
+        let anchor = self.anchor;
         let level_panel = floating(&self.layer, panel, move |measured, window, cx| {
             let bounds = rect(floating_bounds(window, cx));
             let size = extent(measured);
             this.update(cx, |menu, _| {
                 let origin = if index == 0 {
-                    let point = (position_at.x.into(), position_at.y.into());
-                    place_at_point(point, size, bounds, MARGIN)
+                    if let Some((anchor, placement)) = anchor {
+                        PopoverPlacement {
+                            placement,
+                            margin: MARGIN,
+                            flips: true,
+                            ..Default::default()
+                        }
+                        .place(rect(anchor), None, size, bounds)
+                    } else {
+                        place_at_point(
+                            (position_at.x.into(), position_at.y.into()),
+                            size,
+                            bounds,
+                            MARGIN,
+                        )
+                    }
                 } else {
                     let parent = menu.levels.get(index - 1)?;
                     let trigger = parent.triggers.get(&parent.hover.active()?)?;

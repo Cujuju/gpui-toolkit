@@ -473,6 +473,7 @@ pub(crate) fn combobox(
     let face = face(&view, window, cx);
     let panel = open.then(|| {
         let ComboList {
+            panel_style,
             surface,
             notice,
             rows,
@@ -519,14 +520,14 @@ pub(crate) fn combobox(
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .children(rows);
-        let content = div()
+        let content = surface
             .flex()
             .flex_col()
             .min_h_0()
-            .map(surface)
             .children(notice)
             .child(list);
         let surface = glass_menu("surface")
+            .surface_style(panel_style)
             .plain()
             .overflow_visible()
             .child(content);
@@ -622,7 +623,8 @@ pub(crate) fn combobox(
 const FOCUS_RADIUS: f32 = 6.;
 
 pub(crate) struct ComboList {
-    pub surface: fn(Div) -> Div,
+    pub panel_style: Option<Box<gpui::StyleRefinement>>,
+    pub surface: Div,
     pub notice: Option<AnyElement>,
     pub rows: Vec<Div>,
 }

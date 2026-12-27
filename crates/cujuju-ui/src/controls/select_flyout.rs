@@ -7,6 +7,7 @@ use super::{
         CHEVRON_DOWN, DISABLED_OPACITY, HOVER_OPACITY, OnRef, TextDirection, focus_ring, icon, row,
     },
 };
+use crate::HostStyle;
 use crate::{popover::Placement, theme::theme};
 use gpui::{AnyElement, App, ElementId, SharedString, Window, div, prelude::*, px};
 use std::rc::Rc;
@@ -69,8 +70,26 @@ impl SelectOption {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct SelectStyle {
+    /// The focusable wrapper controls how much room the select takes in a flex layout.
+    pub root: gpui::StyleRefinement,
+    pub trigger: gpui::StyleRefinement,
+    pub hover: gpui::StyleRefinement,
+    pub focus_visible: gpui::StyleRefinement,
+    pub chevron: gpui::StyleRefinement,
+    pub panel: gpui::StyleRefinement,
+    pub list: gpui::StyleRefinement,
+    pub row: gpui::StyleRefinement,
+    pub active: gpui::StyleRefinement,
+    pub selected: gpui::StyleRefinement,
+}
+
 #[derive(IntoElement)]
 pub struct SelectFlyout {
+    trigger: Option<Box<dyn FnOnce(SharedString, bool) -> AnyElement>>,
+    placement: Placement,
+    style: Option<Rc<SelectStyle>>,
     id: ElementId,
     label: SharedString,
     value: Option<SharedString>,
@@ -94,6 +113,9 @@ pub fn select_flyout(
         value,
         options: options.into_iter().collect(),
         placeholder: "Select…".into(),
+        trigger: None,
+        placement: Placement::BelowStart,
+        style: None,
         title: None,
         disabled: false,
         on_change: Rc::new(on_change),
@@ -101,6 +123,30 @@ pub fn select_flyout(
 }
 
 impl SelectFlyout {
+    /// Replace the face with non-interactive host content. Receives the shown label and open state.
+    #[must_use]
+    pub fn trigger<E: IntoElement>(
+        mut self,
+        build: impl FnOnce(SharedString, bool) -> E + 'static,
+    ) -> Self {
+        self.trigger = Some(Box::new(move |text, open| {
+            build(text, open).into_any_element()
+        }));
+        self
+    }
+
+    #[must_use]
+    pub fn placement(mut self, placement: Placement) -> Self {
+        self.placement = placement;
+        self
+    }
+
+    #[must_use]
+    pub fn with_style(mut self, style: SelectStyle) -> Self {
+        self.style = Some(Rc::new(style));
+        self
+    }
+
     /// Shown when the value matches no option, or one without a label.
     #[must_use]
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
@@ -155,7 +201,7 @@ impl RenderOnce for SelectFlyout {
             rows: rows.clone(),
             disabled: self.disabled,
             is_menu: true,
-            placement: Placement::BelowStart,
+            placement: self.placement,
             controlled_open: None,
             on_open_change: None,
             on_commit: Rc::new(move |index, window, cx| on_change(&values[index], window, cx)),
@@ -166,40 +212,53 @@ impl RenderOnce for SelectFlyout {
             window,
             cx,
             |view, _, _| {
-                row(rtl)
-                    .items_center()
-                    .gap(px(ROW_GAP))
-                    .h(px(HEIGHT))
-                    .map(|face| {
-                        let (start, end) = (px(PADDING_START), px(PADDING_END));
-                        if rtl {
-                            face.pr(start).pl(end)
+                let face = if let Some(trigger) = self.trigger {
+                    div().child(trigger(text, view.open))
+                } else {
+                    row(rtl)
+                        .items_center()
+                        .gap(px(ROW_GAP))
+                        .h(px(HEIGHT))
+                        .map(|face| {
+                            let (start, end) = (px(PADDING_START), px(PADDING_END));
+                            if rtl {
+                                face.pr(start).pl(end)
+                            } else {
+                                face.pl(start).pr(end)
+                            }
+                        })
+                        .rounded(px(RADIUS))
+                        .border_1()
+                        .border_color(if view.open {
+                            palette.accent
                         } else {
-                            face.pl(start).pr(end)
-                        }
-                    })
-                    .rounded(px(RADIUS))
-                    .border_1()
-                    .border_color(if view.open {
-                        palette.accent
-                    } else {
-                        palette.border
-                    })
-                    .bg(palette.surface_2)
-                    .text_size(px(FONT_SIZE))
-                    .text_color(if known { palette.text } else { palette.muted })
-                    .children(selected_icon.map(|icon| icon()))
-                    .child(div().flex_1().min_w_0().truncate().child(text))
-                    .child(icon(CHEVRON_DOWN, CHEVRON_SIZE).text_color(palette.muted))
+                            palette.border
+                        })
+                        .bg(palette.surface_2)
+                        .text_size(px(FONT_SIZE))
+                        .text_color(if known { palette.text } else { palette.muted })
+                        .children(selected_icon.map(|icon| icon()))
+                        .child(div().flex_1().min_w_0().truncate().child(text))
+                        .child(
+                            icon(CHEVRON_DOWN, CHEVRON_SIZE)
+                                .text_color(palette.muted)
+                                .host_style(self.style.as_ref().map(|s| &s.chevron)),
+                        )
+                };
+                face.host_style(self.style.as_ref().map(|s| &s.trigger))
+                    .when_some(
+                        self.style.clone().filter(|_| !self.disabled),
+                        |face, style| face.hover(move |hover| hover.host_style(Some(&style.hover))),
+                    )
                     .into_any_element()
             },
             |view, _, _| ComboList {
-                surface: |surface| {
-                    surface
-                        .min_w(px(LIST_MIN_WIDTH))
-                        .max_h(px(LIST_MAX_HEIGHT))
-                        .py(px(LIST_PADDING))
-                },
+                panel_style: self.style.as_ref().map(|s| Box::new(s.panel.clone())),
+                surface: div()
+                    .min_w(px(LIST_MIN_WIDTH))
+                    .max_h(px(LIST_MAX_HEIGHT))
+                    .py(px(LIST_PADDING))
+                    .host_style(self.style.as_ref().map(|s| &s.list)),
                 notice: None,
                 rows: options
                     .into_iter()
@@ -214,7 +273,11 @@ impl RenderOnce for SelectFlyout {
                             .py(px(ROW_PADDING_Y))
                             .text_size(px(FONT_SIZE))
                             .whitespace_nowrap()
-                            .when(active, |row| row.bg(palette.text.opacity(HOVER_OPACITY)))
+                            .host_style(self.style.as_ref().map(|s| &s.row))
+                            .when(active, |row| {
+                                row.bg(palette.text.opacity(HOVER_OPACITY))
+                                    .host_style(self.style.as_ref().map(|s| &s.active))
+                            })
                             .when(state.selected, |row| {
                                 let tint = if active {
                                     SELECTED_ACTIVE_TINT
@@ -223,6 +286,7 @@ impl RenderOnce for SelectFlyout {
                                 };
                                 row.bg(palette.accent.opacity(tint))
                                     .text_color(palette.accent)
+                                    .host_style(self.style.as_ref().map(|s| &s.selected))
                             })
                             .when(!state.enabled, |row| {
                                 row.opacity(DISABLED_OPACITY).cursor_not_allowed()
@@ -233,10 +297,15 @@ impl RenderOnce for SelectFlyout {
                     .collect(),
             },
         )
+        .host_style(self.style.as_ref().map(|s| &s.root))
         .when_some(self.title, |root, title| {
             root.aria_description(title.clone()).tooltip(hint(title))
         })
-        .focus_visible(move |style| style.shadow(focus_ring(palette.border)))
+        .focus_visible(move |style| {
+            style
+                .shadow(focus_ring(palette.border))
+                .host_style(self.style.as_ref().map(|s| &s.focus_visible))
+        })
         .when(self.disabled, |root| {
             root.opacity(DISABLED_OPACITY).cursor_not_allowed()
         })

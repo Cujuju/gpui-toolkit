@@ -88,6 +88,8 @@ fn marked_text_round_trips_utf16_selection_bounds_and_one_undo(cx: &mut TestAppC
 #[gpui::test]
 fn opt_in_lines_keep_breaks_and_report_each_utf16_rectangle(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
+    #[cfg(target_os = "macos")]
+    cx.update(|cx| cx.bind_keys([KeyBinding::new("cmd-y", Redo, Some(INPUT_CONTEXT))]));
     let (field, cx) = cx.add_window_view(|w, cx| {
         let input = TextInput::multiline("🪐\r\nb", 2, cx);
         w.focus(&input.focus, cx);
@@ -106,7 +108,14 @@ fn opt_in_lines_keep_breaks_and_report_each_utf16_rectangle(cx: &mut TestAppCont
     });
     cx.simulate_keystrokes("up end shift-down");
     field.read_with(cx, |s, _| assert_eq!(s.selection_utf16(), 2..4));
+    cx.simulate_keystrokes("cmd-enter ctrl-enter");
+    field.read_with(cx, |s, _| assert_eq!(s.selection_utf16(), 2..4));
     cx.simulate_keystrokes("enter");
     cx.simulate_input("new");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z cmd-y"
+    } else {
+        "ctrl-z ctrl-y"
+    });
     field.read_with(cx, |s, _| assert_eq!(s.text(), "🪐\nnew"));
 }

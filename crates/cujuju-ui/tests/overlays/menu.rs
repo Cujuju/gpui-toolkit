@@ -661,3 +661,58 @@ fn filtering_out_a_row_closes_its_submenu(cx: &mut TestAppContext) {
     cx.press("backspace backspace backspace");
     assert!(cx.shows("menu-Older") && !cx.shows("menu-Three"));
 }
+
+#[gpui::test]
+fn anchored_holds_require_a_full_press_on_the_same_row(cx: &mut TestAppContext) {
+    use cujuju_ui::{context_menu::ContextMenuStyle, popover::Placement};
+    let log = Log::default();
+    let (menu, _, cx) = page(cx);
+    let anchor = Bounds::new(at(300., 80.), size(px(80.), px(22.)));
+    let duration = Duration::from_millis(400);
+    let options = ContextMenuOptions::new([item(&log, "Clear").hold_to_confirm(duration).into()])
+        .with_style(ContextMenuStyle {
+            row: gpui::StyleRefinement::default().h(px(42.)),
+            ..Default::default()
+        });
+    let open = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            menu.update(cx, |menu, cx| {
+                menu.open_anchored(anchor, Placement::BelowEnd, options.clone(), window, cx)
+            })
+        });
+        cx.run_until_parked();
+    };
+    let finish = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(duration);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    };
+    open(cx);
+    let panel = cx.bounds("menu-level-0");
+    assert_eq!(panel.right(), anchor.right());
+    assert!(panel.top() > anchor.bottom());
+    let row = cx.bounds("menu-Clear");
+    assert_eq!(row.size.height, px(42.));
+    cx.click_on("menu-Clear");
+    finish(cx);
+    assert!(taken(&log).is_empty());
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_down(row.center(), left, Modifiers::none());
+    open(cx);
+    finish(cx);
+    cx.simulate_mouse_up(row.center(), left, Modifiers::none());
+    assert!(taken(&log).is_empty());
+    cx.simulate_mouse_down(row.center(), left, Modifiers::none());
+    finish(cx);
+    cx.simulate_mouse_up(row.center(), left, Modifiers::none());
+    assert_eq!(taken(&log), ["Clear"]);
+    assert!(!is_open(&menu, cx));
+    open(cx);
+    cx.press("down");
+    cx.press("enter");
+    assert!(taken(&log).is_empty());
+    keys::key_down("space", false, cx);
+    finish(cx);
+    keys::key_up("space", cx);
+    assert_eq!(taken(&log), ["Clear"]);
+}

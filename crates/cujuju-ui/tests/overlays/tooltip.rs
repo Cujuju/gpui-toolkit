@@ -902,3 +902,19 @@ fn focus_scrolled_interactive_tooltip_anchors_at_scrolled_position(cx: &mut Test
     // Panel must sit right below the post-scroll trigger (with 4px anchor gap), not at y > 300.
     assert_eq!(panel.top(), trigger.bottom() + px(4.));
 }
+
+#[gpui::test]
+fn styled_tooltips_clamp_using_their_rendered_width(cx: &mut TestAppContext) {
+    use cujuju_ui::tooltip::TooltipStyle;
+    let cx = single(cx, |tip| {
+        tip.with_style(TooltipStyle {
+            panel: gpui::StyleRefinement::default().w(px(225.)),
+            ..Default::default()
+        })
+    });
+    cx.simulate_resize(size(px(300.), px(300.)));
+    cx.move_to(180., 110.);
+    let panel = cx.bounds(PANEL);
+    assert_eq!(panel.size.width, px(225.));
+    assert!(panel.right() <= px(300.));
+}

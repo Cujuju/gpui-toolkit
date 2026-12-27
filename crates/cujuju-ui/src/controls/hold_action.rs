@@ -506,6 +506,7 @@ pub struct HoldIndicator {
     placement: StrokePlacement,
     inset: f32,
     start_angle: f32,
+    start_at_corner: bool,
     counterclockwise: bool,
     line_cap: Option<LineCap>,
     size: Option<(f32, f32)>,
@@ -523,6 +524,7 @@ pub fn hold_indicator(progress: f32, color: impl Into<Hsla>) -> HoldIndicator {
         placement: StrokePlacement::default(),
         inset: 0.,
         start_angle: 0.,
+        start_at_corner: false,
         counterclockwise: false,
         line_cap: None,
         size: None,
@@ -553,6 +555,13 @@ impl HoldIndicator {
     #[must_use]
     pub fn placement(mut self, placement: StrokePlacement, inset: f32) -> Self {
         (self.placement, self.inset) = (placement, inset);
+        self
+    }
+
+    /// Start a rectangular stroke after the upper-left corner, mirrored for counterclockwise.
+    #[must_use]
+    pub fn start_at_corner(mut self) -> Self {
+        self.start_at_corner = true;
         self
     }
 
@@ -626,7 +635,8 @@ impl HoldIndicator {
                 let at = |x: f32, y: f32| center + point(px(turn * x), px(y));
                 let radii = point(px(radius), px(radius));
                 let (w, h, r) = (half_width, half_height, radius);
-                path.move_to(at(0., -h));
+                let start = if self.start_at_corner { -w + r } else { 0. };
+                path.move_to(at(start, -h));
                 for (line, corner) in [
                     ((w - r, -h), (w, -h + r)),
                     ((w, h - r), (w - r, h)),
@@ -634,15 +644,19 @@ impl HoldIndicator {
                     ((-w, -h + r), (-w + r, -h)),
                 ] {
                     path.line_to(at(line.0, line.1));
-                    path.arc_to(
-                        radii,
-                        px(0.),
-                        false,
-                        !self.counterclockwise,
-                        at(corner.0, corner.1),
-                    );
+                    if r > 0. {
+                        path.arc_to(
+                            radii,
+                            px(0.),
+                            false,
+                            !self.counterclockwise,
+                            at(corner.0, corner.1),
+                        );
+                    }
                 }
-                path.line_to(at(0., -h));
+                if !self.start_at_corner {
+                    path.line_to(at(start, -h));
+                }
                 let perimeter = 4. * (w + h - 2. * r) + TAU * r;
                 if self.progress < 1. {
                     path = path.dash_array(&[px(perimeter * self.progress), px(perimeter)]);
@@ -716,6 +730,29 @@ mod tests {
 
     const INDICATOR_SIZE: f32 = 100.;
     const QUARTER_PROGRESS: f32 = 0.25;
+
+    #[test]
+    fn square_corner_starts_along_the_top_edge() {
+        let bounds = Bounds::new(
+            point(px(0.), px(0.)),
+            size(px(INDICATOR_SIZE), px(INDICATOR_SIZE)),
+        );
+        let path = hold_indicator(QUARTER_PROGRESS, gpui::white())
+            .shape(HoldShape::Rect)
+            .parent_border(0., 0.)
+            .stroke_width(2.)
+            .start_at_corner()
+            .placement(StrokePlacement::Center, 0.)
+            .path(bounds)
+            .expect("rectangle path");
+        let painted = PaintedPath::new(path, 1., ContentMask { bounds }, gpui::white().into());
+        let mut paints = Vec::new();
+        painted.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
+        assert_eq!(paints.len(), 1);
+        let stroke = paints[0].bounds;
+        assert!(stroke.size.width > stroke.size.height);
+        assert!(stroke.bottom() < bounds.scale(1.).center().y);
+    }
 
     #[test]
     fn start_angle_rotates_circle_arc_to_matching_quadrant() {

@@ -2,7 +2,7 @@ use crate::{button, log::EventLog, page_scroll, setting};
 use cujuju_core::settings::Setting;
 use cujuju_ui::{
     hooks::{AsyncStatus, Debounced, FocusScrollExt, Hotkey, observe_window},
-    input::TextInput,
+    input::{TextInput, TextInputStyle},
     theme::theme,
 };
 use gpui::{AnyView, App, Context, Entity, FocusHandle, ScrollHandle, Window, div, prelude::*, px};
@@ -37,13 +37,22 @@ impl Foundation {
         let saved = setting("note.json", "edit me");
         let query = cx.new(|cx| TextInput::new("", cx).aria_label("Debounced input"));
         let note = cx.new(|cx| {
-            TextInput::new(
+            TextInput::multiline(
                 saved
                     .as_ref()
                     .map(|s| s.get().as_str())
                     .unwrap_or("edit me"),
+                2,
                 cx,
             )
+            .plain()
+            .with_style(TextInputStyle {
+                row_height: px(18.),
+                caret_width: px(1.),
+                caret_on_top: true,
+                selection_color: Some(gpui::rgb(0x1674de)),
+                ..Default::default()
+            })
             .aria_label("Saved note")
         });
         let delayed = cx.new(|_| Debounced::new(String::new()));
@@ -194,7 +203,7 @@ impl Render for Foundation {
             .child(
                 card()
                     .child("Saved note")
-                    .child(self.note.clone())
+                    .child(div().h(px(36.)).child(self.note.clone()))
                     .child(label(if self.persisted {
                         "Stored on this device across restarts."
                     } else {

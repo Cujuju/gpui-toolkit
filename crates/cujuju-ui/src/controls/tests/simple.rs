@@ -506,3 +506,66 @@ fn a_dialog_covers_an_applications_own_segment_hint(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("custom-hint").is_none());
 }
+
+#[gpui::test]
+fn segment_styles_follow_the_active_state(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, false, |active, _, _| {
+        div()
+            .debug_selector(|| "styled-segment".into())
+            .child(
+                seg_group("tools", "Tools")
+                    .with_style(SegStyle {
+                        active: gpui::StyleRefinement::default().h(px(34.)),
+                        inactive: gpui::StyleRefinement::default().h(px(24.)),
+                    })
+                    .buttons([seg_button("pen", "Pen").active(*active)]),
+            )
+            .into_any_element()
+    });
+    assert_eq!(
+        cx.debug_bounds("styled-segment").unwrap().size.height,
+        px(24.)
+    );
+    view.update(cx, |view, cx| {
+        view.state = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.debug_bounds("styled-segment").unwrap().size.height,
+        px(34.)
+    );
+}
+
+#[gpui::test]
+fn an_indicator_leaves_activation_and_accessibility_to_the_row(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, Events::default(), |log, _, _| {
+        let log = log.clone();
+        div()
+            .id("row")
+            .role(gpui::Role::Switch)
+            .aria_label("Host switch")
+            .aria_toggled(true.into())
+            .focusable()
+            .tab_stop(true)
+            .child(
+                pill_indicator("visual", true)
+                    .animate_track()
+                    .debug_selector(|| "visual".into()),
+            )
+            .on_click(move |_, _, _| log.push("toggle".into()))
+            .into_any_element()
+    });
+    let log = view.read_with(cx, |view, _| view.state.clone());
+    let tree = a11y_tree(cx);
+    assert_eq!(
+        tree.to_lowercase().matches("\"switch\"").count(),
+        1,
+        "{tree}"
+    );
+    focus_next(cx);
+    press(cx, "enter");
+    press(cx, "space");
+    click(cx, "visual");
+    assert_eq!(log.take(), ["toggle", "toggle", "toggle"]);
+}

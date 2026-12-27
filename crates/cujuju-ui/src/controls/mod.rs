@@ -21,6 +21,7 @@ mod tri_state_chip;
 
 pub use chip_flyout::*;
 pub use collapsible::*;
+pub use cujuju_core::hold::{HoldConfig, StrokePlacement};
 pub use date_picker::*;
 pub use editable_list_flyout::*;
 pub use editable_list_row::*;
@@ -29,6 +30,6 @@ pub use number_picker::*;
 pub use pill_toggle::*;
 pub use seg_buttons::*;
 pub use select_flyout::*;
-pub(crate) use support::row;
+pub(crate) use support::{DISABLED_OPACITY, row};
 pub use support::{Language, Motion, TextDirection, cubic_bezier};
 pub use tri_state_chip::*;

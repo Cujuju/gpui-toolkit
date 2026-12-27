@@ -1118,3 +1118,67 @@ fn panels_take_no_clicks_while_the_section_around_them_closes(cx: &mut TestAppCo
         }
     }
 }
+
+#[gpui::test]
+fn styled_select_measures_the_trigger_and_each_option(cx: &mut TestAppContext) {
+    use gpui::StyleRefinement;
+    let (_, cx) = open(cx, (), |_, _, _| {
+        let options = [
+            SelectOption::new("short", "Short"),
+            SelectOption::new("long", "Long"),
+        ];
+        div()
+            .debug_selector(|| "trigger".into())
+            .child(
+                select_flyout("size", "Size", Some("short".into()), options, |_, _, _| {})
+                    .with_style(SelectStyle {
+                        trigger: StyleRefinement::default().h(px(34.)),
+                        row: StyleRefinement::default().h(px(40.)),
+                        selected: StyleRefinement::default().h(px(44.)),
+                        ..Default::default()
+                    }),
+            )
+            .into_any_element()
+    });
+    assert_eq!(cx.debug_bounds("trigger").unwrap().size.height, px(34.));
+    focus_next(cx);
+    press(cx, "down");
+    assert_eq!(
+        cx.debug_bounds("option-short").unwrap().size.height,
+        px(44.)
+    );
+    assert_eq!(cx.debug_bounds("option-long").unwrap().size.height, px(40.));
+}
+
+#[gpui::test]
+fn custom_face_keeps_select_interactions(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, (), |_, _, _| {
+        div()
+            .debug_selector(|| "face-size".into())
+            .child(
+                select_flyout(
+                    "size",
+                    "Size",
+                    Some("s".into()),
+                    [SelectOption::new("s", "Small")],
+                    |_, _, _| {},
+                )
+                .with_style(SelectStyle {
+                    trigger: gpui::StyleRefinement::default().h(px(34.)),
+                    ..Default::default()
+                })
+                .trigger(|label, open| {
+                    div()
+                        .debug_selector(move || format!("{label}-{open}"))
+                        .child("Choose")
+                }),
+            )
+            .into_any_element()
+    });
+    assert_eq!(cx.debug_bounds("face-size").unwrap().size.height, px(34.));
+    click(cx, "Small-false");
+    assert!(is_open(cx, "option-s"));
+    assert!(cx.debug_bounds("Small-true").is_some());
+    press(cx, "escape");
+    assert!(cx.debug_bounds("Small-false").is_some());
+}

@@ -200,3 +200,46 @@ fn an_unclipped_menu_still_scrolls_its_body(cx: &mut TestAppContext) {
     cx.wheel(at(50., 50.), -60.);
     assert_eq!(cx.bounds("rows").top(), top - px(60.));
 }
+
+#[gpui::test]
+fn slider_uses_thumb_travel_and_stops_a_drag_when_disabled(cx: &mut TestAppContext) {
+    use cujuju_ui::slider::SliderStyle;
+    use std::cell::Cell;
+    let ((disabled, value), _, cx) = host(
+        cx,
+        |_, _| (Rc::new(Cell::new(false)), Rc::new(Cell::new(0.))),
+        |(disabled, value), _, _| {
+            let write = value.clone();
+            place(100., 100., 140., 40.).child(
+                slider(
+                    "zoom",
+                    "Zoom",
+                    value.get(),
+                    0. ..=100.,
+                    move |next, w, _| {
+                        write.set(next);
+                        w.refresh();
+                    },
+                )
+                .with_style(SliderStyle {
+                    height: px(40.),
+                    thumb_size: px(40.),
+                    ..Default::default()
+                })
+                .value_text(format!("{} percent", value.get()))
+                .disabled(disabled.get()),
+            )
+        },
+    );
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_down(at(145., 130.), left, Modifiers::none());
+    assert_eq!(value.get(), 25.);
+    assert!(cx.accessible().contains("25 percent"));
+    disabled.set(true);
+    cx.redraw();
+    cx.simulate_mouse_move(at(180., 130.), left, Modifiers::none());
+    cx.simulate_mouse_up(at(180., 130.), left, Modifiers::none());
+    cx.click_at(190., 110.);
+    cx.press("end");
+    assert_eq!(value.get(), 25.);
+}
