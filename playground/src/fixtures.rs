@@ -1,14 +1,14 @@
 use crate::{button, log::EventLog};
 use cujuju_ui::{
     hooks::{
-        DragEnd, DragTarget, EscapeOwner, Measurement, OutsideEvent, PointerDrag, drag_target,
-        measure, observe_drag,
+        DragEnd, DragTarget, EscapeOwner, FocusScrollExt, Measurement, OutsideEvent, PointerDrag,
+        drag_target, measure, observe_drag,
     },
     theme::theme,
 };
 use gpui::{
-    Anchor, AnyView, App, Context, Entity, FocusHandle, Pixels, Point, Window, anchored, deferred,
-    div, prelude::*, px,
+    Anchor, AnyView, App, Context, Entity, FocusHandle, Pixels, Point, ScrollHandle, Window,
+    anchored, deferred, div, prelude::*, px,
 };
 
 const CLIP_WIDTH: f32 = 150.;
@@ -27,6 +27,8 @@ pub fn demo(w: &mut Window, cx: &mut App) -> AnyView {
 
 struct Fixtures {
     focus: FocusHandle,
+    scroll: ScrollHandle,
+    box_scroll: ScrollHandle,
     log: Entity<EventLog>,
     owner: EscapeOwner,
     anchors: [Option<Measurement>; ANCHORS.len()],
@@ -48,6 +50,8 @@ impl Fixtures {
         });
         Self {
             focus,
+            scroll: ScrollHandle::new(),
+            box_scroll: ScrollHandle::new(),
             log,
             owner: EscapeOwner::new(w, cx),
             anchors: [None; ANCHORS.len()],
@@ -138,6 +142,7 @@ impl Render for Fixtures {
                 .track_focus(&self.focus)
                 .size_full()
                 .overflow_y_scroll()
+                .track_scroll(&self.scroll)
                 .flex()
                 .flex_col()
                 .gap_4()
@@ -171,6 +176,7 @@ impl Render for Fixtures {
                                 .w(px(SCROLL_WIDTH))
                                 .h(px(SCROLL_HEIGHT))
                                 .overflow_y_scroll()
+                                .track_scroll(&self.box_scroll)
                                 .p_2()
                                 .bg(t.surface)
                                 .child(self.trigger(1, cx))
@@ -180,7 +186,8 @@ impl Render for Fixtures {
                                         .text_xs()
                                         .text_color(t.muted)
                                         .child(format!("Filler row {n}"))
-                                })),
+                                }))
+                                .follow_focus(&self.box_scroll),
                         )
                         .child(
                             div()
@@ -268,9 +275,11 @@ impl Render for Fixtures {
                         ),
                     ))
                 });
-        self.owner.route(root, vec![], move |_, cx| {
-            weak.update(cx, |s, cx| s.close("Escape", cx)).ok();
-        })
+        self.owner
+            .route(root, vec![], move |_, cx| {
+                weak.update(cx, |s, cx| s.close("Escape", cx)).ok();
+            })
+            .follow_focus(&self.scroll)
     }
 }
 

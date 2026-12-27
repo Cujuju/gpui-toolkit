@@ -3,7 +3,7 @@ use super::label::{Glyph, glyph};
 use super::metrics::{BADGE_DOT, BUTTON_RADIUS, RADIUS, Surfaces};
 use super::view::{Dock, Spot};
 use crate::controls::{TextDirection, row};
-use crate::hooks::measure;
+use crate::hooks::{FocusScrollExt, measure};
 use crate::theme::theme;
 use crate::tiling::no_drag;
 use crate::tooltip::native_tooltip;
@@ -363,6 +363,7 @@ impl Dock {
                 reading_pad(content, metrics.indent, px(0.), cx)
             })
             .children(entry.view())
+            .follow_focus(&entry.scroll)
             .into_any_element()
     }
 }

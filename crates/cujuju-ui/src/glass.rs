@@ -4,7 +4,7 @@
 //! uses `GlassBackdrop::Opaque`, which keeps text readable. Use `GlassBackdrop::WindowBlur`
 //! where the desktop shows through, after `set_window_blur`.
 
-use crate::{slider::slider, theme::theme};
+use crate::{hooks::FocusScrollExt, slider::slider, theme::theme};
 pub use cujuju_core::glass::{MenuTintKnobs, MenuTintPreset, TintKnob};
 use gpui::{
     AnyElement, App, BoxShadow, Div, ElementId, Global, Hsla, Rgba, Role, ScrollHandle,
@@ -557,6 +557,7 @@ impl RenderOnce for MenuTintSection {
                 .child(div().size_2().rounded_full().bg(preset_color(preset, cx)))
                 .child(preset.name())
                 .on_click(move |_, window, cx| commit(preset.knobs(), window, cx))
+                .reveal_on_focus()
         });
 
         let color: Hsla = tint(knobs, cx).into();

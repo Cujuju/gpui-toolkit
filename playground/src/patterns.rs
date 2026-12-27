@@ -1,10 +1,13 @@
 use crate::button;
 use cujuju_ui::{
+    hooks::FocusScrollExt,
     input::TextInput,
     patterns::{PatternBuilder, PatternWorkshop, WorkshopEvent, engine::TextMatch},
     theme::theme,
 };
-use gpui::{AnyView, App, Context, Entity, Focusable, Role, Window, div, prelude::*, px};
+use gpui::{
+    AnyView, App, Context, Entity, Focusable, Role, ScrollHandle, Window, div, prelude::*, px,
+};
 
 const NARROW: f32 = 340.;
 const WIDE: f32 = 760.;
@@ -16,6 +19,7 @@ struct Demo {
     builder: Entity<PatternBuilder>,
     editor: Option<Entity<PatternWorkshop>>,
     sample: Entity<TextInput>,
+    scroll: ScrollHandle,
     narrow: bool,
 }
 impl Demo {
@@ -34,6 +38,7 @@ impl Demo {
             builder,
             editor: None,
             sample,
+            scroll: ScrollHandle::new(),
             narrow: false,
         };
         demo.open(w, cx);
@@ -112,6 +117,7 @@ impl Render for Demo {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .child(
                         div()
                             .flex()
@@ -135,7 +141,8 @@ impl Render for Demo {
                                 button("open-inline", "Open inline editor", t, false)
                                     .on_click(cx.listener(|s, _, w, cx| s.open(w, cx))),
                             ),
-                    ),
+                    )
+                    .follow_focus(&self.scroll),
             );
         }
         page

@@ -12,6 +12,7 @@ use super::{
 use crate::{
     a11y::A11yDisabledExt,
     glass::glass_menu,
+    hooks::FocusScrollExt,
     input::TextInput,
     popover::{Placement, PopoverState, anchored_popover, popover_anchor},
     theme::theme,
@@ -595,6 +596,7 @@ impl ChipFlyout {
                     .focus_visible(move |style| style.shadow(focus_ring(palette.border)))
                     .on_click(move |_, window, cx| opener.request(!open, window, cx))
             })
+            .reveal_on_focus()
     }
 
     fn counts(&self) -> (usize, usize) {

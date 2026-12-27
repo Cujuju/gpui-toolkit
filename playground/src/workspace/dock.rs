@@ -3,13 +3,16 @@ use cujuju_core::settings::Setting;
 use cujuju_ui::dock::{
     Appearance, Badge, Density, Dock, DockLook, DockPanel, DockViewEvent, PanelLook,
 };
+use cujuju_ui::hooks::FocusScrollExt;
 use cujuju_ui::input::TextInput;
 use cujuju_ui::theme::{Theme, theme};
 use cujuju_workspace::dock::{
     DefaultSize, DockEvent, DockMode, DockOptions, DockSettings, OpenPolicy, Orientation,
     PanelSpec, RailOverflow, RailSide,
 };
-use gpui::{AnyElement, App, Context, Entity, IntoElement, Window, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, App, Context, Entity, IntoElement, ScrollHandle, Window, div, prelude::*, px, rgb,
+};
 
 const DOCK_PX: f32 = 420.;
 const NESTED_PANELS: [&str; 2] = ["Appearance", "Shortcuts"];
@@ -86,7 +89,8 @@ impl Render for Body {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.clicks += 1;
                         cx.notify();
-                    })),
+                    }))
+                    .reveal_on_focus(),
             )
             .child(self.note.clone())
             .children((1..=self.rows).map(|row| {
@@ -109,6 +113,7 @@ fn body(title: &'static str, rows: usize, cx: &mut App) -> Entity<Body> {
 
 pub(super) struct DockDemo {
     pub(super) dock: Entity<Dock>,
+    scroll: ScrollHandle,
     saved: Option<Setting<String>>,
 }
 
@@ -171,7 +176,11 @@ impl DockDemo {
             log.update(cx, |log, cx| log.record(name, detail, cx));
         })
         .detach();
-        Self { dock, saved }
+        Self {
+            dock,
+            scroll: ScrollHandle::new(),
+            saved,
+        }
     }
 
     fn save(&mut self, cx: &App) {
@@ -436,7 +445,9 @@ impl Render for DockDemo {
                     .id("dock-frame")
                     .h(px(DOCK_PX))
                     .overflow_y_scroll()
-                    .child(self.dock.clone()),
+                    .track_scroll(&self.scroll)
+                    .child(self.dock.clone())
+                    .follow_focus(&self.scroll),
             )
     }
 }

@@ -6,7 +6,7 @@ mod lines;
 mod paint;
 #[cfg(test)]
 mod tests;
-use crate::{a11y::A11yDisabledExt, theme::theme};
+use crate::{a11y::A11yDisabledExt, hooks::FocusScrollExt, theme::theme};
 use cujuju_core::editing::Editor;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, FocusHandle, Focusable, KeyBinding,
@@ -292,6 +292,7 @@ impl Render for TextInput {
                     .when(self.plain, |s| s.h(relative(1.)))
                     .child(self.field(cx)),
             )
+            .reveal_on_focus()
     }
 }
 

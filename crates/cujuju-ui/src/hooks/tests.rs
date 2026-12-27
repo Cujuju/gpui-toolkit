@@ -291,3 +291,131 @@ fn frame_supersession_disposal_and_visibility(cx: &mut TestAppContext) {
     cx.run_until_parked();
     v.read_with(cx, |s, _| assert!(s.visible));
 }
+
+#[gpui::test]
+fn follow_focus_scrolls_nested_areas_for_keyboard_only(cx: &mut TestAppContext) {
+    gpui::actions!(focus_scroll_test, [TabNext, TabPrev]);
+
+    struct Nested {
+        focus: FocusHandle,
+        outer: gpui::ScrollHandle,
+        inner: gpui::ScrollHandle,
+    }
+
+    impl Render for Nested {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let rows = (0..6usize).map(|index| {
+                div()
+                    .id(("row", index))
+                    .debug_selector(move || format!("row-{index}"))
+                    .focusable()
+                    .tab_stop(true)
+                    .h(px(30.))
+                    .child(format!("Row {index}"))
+                    .reveal_on_focus()
+            });
+            div()
+                .id("outer")
+                .debug_selector(|| "outer".into())
+                .track_focus(&self.focus)
+                .on_action(cx.listener(|_, _: &TabNext, w, cx| w.focus_next(cx)))
+                .on_action(cx.listener(|_, _: &TabPrev, w, cx| w.focus_prev(cx)))
+                .w(px(240.))
+                .h(px(120.))
+                .overflow_y_scroll()
+                .track_scroll(&self.outer)
+                .child(
+                    div()
+                        .id("top")
+                        .debug_selector(|| "top".into())
+                        .focusable()
+                        .tab_stop(true)
+                        .h(px(30.))
+                        .child("Top")
+                        .reveal_on_focus(),
+                )
+                .child(div().h(px(70.)))
+                .child(
+                    div()
+                        .id("clipped-click")
+                        .debug_selector(|| "clipped-click".into())
+                        .focusable()
+                        .tab_stop(true)
+                        .h(px(40.))
+                        .child("Partial")
+                        .reveal_on_focus(),
+                )
+                .child(div().h(px(50.)))
+                .child(
+                    div()
+                        .id("inner")
+                        .debug_selector(|| "inner".into())
+                        .h(px(75.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.inner)
+                        .children(rows)
+                        .follow_focus(&self.inner),
+                )
+                .follow_focus(&self.outer)
+        }
+    }
+
+    cx.update(|cx| {
+        cx.bind_keys([
+            gpui::KeyBinding::new("tab", TabNext, None),
+            gpui::KeyBinding::new("shift-tab", TabPrev, None),
+        ]);
+    });
+    let (view, cx) = cx.add_window_view(|w, cx| {
+        let focus = cx.focus_handle();
+        w.focus(&focus, cx);
+        Nested {
+            focus,
+            outer: gpui::ScrollHandle::new(),
+            inner: gpui::ScrollHandle::new(),
+        }
+    });
+    cx.run_until_parked();
+
+    // Pointer clicks on a partially clipped control must not trigger focus scrolling.
+    let outer_bounds = cx.debug_bounds("outer").unwrap();
+    let partial = cx.debug_bounds("clipped-click").unwrap();
+    assert!(partial.top() < outer_bounds.bottom() && partial.bottom() > outer_bounds.bottom());
+    let click_at = gpui::point(partial.center().x, partial.top() + px(5.));
+    cx.simulate_click(click_at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |s, _| {
+        assert_eq!(s.outer.offset().y, px(0.));
+        assert_eq!(s.inner.offset().y, px(0.));
+    });
+
+    // Row 5 starts below both the inner and outer viewports.
+    let before = cx.debug_bounds("row-5").unwrap();
+    assert!(before.bottom() > outer_bounds.bottom());
+
+    // Tab to row 5: both inner and outer scroll areas shift so row 5 is inside both.
+    for _ in 0..6 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+    }
+    let inner_bounds = cx.debug_bounds("inner").unwrap();
+    let after = cx.debug_bounds("row-5").unwrap();
+    assert!(after.top() >= inner_bounds.top() && after.bottom() <= inner_bounds.bottom());
+    assert!(after.top() >= outer_bounds.top() && after.bottom() <= outer_bounds.bottom());
+
+    // Manual scrolling afterward must not snap back while focus stays unchanged.
+    view.read_with(cx, |s, _| {
+        s.outer.set_offset(gpui::point(px(0.), px(0.)));
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    view.read_with(cx, |s, _| assert_eq!(s.outer.offset().y, px(0.)));
+
+    // Shift+Tab back to top restores top inside the outer viewport.
+    for _ in 0..7 {
+        cx.simulate_keystrokes("shift-tab");
+        cx.run_until_parked();
+    }
+    let top_after = cx.debug_bounds("top").unwrap();
+    assert!(top_after.top() >= outer_bounds.top() && top_after.bottom() <= outer_bounds.bottom());
+}

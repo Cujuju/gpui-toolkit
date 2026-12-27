@@ -1,5 +1,5 @@
 use super::*;
-use crate::a11y::A11yDisabledExt;
+use crate::{a11y::A11yDisabledExt, hooks::Reveal};
 use gpui::{HighlightStyle, Rgba};
 use std::ops::Range;
 
@@ -46,7 +46,7 @@ pub(super) fn code(text: String, t: Theme) -> impl IntoElement {
 pub(super) const NO_STATE: Option<bool> = None;
 
 /// The look of a pressed button, which others can borrow without its state.
-pub(super) fn highlight(button: Stateful<Div>, t: Theme) -> Stateful<Div> {
+pub(super) fn highlight<E: Styled>(button: E, t: Theme) -> E {
     button
         .border_color(t.accent)
         .bg(t.surface_2)
@@ -60,7 +60,7 @@ pub(super) fn button(
     pressed: impl Into<Option<bool>>,
     enabled: bool,
     t: Theme,
-) -> Stateful<Div> {
+) -> Reveal<Stateful<Div>> {
     let pressed = pressed.into();
     let id = id.into();
     let label = label.into();
@@ -91,6 +91,7 @@ pub(super) fn button(
         })
         .when(!enabled, |b| b.opacity(0.5))
         .child(div().truncate().child(label))
+        .reveal_on_focus()
 }
 pub(super) fn action(
     label: impl Into<SharedString>,
@@ -98,7 +99,7 @@ pub(super) fn action(
     enabled: bool,
     cx: &mut Context<PatternWorkshop>,
     apply: impl Fn(&mut PatternWorkshop, &mut Window, &mut Context<PatternWorkshop>) + 'static,
-) -> Stateful<Div> {
+) -> Reveal<Stateful<Div>> {
     let label = label.into();
     button(label.clone(), label, pressed, enabled, theme(cx)).when(enabled, |b| {
         b.on_click(cx.listener(move |s, _, w, cx| {
@@ -113,7 +114,7 @@ pub(super) fn edit(
     pressed: impl Into<Option<bool>>,
     cx: &mut Context<PatternWorkshop>,
     apply: impl Fn(&mut PatternWorkshop) + 'static,
-) -> Stateful<Div> {
+) -> Reveal<Stateful<Div>> {
     action(label, pressed, true, cx, move |s, _, _| apply(s))
 }
 

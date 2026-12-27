@@ -16,6 +16,7 @@ use cujuju_ui::{
         editable_list_flyout, editable_list_row, hold_indicator, number_picker, pill_toggle,
         seg_button, seg_group, select_flyout, tri_state_chip,
     },
+    hooks::FocusScrollExt,
     theme::theme,
 };
 use gpui::{
@@ -712,6 +713,7 @@ impl Render for Controls {
             .child(heading(cx))
             .child(div().flex().flex_wrap().gap_4().children(cards))
             .child(self.log.clone())
+            .follow_focus(&self.scroll)
     }
 }
 

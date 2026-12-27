@@ -2,7 +2,7 @@
 mod feed;
 
 use crate::{button, log::EventLog, page_scroll};
-use cujuju_ui::theme::theme;
+use cujuju_ui::{hooks::FocusScrollExt, theme::theme};
 use cujuju_updates::{
     Host, Launcher, Request, UpdateChannel, UpdateStatus, Updater, UpdaterEvent, UpdaterOptions,
 };
@@ -425,6 +425,7 @@ impl Render for Updates {
             )
             .child(body)
             .child(self.log.clone())
+            .follow_focus(&self.scroll)
     }
 }
 

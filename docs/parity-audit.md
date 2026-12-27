@@ -130,10 +130,19 @@ One limit remains. Hover on a page element can stick beneath a dialog after a lo
 
 ## Other differences
 
-- **Focus and scrolling:** a browser scrolls a focused control into view. GPUI does not, so Tab can
-  reach controls that a short window hides. In a 500-pixel-tall window, a test found that none of the
-  Surfaces page's sample tooltips showed from the keyboard. The tooltip rows in that page's clipped list
-  stay mouse-only until this is fixed. Tracked in [#67](https://github.com/Cujuju/gpui-toolkit/issues/67).
+- **Focus and scrolling** ([#67](https://github.com/Cujuju/gpui-toolkit/issues/67)): GPUI 0.3.0 does
+  not scroll a focused element into view on its own. Scrolling areas now opt in via `follow_focus`
+  and focusable controls via `reveal_on_focus`, scrolling keyboard-focused controls into view across
+  single and nested areas while leaving pointer interactions alone. The playground sidebar rail,
+  pages, clipped list, and `cujuju-ui` controls use it, and the 10 tooltip rows in the Surfaces
+  clipped list are tab stops whose `hide_on_scroll` and frozen anchors settle after focus scrolling.
+  [Hook](../crates/cujuju-ui/src/hooks/tests.rs),
+  [tooltip](../crates/cujuju-ui/tests/overlays/tooltip.rs),
+  [Surfaces](../playground/src/surfaces.rs), and
+  [playground](../playground/src/main.rs) tests cover Tab and Shift+Tab in a 500-pixel-tall window,
+  backed by [native macOS verification](https://github.com/Cujuju/gpui-toolkit/issues/67#issuecomment-8107821352).
+  Remaining tooltip trigger naming and speech limits stay tracked in
+  [#58](https://github.com/Cujuju/gpui-toolkit/issues/58).
 - **accordion-dock, content and events:** panel titles, rail labels and the breadcrumb separator are
   text, where upstream takes elements. `render_crumb` covers crumbs. A panel sets an accent, not its own
   classes. `detach` returns nothing, and a failure arrives as `DetachFailed`. The host saves the layout.

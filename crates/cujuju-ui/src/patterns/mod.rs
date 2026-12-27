@@ -8,6 +8,7 @@ mod manual;
 mod panels;
 mod tests_panel;
 use crate::{
+    hooks::FocusScrollExt,
     input::TextInput,
     theme::{Theme, theme},
 };
@@ -45,6 +46,7 @@ pub struct PatternWorkshop {
     focus: FocusHandle,
     fields: HashMap<&'static str, Entity<TextInput>>,
     scroll: ScrollHandle,
+    catalog_scroll: ScrollHandle,
     full: bool,
     library: bool,
     cut: bool,
@@ -69,6 +71,7 @@ impl PatternWorkshop {
             focus: cx.focus_handle(),
             fields: HashMap::new(),
             scroll: ScrollHandle::new(),
+            catalog_scroll: ScrollHandle::new(),
             full: false,
             library: false,
             cut: false,
@@ -277,6 +280,7 @@ impl Render for PatternWorkshop {
             let focus = input.focus_handle(cx);
             w.focus(&focus, cx);
         }
+        let content = content.follow_focus(&self.scroll);
         stack()
             .size_full()
             .gap_0()

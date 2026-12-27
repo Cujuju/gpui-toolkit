@@ -246,7 +246,10 @@ impl PatternWorkshop {
             })
     }
 }
-fn edit_choice(choice: Option<Selection>, cx: &mut Context<PatternWorkshop>) -> Stateful<Div> {
+fn edit_choice(
+    choice: Option<Selection>,
+    cx: &mut Context<PatternWorkshop>,
+) -> crate::hooks::Reveal<Stateful<Div>> {
     action(
         "Make block",
         NO_STATE,

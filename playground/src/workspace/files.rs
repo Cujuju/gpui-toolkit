@@ -1,6 +1,6 @@
 use crate::log::EventLog;
 use cujuju_ui::dock::{Dock, DockBreadcrumbs, DockLook, DockPanel, DockViewEvent};
-use cujuju_ui::theme::theme;
+use cujuju_ui::{hooks::FocusScrollExt, theme::theme};
 use cujuju_workspace::dock::{
     DefaultSize, DockEvent, DockOptions, LeafSpec, OpenPolicy, Orientation, PanelSpec,
 };
@@ -75,6 +75,7 @@ impl Render for PickList {
                         demo.update(cx, |demo, cx| demo.pick(step, Some(row), cx))
                             .ok();
                     })
+                    .reveal_on_focus()
             }))
     }
 }

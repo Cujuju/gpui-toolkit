@@ -2,7 +2,7 @@
 
 use super::presence::closing_content;
 use super::support::{DISCLOSURE, Motion, On, TextDirection, focus_ring, icon, row, transition};
-use crate::theme::theme;
+use crate::{hooks::FocusScrollExt, theme::theme};
 use cujuju_core::collapsible::{CollapsibleChange, CollapsibleState};
 use gpui::{
     AnyElement, App, ElementId, Entity, FocusHandle, FontWeight, Pixels, Role, SharedString,
@@ -377,6 +377,7 @@ impl RenderOnce for Collapsible {
             .id(key("header"))
             .debug_selector(|| format!("{}-header", self.title))
             .track_focus(&header_focus)
+            .reveal_on_focus()
             .role(Role::Button)
             .aria_label(match self.count {
                 Some(count) => format!("{} ({count})", self.title).into(),

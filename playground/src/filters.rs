@@ -1,5 +1,6 @@
 use cujuju_ui::{
-    TriState, TriStateSelection, controls::ChipIndicator, theme::theme, tri_state_chip,
+    TriState, TriStateSelection, controls::ChipIndicator, hooks::FocusScrollExt, theme::theme,
+    tri_state_chip,
 };
 use gpui::{AnyView, App, Context, FocusHandle, ScrollHandle, Window, div, prelude::*};
 
@@ -96,6 +97,7 @@ impl Render for Playground {
                     .child(summary("Include", self.filters.included()))
                     .child(summary("Exclude", self.filters.excluded())),
             )
+            .follow_focus(&self.scroll)
     }
 }
 

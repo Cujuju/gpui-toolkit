@@ -12,6 +12,7 @@ use super::{
 use crate::{
     a11y::A11yDisabledExt,
     alert_dialog::{self, AlertDialog, AlertDialogOptions},
+    hooks::FocusScrollExt,
     layer::{last_shown, overlay_probe},
     theme::theme,
 };
@@ -988,7 +989,7 @@ impl RenderOnce for EditableListRow {
         // Beside the row, so a busy row neither dims the dialog nor takes its keys.
         div()
             .min_w_0()
-            .child(row)
+            .child(row.reveal_on_focus())
             .children(state.read(cx).dialog.clone())
             .child(presence)
             .child(view)

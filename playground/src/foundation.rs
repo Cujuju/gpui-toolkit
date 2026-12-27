@@ -1,7 +1,7 @@
 use crate::{button, log::EventLog, page_scroll, setting};
 use cujuju_core::settings::Setting;
 use cujuju_ui::{
-    hooks::{AsyncStatus, Debounced, Hotkey, observe_window},
+    hooks::{AsyncStatus, Debounced, FocusScrollExt, Hotkey, observe_window},
     input::TextInput,
     theme::theme,
 };
@@ -215,6 +215,7 @@ impl Render for Foundation {
                 ),
             )
             .child(self.log.clone())
+            .follow_focus(&self.scroll)
     }
 }
 

@@ -4,7 +4,7 @@ mod files;
 mod tiling;
 
 use crate::{button, log::EventLog};
-use cujuju_ui::theme::theme;
+use cujuju_ui::{hooks::FocusScrollExt, theme::theme};
 use dock::DockDemo;
 use files::FilesDemo;
 use gpui::{AnyView, App, Context, Entity, FocusHandle, ScrollHandle, Window, div, prelude::*};
@@ -85,6 +85,7 @@ impl Render for Workspace {
                 Section::Files => self.files.clone().into_any_element(),
             })
             .child(self.log.clone())
+            .follow_focus(&self.scroll)
     }
 }
 

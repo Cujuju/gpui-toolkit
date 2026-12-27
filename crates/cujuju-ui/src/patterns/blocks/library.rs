@@ -7,7 +7,8 @@ impl PatternWorkshop {
         let mut list = stack()
             .id("catalog")
             .max_h(px(LIBRARY_HEIGHT))
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .track_scroll(&self.catalog_scroll);
         let mut category = "";
         let mut choices = row();
         for &k in Kind::ALL {
@@ -33,6 +34,6 @@ impl PatternWorkshop {
         stack()
             .child(hint(SEARCH, cx))
             .child(slot(SEARCH, search))
-            .child(list.child(choices))
+            .child(list.child(choices).follow_focus(&self.catalog_scroll))
     }
 }
