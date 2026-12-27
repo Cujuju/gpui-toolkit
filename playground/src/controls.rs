@@ -12,16 +12,16 @@ use cujuju_ui::{
     controls::{
         ChipIndicator, ChipTab, CollapsibleVariant, EditableItem, Expiration, ExpirationState,
         HoldAction, HoldShape, NumberLayout, NumberSegment, PickerSize, PressEffect, SegRole,
-        SelectOption, TextDirection, ToggleAppearance, chip_flyout, collapsible, date_picker,
-        editable_list_flyout, editable_list_row, hold_indicator, number_picker, pill_toggle,
-        seg_button, seg_group, select_flyout, tri_state_chip,
+        SegStyle, SelectOption, SelectStyle, TextDirection, ToggleAppearance, chip_flyout,
+        collapsible, date_picker, editable_list_flyout, editable_list_row, hold_indicator,
+        number_picker, pill_toggle, seg_button, seg_group, select_flyout, tri_state_chip,
     },
     hooks::FocusScrollExt,
     theme::theme,
 };
 use gpui::{
     AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, FontWeight, SharedString,
-    Stateful, Task, Window, div, prelude::*, px,
+    Stateful, StyleRefinement, Task, Window, div, prelude::*, px,
 };
 use serde::Serialize;
 use std::{collections::BTreeMap, time::Duration};
@@ -321,6 +321,7 @@ impl Controls {
 
     fn value_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let view = cx.entity();
+        let palette = theme(window, cx);
         let order_types = [
             ("market", "Market"),
             ("limit", "Limit"),
@@ -341,7 +342,18 @@ impl Controls {
                     view.record("order type", value.to_string(), cx);
                 });
             },
-        );
+        )
+        .with_style(SelectStyle {
+            trigger: StyleRefinement::default()
+                .h(px(32.))
+                .rounded(px(8.))
+                .text_size(px(12.)),
+            panel: StyleRefinement::default().rounded(px(12.)),
+            selected: StyleRefinement::default()
+                .bg(palette.accent)
+                .text_color(palette.bg),
+            ..Default::default()
+        });
         let (year, month, day) = TODAY;
         let expiration = CalendarDate::new(year, month, day).map(|today| {
             let view = cx.entity();
@@ -414,23 +426,33 @@ impl Controls {
 
     fn switch_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let view = cx.entity();
-        let side = seg_group("side", "Side").role(SegRole::Radio).options(
-            &self.side,
-            [
-                ("buy", seg_button("buy", "Buy")),
-                (
-                    "sell",
-                    seg_button("sell", "Sell").title("Close or sell short"),
-                ),
-                ("none", seg_button("none", "Neither").disabled(true)),
-            ],
-            move |side, _, cx| {
-                view.update(cx, |view, cx| {
-                    view.side = side;
-                    view.record("side", side, cx);
-                });
-            },
-        );
+        let palette = theme(window, cx);
+        let side = seg_group("side", "Side")
+            .with_style(SegStyle {
+                active: StyleRefinement::default()
+                    .bg(palette.accent)
+                    .border_color(palette.accent)
+                    .text_color(palette.bg),
+                ..Default::default()
+            })
+            .role(SegRole::Radio)
+            .options(
+                &self.side,
+                [
+                    ("buy", seg_button("buy", "Buy")),
+                    (
+                        "sell",
+                        seg_button("sell", "Sell").title("Close or sell short"),
+                    ),
+                    ("none", seg_button("none", "Neither").disabled(true)),
+                ],
+                move |side, _, cx| {
+                    view.update(cx, |view, cx| {
+                        view.side = side;
+                        view.record("side", side, cx);
+                    });
+                },
+            );
         let loading = pill_toggle("loading", "Loading", true, |_, _| {}).loading(true);
         let mixed = pill_toggle("mixed", "Mixed", false, |_, _| {}).indeterminate(true);
         let disabled = pill_toggle("off", "Disabled", false, |_, _| {}).disabled(true);

@@ -1,5 +1,6 @@
 //! A modal confirmation for actions that destroy data or cannot be undone.
 
+use crate::HostStyle;
 use crate::{
     hooks::claim_space,
     layer::{
@@ -44,8 +45,20 @@ type OnError = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 type OnClose = Rc<dyn Fn(&mut Window, &mut App)>;
 type Settle = Box<dyn FnOnce(&mut Window, &mut App)>;
 
+#[derive(Clone, Default)]
+pub struct AlertDialogStyle {
+    pub panel: gpui::StyleRefinement,
+    pub backdrop: gpui::StyleRefinement,
+    pub title: gpui::StyleRefinement,
+    pub description: gpui::StyleRefinement,
+    pub actions: gpui::StyleRefinement,
+    pub confirm: gpui::StyleRefinement,
+    pub cancel: gpui::StyleRefinement,
+}
+
 #[derive(Clone)]
 pub struct AlertDialogOptions {
+    style: Option<Rc<AlertDialogStyle>>,
     title: SharedString,
     description: Option<SharedString>,
     confirm_label: SharedString,
@@ -57,9 +70,16 @@ pub struct AlertDialogOptions {
 }
 
 impl AlertDialogOptions {
+    #[must_use]
+    pub fn with_style(mut self, style: AlertDialogStyle) -> Self {
+        self.style = Some(Rc::new(style));
+        self
+    }
+
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
             title: title.into(),
+            style: None,
             description: None,
             confirm_label: "Confirm".into(),
             cancel_label: "Cancel".into(),
@@ -652,10 +672,12 @@ impl Render for AlertDialog {
             .flex_none()
             .justify_end()
             .gap_2()
+            .host_style(options.style.as_ref().map(|s| &s.actions))
             .child(
                 button("cancel", &options.cancel_label, &self.cancel)
                     .border_color(palette.border)
                     .bg(palette.surface_2)
+                    .host_style(options.style.as_ref().map(|s| &s.cancel))
                     .relative()
                     .child(touch(Button::Cancel))
                     .child(options.cancel_label.clone())
@@ -674,6 +696,7 @@ impl Render for AlertDialog {
                     .border_color(fill)
                     .bg(fill)
                     .text_color(white())
+                    .host_style(options.style.as_ref().map(|s| &s.confirm))
                     .relative()
                     .child(probe)
                     .child(touch(Button::Confirm))
@@ -710,14 +733,16 @@ impl Render for AlertDialog {
                     .text_base()
                     .line_height(rems(TITLE_LINE_HEIGHT))
                     .font_weight(FontWeight::SEMIBOLD)
+                    .host_style(options.style.as_ref().map(|s| &s.title))
                     .child(options.title.clone()),
             )
-            .children(
-                options
-                    .description
-                    .clone()
-                    .map(|text| div().flex_none().text_color(palette.muted).child(text)),
-            )
+            .children(options.description.clone().map(|text| {
+                div()
+                    .flex_none()
+                    .text_color(palette.muted)
+                    .host_style(options.style.as_ref().map(|s| &s.description))
+                    .child(text)
+            }))
             .children(self.error.clone().map(|error| {
                 div()
                     .id("error")
@@ -761,6 +786,8 @@ impl Render for AlertDialog {
             .shadow_xl()
             .text_sm()
             .text_color(palette.text)
+            .host_style(options.style.as_ref().map(|s| &s.panel))
+            .max_w((viewport.width - px(WINDOW_MARGIN * 2.)).max(px(0.)))
             .child(text)
             .child(actions);
 
@@ -773,6 +800,7 @@ impl Render for AlertDialog {
             .items_center()
             .justify_center()
             .bg(black().opacity(BACKDROP_OPACITY))
+            .host_style(options.style.as_ref().map(|s| &s.backdrop))
             .child(panel);
         floating(&self.layer, backdrop, |_, _, _| Some(Point::default())).into_any_element()
     }

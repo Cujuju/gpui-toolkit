@@ -7,6 +7,7 @@ use super::{
         CHEVRON_DOWN, DISABLED_OPACITY, HOVER_OPACITY, OnRef, TextDirection, focus_ring, icon, row,
     },
 };
+use crate::HostStyle;
 use crate::{popover::Placement, theme::theme};
 use gpui::{AnyElement, App, ElementId, SharedString, Window, div, prelude::*, px};
 use std::rc::Rc;
@@ -69,8 +70,21 @@ impl SelectOption {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct SelectStyle {
+    pub trigger: gpui::StyleRefinement,
+    pub chevron: gpui::StyleRefinement,
+    pub panel: gpui::StyleRefinement,
+    pub list: gpui::StyleRefinement,
+    pub row: gpui::StyleRefinement,
+    pub active: gpui::StyleRefinement,
+    pub selected: gpui::StyleRefinement,
+}
+
 #[derive(IntoElement)]
 pub struct SelectFlyout {
+    placement: Placement,
+    style: Option<Rc<SelectStyle>>,
     id: ElementId,
     label: SharedString,
     value: Option<SharedString>,
@@ -94,6 +108,8 @@ pub fn select_flyout(
         value,
         options: options.into_iter().collect(),
         placeholder: "Select…".into(),
+        placement: Placement::BelowStart,
+        style: None,
         title: None,
         disabled: false,
         on_change: Rc::new(on_change),
@@ -101,6 +117,16 @@ pub fn select_flyout(
 }
 
 impl SelectFlyout {
+    pub fn placement(mut self, placement: Placement) -> Self {
+        self.placement = placement;
+        self
+    }
+    #[must_use]
+    pub fn with_style(mut self, style: SelectStyle) -> Self {
+        self.style = Some(Rc::new(style));
+        self
+    }
+
     /// Shown when the value matches no option, or one without a label.
     #[must_use]
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
@@ -155,7 +181,7 @@ impl RenderOnce for SelectFlyout {
             rows: rows.clone(),
             disabled: self.disabled,
             is_menu: true,
-            placement: Placement::BelowStart,
+            placement: self.placement,
             controlled_open: None,
             on_open_change: None,
             on_commit: Rc::new(move |index, window, cx| on_change(&values[index], window, cx)),
@@ -188,18 +214,23 @@ impl RenderOnce for SelectFlyout {
                     .bg(palette.surface_2)
                     .text_size(px(FONT_SIZE))
                     .text_color(if known { palette.text } else { palette.muted })
+                    .host_style(self.style.as_ref().map(|s| &s.trigger))
                     .children(selected_icon.map(|icon| icon()))
                     .child(div().flex_1().min_w_0().truncate().child(text))
-                    .child(icon(CHEVRON_DOWN, CHEVRON_SIZE).text_color(palette.muted))
+                    .child(
+                        icon(CHEVRON_DOWN, CHEVRON_SIZE)
+                            .text_color(palette.muted)
+                            .host_style(self.style.as_ref().map(|s| &s.chevron)),
+                    )
                     .into_any_element()
             },
             |view, _, _| ComboList {
-                surface: |surface| {
-                    surface
-                        .min_w(px(LIST_MIN_WIDTH))
-                        .max_h(px(LIST_MAX_HEIGHT))
-                        .py(px(LIST_PADDING))
-                },
+                panel_style: self.style.as_ref().map(|s| Box::new(s.panel.clone())),
+                surface: div()
+                    .min_w(px(LIST_MIN_WIDTH))
+                    .max_h(px(LIST_MAX_HEIGHT))
+                    .py(px(LIST_PADDING))
+                    .host_style(self.style.as_ref().map(|s| &s.list)),
                 notice: None,
                 rows: options
                     .into_iter()
@@ -214,7 +245,11 @@ impl RenderOnce for SelectFlyout {
                             .py(px(ROW_PADDING_Y))
                             .text_size(px(FONT_SIZE))
                             .whitespace_nowrap()
-                            .when(active, |row| row.bg(palette.text.opacity(HOVER_OPACITY)))
+                            .host_style(self.style.as_ref().map(|s| &s.row))
+                            .when(active, |row| {
+                                row.bg(palette.text.opacity(HOVER_OPACITY))
+                                    .host_style(self.style.as_ref().map(|s| &s.active))
+                            })
                             .when(state.selected, |row| {
                                 let tint = if active {
                                     SELECTED_ACTIVE_TINT
@@ -223,6 +258,7 @@ impl RenderOnce for SelectFlyout {
                                 };
                                 row.bg(palette.accent.opacity(tint))
                                     .text_color(palette.accent)
+                                    .host_style(self.style.as_ref().map(|s| &s.selected))
                             })
                             .when(!state.enabled, |row| {
                                 row.opacity(DISABLED_OPACITY).cursor_not_allowed()

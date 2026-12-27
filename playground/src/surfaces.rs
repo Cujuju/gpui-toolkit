@@ -1,9 +1,10 @@
 use crate::{button, log::EventLog, page_scroll, setting};
 use cujuju_core::settings::Setting;
 use cujuju_ui::{
-    alert_dialog::{AlertDialog, AlertDialogOptions, Confirm},
+    alert_dialog::{AlertDialog, AlertDialogOptions, AlertDialogStyle, Confirm},
     context_menu::{
-        ContextMenu, ContextMenuOptions, MenuButton, MenuEntry, MenuItem, MenuSlider, Submenu,
+        ContextMenu, ContextMenuOptions, ContextMenuStyle, MenuButton, MenuEntry, MenuItem,
+        MenuSlider, Submenu,
     },
     glass::{
         GlassBackdrop, GlassStyle, MenuTintKnobs, can_request_window_blur, glass_menu, glass_panel,
@@ -11,17 +12,19 @@ use cujuju_ui::{
     },
     hooks::FocusScrollExt,
     popover::{Placement, PopoverState, anchored_popover, popover_anchor},
+    slider::{SliderStyle, slider},
     theme::theme,
-    tooltip::{TooltipPlacement, kv_tooltip, native_tooltip},
+    tooltip::{TooltipPlacement, TooltipStyle, kv_tooltip, text_tooltip},
 };
 use gpui::{
     AnyView, App, Bounds, Context, Div, Entity, FocusHandle, MouseButton, Pixels, Point,
-    ScrollHandle, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, size,
+    ScrollHandle, SharedString, StyleRefinement, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, prelude::*, px, size,
 };
 use serde::Serialize;
 use std::time::Duration;
 
+const CLEAR_HOLD: Duration = Duration::from_millis(900);
 const SIMULATED_WORK: Duration = Duration::from_millis(1500);
 const TINT_WIDTH: f32 = 300.;
 const PANEL_WIDTH: f32 = 230.;
@@ -48,25 +51,6 @@ const PLACEMENTS: [(Placement, &str); 8] = [
 
 pub fn demo(window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| Surfaces::new(window, cx)).into()
-}
-
-/// Shown with GPUI's own tooltip, which the dialog must cover.
-struct DeleteHint;
-
-impl Render for DeleteHint {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(window, cx);
-        div()
-            .px_2()
-            .py_1()
-            .rounded_sm()
-            .border_1()
-            .border_color(t.border)
-            .bg(t.surface)
-            .text_color(t.text)
-            .text_xs()
-            .child("Asks before deleting")
-    }
 }
 
 struct Surfaces {
@@ -128,6 +112,11 @@ impl Surfaces {
         self.fail = failing;
         let closed = this.clone();
         let options = AlertDialogOptions::new("Delete this layout?")
+            .with_style(AlertDialogStyle {
+                panel: StyleRefinement::default().rounded(px(12.)).p(px(20.)),
+                title: StyleRefinement::default().text_center(),
+                ..Default::default()
+            })
             .description("The saved layout is removed from this device. You cannot undo this.")
             .confirm_label("Delete")
             .destructive()
@@ -233,6 +222,9 @@ impl Surfaces {
             )
             .into(),
             MenuEntry::Divider,
+            item("Hold to clear guides")
+                .hold_to_confirm(CLEAR_HOLD)
+                .into(),
             MenuItem::new("Delete…", move |window, cx| {
                 this.update(cx, |this, cx| this.confirm(false, window, cx))
                     .ok();
@@ -240,6 +232,14 @@ impl Surfaces {
             .danger()
             .into(),
         ])
+        .with_style(ContextMenuStyle {
+            panel: StyleRefinement::default().p(px(4.)).rounded(px(12.)),
+            row: StyleRefinement::default()
+                .rounded(px(6.))
+                .px(px(10.))
+                .py(px(7.)),
+            ..Default::default()
+        })
     }
 
     fn popover(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -328,6 +328,15 @@ impl Surfaces {
         };
         let sample = |id: &'static str, label: &'static str| {
             kv_tooltip(id, quote, chip(label))
+                .with_style(TooltipStyle {
+                    panel: StyleRefinement::default()
+                        .rounded(px(8.))
+                        .bg(t.surface_2)
+                        .border_color(t.border),
+                    key: StyleRefinement::default().text_color(t.muted),
+                    value: StyleRefinement::default().text_color(t.text),
+                    ..Default::default()
+                })
                 .aria_label(label)
                 .focusable()
         };
@@ -403,6 +412,29 @@ impl Render for Surfaces {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(window, cx);
         let this = cx.entity().downgrade();
+        let anchor = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
+        let measured = anchor.clone();
+        let page = cx.weak_entity();
+        let zoom = slider(
+            "preview-zoom",
+            "Preview zoom",
+            self.zoom,
+            50. ..=200.,
+            move |zoom, _, cx| {
+                page.update(cx, |page, cx| {
+                    page.zoom = zoom;
+                    page.record("zoom", zoom, cx);
+                })
+                .ok();
+            },
+        )
+        .step(5.)
+        .value_text(format!("{} percent", self.zoom))
+        .with_style(SliderStyle {
+            height: px(24.),
+            thumb_size: px(16.),
+            ..Default::default()
+        });
         let card = move |title: &'static str, help: &'static str| {
             div()
                 .flex_none()
@@ -425,81 +457,102 @@ impl Render for Surfaces {
             })
             .ok();
         });
-        let left =
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .child(
-                    card(
-                        "Popovers",
-                        "Escape or an outside press closes the front panel.",
-                    )
-                    .child(self.popover(window, cx))
-                    .child(self.clipped(window, cx)),
+        let left = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                card(
+                    "Popovers",
+                    "Escape or an outside press closes the front panel.",
+                )
+                .child(self.popover(window, cx))
+                .child(self.clipped(window, cx)),
+            )
+            .child(
+                card("Context menu", "Right-click the area, or use the button.").child(
+                    div()
+                        .id("menu-area")
+                        .debug_selector(|| "menu-area".into())
+                        .h(px(MENU_AREA_HEIGHT))
+                        .rounded_md()
+                        .border_1()
+                        .border_dashed()
+                        .border_color(t.border)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                                this.open_menu(event.position, window, cx);
+                            }),
+                        )
+                        .child(
+                            div()
+                                .on_children_prepainted(move |children, _, _| {
+                                    measured.set(children[0])
+                                })
+                                .child(button("open-menu", "Open menu", t, false).on_click(
+                                    cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                                        let options = this.menu_options(cx);
+                                        this.menu.update(cx, |menu, cx| {
+                                            menu.open_anchored(
+                                                anchor.get(),
+                                                Placement::BelowStart,
+                                                options,
+                                                window,
+                                                cx,
+                                            )
+                                        });
+                                    }),
+                                )),
+                        )
+                        .child(div().w(px(110.)).child(zoom))
+                        .child(format!(
+                            "Zoom {}%, grid {}",
+                            self.zoom,
+                            if self.grid { "on" } else { "off" }
+                        )),
+                ),
+            )
+            .child(
+                card(
+                    "Confirmation",
+                    "Focus starts on Cancel. Work takes 1.5 seconds.",
                 )
                 .child(
-                    card("Context menu", "Right-click the area, or use the button.").child(
-                        div()
-                            .id("menu-area")
-                            .debug_selector(|| "menu-area".into())
-                            .h(px(MENU_AREA_HEIGHT))
-                            .rounded_md()
-                            .border_1()
-                            .border_dashed()
-                            .border_color(t.border)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap_3()
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                                    this.open_menu(event.position, window, cx);
-                                }),
-                            )
-                            .child(button("open-menu", "Open menu", t, false).on_click(
-                                cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                                    this.open_menu(event.position(), window, cx);
-                                }),
-                            ))
-                            .child(format!(
-                                "Zoom {}%, grid {}",
-                                self.zoom,
-                                if self.grid { "on" } else { "off" }
-                            )),
-                    ),
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            button("delete", "Delete", t, false)
+                                .tooltip(text_tooltip(
+                                    "Asks before deleting",
+                                    StyleRefinement::default()
+                                        .bg(t.surface)
+                                        .rounded(px(5.))
+                                        .py(px(5.)),
+                                ))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.confirm(false, window, cx);
+                                })),
+                        )
+                        .child(button("delete-fails", "Fail once", t, false).on_click(
+                            cx.listener(|this, _, window, cx| this.confirm(true, window, cx)),
+                        )),
+                ),
+            )
+            .child(
+                card(
+                    "Tooltips",
+                    "Hover, or move focus to the first one with Tab.",
                 )
-                .child(
-                    card(
-                        "Confirmation",
-                        "Focus starts on Cancel. Work takes 1.5 seconds.",
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                button("delete", "Delete", t, false)
-                                    .tooltip(native_tooltip(|_, cx| cx.new(|_| DeleteHint).into()))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.confirm(false, window, cx);
-                                    })),
-                            )
-                            .child(button("delete-fails", "Fail once", t, false).on_click(
-                                cx.listener(|this, _, window, cx| this.confirm(true, window, cx)),
-                            )),
-                    ),
-                )
-                .child(
-                    card(
-                        "Tooltips",
-                        "Hover, or move focus to the first one with Tab.",
-                    )
-                    .child(self.tooltips(window, cx)),
-                );
+                .child(self.tooltips(window, cx)),
+            );
         let right = div()
             .flex_none()
             .w(px(TINT_WIDTH))

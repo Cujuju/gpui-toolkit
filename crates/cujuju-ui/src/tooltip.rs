@@ -1,5 +1,6 @@
 //! Key and value tooltips.
 
+use crate::HostStyle;
 use crate::{
     hooks::{FocusScrollExt, floating_bounds},
     layer::{
@@ -54,6 +55,50 @@ pub fn native_tooltip(
         let content = build(window, cx);
         let order = hint_order(window, cx);
         cx.new(|_| NativeTooltip { content, order }).into()
+    }
+}
+
+const HINT_RADIUS: f32 = 4.;
+pub(crate) struct TextHint(SharedString, Rc<gpui::StyleRefinement>);
+impl TextHint {
+    pub(crate) fn new(text: SharedString, style: Rc<gpui::StyleRefinement>) -> Self {
+        Self(text, style)
+    }
+}
+
+/// A themed plain-text hint for GPUI's `tooltip` builder, hidden beneath modals.
+pub fn text_tooltip(
+    text: impl Into<SharedString>,
+    style: gpui::StyleRefinement,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    let style = Rc::new(style);
+    native_tooltip(move |_, cx| {
+        cx.new(|_| TextHint::new(text.clone(), style.clone()))
+            .into()
+    })
+}
+
+impl Render for TextHint {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let palette = crate::theme::theme(window, cx);
+        div()
+            .max_w(px(MAX_WIDTH))
+            .px_2()
+            .py_1()
+            .rounded(px(HINT_RADIUS))
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.surface_2)
+            .text_color(palette.text)
+            .text_xs()
+            .host_style(Some(&self.1))
+            .debug_selector(|| "hint".into())
+            .child(
+                div()
+                    .debug_selector(|| format!("hint-{}", self.0))
+                    .child(self.0.clone()),
+            )
     }
 }
 
@@ -349,8 +394,17 @@ impl Overlay for TooltipState {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct TooltipStyle {
+    pub panel: gpui::StyleRefinement,
+    pub row: gpui::StyleRefinement,
+    pub key: gpui::StyleRefinement,
+    pub value: gpui::StyleRefinement,
+}
+
 #[derive(IntoElement)]
 pub struct KvTooltip {
+    style: Option<Rc<TooltipStyle>>,
     id: ElementId,
     entries: Entries,
     trigger: AnyElement,
@@ -377,6 +431,7 @@ pub fn kv_tooltip<K: Into<SharedString>, V: Into<SharedString>>(
             .map(|(key, value)| (key.into(), value.into()))
             .collect(),
         trigger: trigger.into_any_element(),
+        style: None,
         placement: TooltipPlacement::default(),
         anchor: None,
         extra: None,
@@ -395,6 +450,12 @@ pub fn kv_tooltip<K: Into<SharedString>, V: Into<SharedString>>(
 }
 
 impl KvTooltip {
+    #[must_use]
+    pub fn with_style(mut self, style: TooltipStyle) -> Self {
+        self.style = Some(Rc::new(style));
+        self
+    }
+
     /// Placements other than `Cursor` sit beside the trigger, or beside `anchor` when set.
     pub fn placement(mut self, placement: TooltipPlacement) -> Self {
         self.placement = placement;
@@ -492,16 +553,18 @@ impl KvTooltip {
     }
 }
 
-fn row(key: SharedString, value: SharedString) -> impl IntoElement {
+fn row(key: SharedString, value: SharedString, style: Option<&TooltipStyle>) -> impl IntoElement {
     div()
         .flex()
         .gap(px(COLUMN_GAP))
+        .host_style(style.as_ref().map(|s| &s.row))
         .child(
             div()
                 .flex_none()
                 .min_w(px(KEY_MIN_WIDTH))
                 .text_size(px(KEY_SIZE))
                 .text_color(rgb(KEY))
+                .host_style(style.as_ref().map(|s| &s.key))
                 .child(format!("{key}:")),
         )
         .child(
@@ -510,11 +573,12 @@ fn row(key: SharedString, value: SharedString) -> impl IntoElement {
                 .min_w_0()
                 .text_size(px(VALUE_SIZE))
                 .text_color(rgb(VALUE))
+                .host_style(style.as_ref().map(|s| &s.value))
                 .child(value),
         )
 }
 
-fn panel(entries: &Entries, extra: Option<AnyElement>) -> gpui::Div {
+fn panel(entries: &Entries, extra: Option<AnyElement>, style: Option<&TooltipStyle>) -> gpui::Div {
     div()
         .debug_selector(|| "kv-tooltip-panel".into())
         .flex()
@@ -533,10 +597,11 @@ fn panel(entries: &Entries, extra: Option<AnyElement>) -> gpui::Div {
         .shadow(vec![
             gpui::BoxShadow::new(px(0.), px(4.), gpui::black().opacity(0.5)).blur_radius(px(16.)),
         ])
+        .host_style(style.as_ref().map(|s| &s.panel))
         .children(
             entries
                 .iter()
-                .map(|(key, value)| row(key.clone(), value.clone())),
+                .map(|(key, value)| row(key.clone(), value.clone(), style)),
         )
         .children(extra.map(|extra| {
             div()
@@ -621,7 +686,7 @@ impl RenderOnce for KvTooltip {
                 _ => &entries,
             };
             let interactive = config.rules.interactive;
-            let content = panel(rows, extra)
+            let content = panel(rows, extra, self.style.as_deref())
                 .id("panel")
                 .role(Role::Tooltip)
                 .aria_label(description.clone())
@@ -793,6 +858,7 @@ struct PanelState {
 /// A tooltip panel whose owner controls when and where it appears.
 #[derive(IntoElement)]
 pub struct KvTooltipPanel {
+    style: Option<Rc<TooltipStyle>>,
     id: ElementId,
     entries: Entries,
     cursor: Point<Pixels>,
@@ -815,6 +881,7 @@ pub fn kv_tooltip_panel<K: Into<SharedString>, V: Into<SharedString>>(
             .map(|(key, value)| (key.into(), value.into()))
             .collect(),
         cursor: position,
+        style: None,
         anchor: None,
         placement: TooltipPlacement::default(),
         show_empty: false,
@@ -822,6 +889,12 @@ pub fn kv_tooltip_panel<K: Into<SharedString>, V: Into<SharedString>>(
 }
 
 impl KvTooltipPanel {
+    #[must_use]
+    pub fn with_style(mut self, style: TooltipStyle) -> Self {
+        self.style = Some(Rc::new(style));
+        self
+    }
+
     pub fn anchor(mut self, anchor: Bounds<Pixels>) -> Self {
         self.anchor = Some(anchor);
         self
@@ -854,7 +927,7 @@ impl RenderOnce for KvTooltipPanel {
             return div().absolute().into_any_element();
         }
         layer.open(window, cx);
-        let content = panel(&entries, None)
+        let content = panel(&entries, None, self.style.as_deref())
             .id(self.id)
             .role(Role::Tooltip)
             .aria_label(describe_entries(&entries));

@@ -29,6 +29,6 @@ pub use number_picker::*;
 pub use pill_toggle::*;
 pub use seg_buttons::*;
 pub use select_flyout::*;
-pub(crate) use support::row;
+pub(crate) use support::{DISABLED_OPACITY, row};
 pub use support::{Language, Motion, TextDirection, cubic_bezier};
 pub use tri_state_chip::*;

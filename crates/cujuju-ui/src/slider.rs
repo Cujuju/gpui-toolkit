@@ -1,6 +1,7 @@
 //! A labelled range control.
 
 use crate::{
+    a11y::A11yDisabledExt,
     hooks::{DragReason, FocusScrollExt, PointerDrag},
     theme::{Theme, theme},
 };
@@ -39,9 +40,35 @@ impl SliderState {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct SliderStyle {
+    pub height: Pixels,
+    pub track_height: Pixels,
+    pub thumb_size: Pixels,
+    pub track: Option<Hsla>,
+    pub fill: Option<Hsla>,
+    pub thumb: Option<Hsla>,
+}
+
+impl Default for SliderStyle {
+    fn default() -> Self {
+        Self {
+            height: px(HEIGHT),
+            track_height: px(TRACK),
+            thumb_size: px(THUMB),
+            track: None,
+            fill: None,
+            thumb: None,
+        }
+    }
+}
+
 /// A controlled slider. The owner stores the proposed value and requests a render.
 #[derive(IntoElement)]
 pub struct Slider {
+    style: SliderStyle,
+    disabled: bool,
+    value_text: Option<SharedString>,
     id: ElementId,
     label: SharedString,
     value: f32,
@@ -62,6 +89,9 @@ pub fn slider(
 ) -> Slider {
     Slider {
         id: id.into(),
+        style: SliderStyle::default(),
+        disabled: false,
+        value_text: None,
         label: label.into(),
         value,
         range,
@@ -74,6 +104,20 @@ pub fn slider(
 }
 
 impl Slider {
+    pub fn with_style(mut self, style: SliderStyle) -> Self {
+        self.style = style;
+        self
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    /// Spoken value including units. Numeric range and step remain available.
+    pub fn value_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.value_text = Some(text.into());
+        self
+    }
+
     pub fn step(mut self, step: f32) -> Self {
         self.step = step;
         self
@@ -99,6 +143,7 @@ impl Slider {
 
 #[derive(Clone)]
 struct Change {
+    style: SliderStyle,
     value: f32,
     range: RangeInclusive<f32>,
     step: f32,
@@ -114,8 +159,9 @@ impl Change {
     }
 
     fn to_pointer(&self, x: Pixels, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let travel = f32::from(bounds.size.width) - THUMB;
-        let fraction = (f32::from(x - bounds.left()) - THUMB / 2.) / travel.max(1.);
+        let thumb = f32::from(self.style.thumb_size.min(bounds.size.width));
+        let travel = f32::from(bounds.size.width) - thumb;
+        let fraction = (f32::from(x - bounds.left()) - thumb / 2.) / travel.max(1.);
         let (min, max) = (*self.range.start(), *self.range.end());
         self.to(min + fraction.clamp(0., 1.) * (max - min), window, cx);
     }
@@ -129,7 +175,14 @@ impl RenderOnce for Slider {
         let (min, max) = (*self.range.start(), *self.range.end());
         let place = move |value: f32| ((value - min) / (max - min).max(f32::EPSILON)).clamp(0., 1.);
         let fraction = place(self.value);
+        if self.disabled && state.read(cx).drag.active() {
+            state.update(cx, |state, _| {
+                state.drag.finish(DragReason::Dispose);
+                state.drag.release_capture(window);
+            });
+        }
         let change = Change {
+            style: self.style,
             value: self.value,
             range: self.range,
             step: self.step,
@@ -145,7 +198,8 @@ impl RenderOnce for Slider {
 
         div()
             .id(self.id)
-            .track_focus(&focus.clone().tab_stop(true))
+            .report_disabled(self.disabled)
+            .when_some(self.value_text, |element, text| element.aria_value(text))
             .role(Role::Slider)
             .aria_label(self.label)
             .aria_orientation(Orientation::Horizontal)
@@ -153,46 +207,55 @@ impl RenderOnce for Slider {
             .aria_numeric_value_step(step.into())
             .aria_min_numeric_value(min.into())
             .aria_max_numeric_value(max.into())
-            .on_a11y_action(AccessibleAction::Increment, nudge(1.))
-            .on_a11y_action(AccessibleAction::Decrement, nudge(-1.))
             .relative()
             .w_full()
-            .h(px(HEIGHT))
-            .cursor_pointer()
-            .on_key_down({
-                let change = change.clone();
-                move |event: &KeyDownEvent, window, cx| {
-                    if event.keystroke.modifiers.modified() {
-                        return;
-                    }
-                    let next = match event.keystroke.key.as_str() {
-                        "right" => value + step,
-                        "left" => value - step,
-                        "up" if vertical => value + step,
-                        "down" if vertical => value - step,
-                        "home" => min,
-                        "end" => max,
-                        _ => return,
-                    };
-                    cx.stop_propagation();
-                    change.to(next, window, cx);
-                }
+            .h(self.style.height)
+            .when(self.disabled, |element| {
+                element
+                    .opacity(crate::controls::DISABLED_OPACITY)
+                    .cursor_not_allowed()
             })
-            .on_mouse_down(MouseButton::Left, {
-                let (state, change, focus) = (state.clone(), change.clone(), focus.clone());
-                move |event, window, cx| {
-                    window.focus(&focus, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    let bounds = state.update(cx, |state, _| {
-                        state.drag.press(true);
-                        if let Some(hitbox) = state.hitbox {
-                            state.drag.capture(hitbox, window);
+            .when(!self.disabled, |element| {
+                element
+                    .track_focus(&focus.clone().tab_stop(true))
+                    .on_a11y_action(AccessibleAction::Increment, nudge(1.))
+                    .on_a11y_action(AccessibleAction::Decrement, nudge(-1.))
+                    .cursor_pointer()
+                    .on_key_down({
+                        let change = change.clone();
+                        move |event: &KeyDownEvent, window, cx| {
+                            if event.keystroke.modifiers.modified() {
+                                return;
+                            }
+                            let next = match event.keystroke.key.as_str() {
+                                "right" => value + step,
+                                "left" => value - step,
+                                "up" if vertical => value + step,
+                                "down" if vertical => value - step,
+                                "home" => min,
+                                "end" => max,
+                                _ => return,
+                            };
+                            cx.stop_propagation();
+                            change.to(next, window, cx);
                         }
-                        state.bounds
-                    });
-                    change.to_pointer(event.position.x, bounds, window, cx);
-                }
+                    })
+                    .on_mouse_down(MouseButton::Left, {
+                        let (state, change, focus) = (state.clone(), change.clone(), focus.clone());
+                        move |event, window, cx| {
+                            window.focus(&focus, cx);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            let bounds = state.update(cx, |state, _| {
+                                state.drag.press(true);
+                                if let Some(hitbox) = state.hitbox {
+                                    state.drag.capture(hitbox, window);
+                                }
+                                state.bounds
+                            });
+                            change.to_pointer(event.position.x, bounds, window, cx);
+                        }
+                    })
             })
             .child(paint_slider(
                 state,
@@ -218,7 +281,8 @@ fn paint_slider(
     ticks: Vec<(f32, Hsla)>,
     palette: Theme,
 ) -> impl IntoElement {
-    let accent: Hsla = palette.accent.into();
+    let style = change.style;
+    let accent = style.fill.unwrap_or_else(|| palette.accent.into());
     let muted: Hsla = palette.muted.into();
     let measured = state.clone();
     canvas(
@@ -231,8 +295,10 @@ fn paint_slider(
         },
         move |bounds, _, window, _| {
             let center = bounds.center().y;
+            let thumb = f32::from(style.thumb_size.min(bounds.size.width));
+            let thickness = f32::from(style.track_height);
             let at = |fraction: f32| {
-                bounds.left() + px(THUMB / 2.) + (bounds.size.width - px(THUMB)) * fraction
+                bounds.left() + px(thumb / 2.) + (bounds.size.width - px(thumb)) * fraction
             };
             let bar = |left: Pixels, right: Pixels, height: f32| {
                 Bounds::from_corners(
@@ -240,10 +306,16 @@ fn paint_slider(
                     gpui::point(right, center + px(height / 2.)),
                 )
             };
-            let radius = px(TRACK / 2.);
-            let track = bar(bounds.left(), bounds.right(), TRACK);
-            window.paint_quad(gpui::fill(track, muted.opacity(TRACK_OPACITY)).corner_radii(radius));
-            let filled = bar(bounds.left(), at(fraction), TRACK);
+            let radius = px(thickness / 2.);
+            let track = bar(bounds.left(), bounds.right(), thickness);
+            window.paint_quad(
+                gpui::fill(
+                    track,
+                    style.track.unwrap_or_else(|| muted.opacity(TRACK_OPACITY)),
+                )
+                .corner_radii(radius),
+            );
+            let filled = bar(bounds.left(), at(fraction), thickness);
             window.paint_quad(gpui::fill(filled, accent).corner_radii(radius));
             for (fraction, color) in ticks {
                 let left = at(fraction) - px(TICK_WIDTH / 2.);
@@ -252,9 +324,10 @@ fn paint_slider(
                     color,
                 ));
             }
-            let left = at(fraction) - px(THUMB / 2.);
-            let thumb = bar(left, left + px(THUMB), THUMB);
-            let mut knob = gpui::fill(thumb, accent).corner_radii(px(THUMB / 2.));
+            let left = at(fraction) - px(thumb / 2.);
+            let knob_bounds = bar(left, left + px(thumb), thumb);
+            let mut knob =
+                gpui::fill(knob_bounds, style.thumb.unwrap_or(accent)).corner_radii(px(thumb / 2.));
             if focus.is_focused(window) {
                 knob = knob.border_widths(px(2.)).border_color(palette.text);
             }

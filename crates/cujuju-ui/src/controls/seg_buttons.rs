@@ -1,11 +1,12 @@
 //! Joined buttons that act alone or as one selection.
 
 use super::support::{Action, TextDirection, focus_ring, inset_ring, row};
+use crate::HostStyle;
 use crate::{a11y::A11yDisabledExt, hooks::FocusScrollExt, theme::theme, tooltip::native_tooltip};
 use cujuju_core::list::{ListMove, move_in_list};
 use gpui::{
     AnyElement, AnyView, App, ElementId, FocusHandle, FontWeight, Global, KeyDownEvent, Pixels,
-    Render, Rgba, Role, SharedString, Window, div, prelude::*, px,
+    Rgba, Role, SharedString, Window, div, prelude::*, px,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -19,7 +20,6 @@ const DISABLED_OPACITY: f32 = 0.4;
 const HOVER_OPACITY: f32 = 0.04;
 const ACTIVE_BORDER_SHADE: f32 = 0.2;
 const TOOLTIP_DELAY: Duration = Duration::from_millis(600);
-const TOOLTIP_MAX_WIDTH: f32 = 300.;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SegSize {
@@ -65,38 +65,16 @@ impl Default for SegTooltips {
     fn default() -> Self {
         Self {
             delay: TOOLTIP_DELAY,
-            build: Rc::new(|text, _, cx| cx.new(|_| Hint(text)).into()),
+            build: Rc::new(|text, _, cx| {
+                cx.new(|_| crate::tooltip::TextHint::new(text, Default::default()))
+                    .into()
+            }),
         }
     }
 }
 
-struct Hint(SharedString);
-
-/// Builds a tooltip of plain text.
 pub(crate) fn hint(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    native_tooltip(move |_, cx| cx.new(|_| Hint(text.clone())).into())
-}
-
-impl Render for Hint {
-    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let palette = theme(window, cx);
-        div()
-            .max_w(px(TOOLTIP_MAX_WIDTH))
-            .px_2()
-            .py_1()
-            .rounded(px(RADIUS))
-            .border_1()
-            .border_color(palette.border)
-            .bg(palette.surface_2)
-            .text_color(palette.text)
-            .text_xs()
-            .debug_selector(|| "hint".into())
-            .child(
-                div()
-                    .debug_selector(|| format!("hint-{}", self.0))
-                    .child(self.0.clone()),
-            )
-    }
+    crate::tooltip::text_tooltip(text, Default::default())
 }
 
 /// One segment. On its own it is a button; inside a [`SegGroup`] it joins its neighbors.
@@ -122,6 +100,7 @@ pub struct SegButton {
 
 /// What the group tells a segment about its position.
 struct Place {
+    style: Option<Rc<SegStyle>>,
     first: bool,
     last: bool,
     after_active: bool,
@@ -148,6 +127,7 @@ pub fn seg_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> S
         title: None,
         tooltip_delay: None,
         place: Place {
+            style: None,
             first: true,
             last: true,
             after_active: false,
@@ -338,6 +318,12 @@ impl RenderOnce for SegButton {
                 track.and_then(|track| track.active_ring).filter(|_| active),
                 |button, (color, width)| button.shadow(vec![inset_ring(color, width)]),
             )
+            .host_style(
+                place
+                    .style
+                    .as_ref()
+                    .map(|s| if active { &s.active } else { &s.inactive }),
+            )
             .map(|button| {
                 if disabled {
                     return button.opacity(DISABLED_OPACITY).cursor_not_allowed();
@@ -400,9 +386,16 @@ pub struct SegTrack {
     pub active_ring: Option<(Rgba, f32)>,
 }
 
+#[derive(Clone, Default)]
+pub struct SegStyle {
+    pub active: gpui::StyleRefinement,
+    pub inactive: gpui::StyleRefinement,
+}
+
 /// Segments drawn as one control.
 #[derive(IntoElement)]
 pub struct SegGroup {
+    style: Option<Rc<SegStyle>>,
     id: ElementId,
     label: SharedString,
     role: SegRole,
@@ -415,12 +408,19 @@ pub fn seg_group(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Se
         id: id.into(),
         label: label.into(),
         role: SegRole::default(),
+        style: None,
         track: None,
         buttons: Vec::new(),
     }
 }
 
 impl SegGroup {
+    #[must_use]
+    pub fn with_style(mut self, style: SegStyle) -> Self {
+        self.style = Some(Rc::new(style));
+        self
+    }
+
     #[must_use]
     pub fn role(mut self, role: SegRole) -> Self {
         self.role = role;
@@ -498,6 +498,7 @@ impl RenderOnce for SegGroup {
             .enumerate()
             .map(|(index, mut button)| {
                 button.place = Place {
+                    style: self.style.clone(),
                     first: index == 0,
                     last: index + 1 == len,
                     after_active: index > 0 && active == Some(index - 1),
