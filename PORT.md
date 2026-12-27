@@ -86,10 +86,12 @@ pointer first moves after the dialog closed, that press can also start its drag.
 cancel it. This is tracked in [#61](https://github.com/Cujuju/gpui-toolkit/issues/61).
 
 A tooltip trigger takes keyboard focus only with `.focusable()`, because GPUI does not report
-whether its content already has a tab stop. For the same reason the rows are described on the
-trigger group, not the control inside it. Hosts add `describe_entries` to the control's own
-`aria_description`. Both gaps are tracked in [#58](https://github.com/Cujuju/gpui-toolkit/issues/58),
-and no screen reader has been run yet.
+whether its content already has a tab stop. For plain triggers whose text GPUI does not expose on
+its own, hosts name the trigger group with `.aria_label(...)`. Because GPUI's public `AnyElement`
+API cannot update a descendant's description, the rows are described on the trigger group rather
+than a nested control; hosts append `describe_entries` to a wrapped control's own
+`aria_description`. The remaining platform gaps are tracked in
+[#58](https://github.com/Cujuju/gpui-toolkit/issues/58), and no screen reader has been run yet.
 
 Call `track_activation_keys` while the app starts, and wrap each window's root in
 `track_held_space`, so that dialogs also see Enter and Space released on the page. The

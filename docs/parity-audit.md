@@ -89,9 +89,10 @@ hint, changed field names, unknown days, custom row names, pop-out gaps and labe
 Reading the code also showed these differences:
 
 - **kv-tooltip:** pointer offset, hysteresis, edge distance, gap and panel width are fixed. A plain trigger
-  is a tab stop only with `.focusable()`, and its description sits on the group around it
-  ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)). The visible panel has the same text as
-  that description. Upstream hides one of the two from screen readers, so a native reader may say it twice.
+  is a tab stop only with `.focusable()`, names its trigger group with `.aria_label(...)`, and puts its
+  description on the group around it ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)). The visible
+  panel has the same text as that description. Upstream hides one of the two from screen readers, so a
+  native reader may say it twice.
 - **kv-tooltip, host-controlled panel:** `KvTooltipPanel` holds rows only. Upstream's also takes extra or
   interactive content, a status role and its own label, and tells the host when the browser dismisses
   it. The native panel stays until its host stops rendering it, also when a popover opens.
@@ -141,7 +142,8 @@ One limit remains. Hover on a page element can stick beneath a dialog after a lo
   [Surfaces](../playground/src/surfaces.rs), and
   [playground](../playground/src/main.rs) tests cover Tab and Shift+Tab in a 500-pixel-tall window,
   backed by [native macOS verification](https://github.com/Cujuju/gpui-toolkit/issues/67#issuecomment-8107821352).
-  Remaining tooltip trigger naming and speech limits stay tracked in
+  Plain tooltip triggers are now named with `.aria_label(...)`; remaining `AnyElement`
+  trigger-contract and screen-reader speech limits stay tracked in
   [#58](https://github.com/Cujuju/gpui-toolkit/issues/58).
 - **accordion-dock, content and events:** panel titles, rail labels and the breadcrumb separator are
   text, where upstream takes elements. `render_crumb` covers crumbs. A panel sets an accent, not its own
@@ -388,7 +390,7 @@ adapter. The Windows 10 machine was offline, so [#41](https://github.com/Cujuju/
 | Check | Windows 11 | Windows 10 | macOS | Linux |
 | --- | --- | --- | --- | --- |
 | Format, build, tests, Clippy | Passed at 50daec1: 1,001 tests | Not run | Passed at 7636b6e: 1,008 tests, and six packaged checks. The `cujuju-ui` tests, 648, and its Clippy passed again at 50daec1 | Passed at 9ca2ee0: 1,008 tests. The `cujuju-ui` tests, 649, and its Clippy passed again at 50daec1 |
-| Accessible names, roles and focus | A UI Automation client opened and read all ten pages at 4fc5726, and the pattern workshop again at 9aeecd0. Plain tooltip triggers have a description but no name | Not run | All ten pages reached by keyboard at 951be47, and opened by accessibility action at 170f269. Pressed states and focus in new windows read correctly at 9ca2ee0, and disabled states at 170f269. Plain tooltip triggers have no name | Names, roles, page headings, tabs and dialogs read from the accessibility tree on X11 and Wayland, at 951be47 and 170f269. Tab reached the three plain tooltip triggers, which have a description but no name |
+| Accessible names, roles and focus | A UI Automation client opened and read all ten pages at 4fc5726, and the pattern workshop again at 9aeecd0 (plain tooltip triggers had a description but no name at 4fc5726). After naming plain triggers ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)), an isolated UIA client confirmed all 13 Surfaces tooltip trigger groups expose both name and full description | Not run | All ten pages reached by keyboard at 951be47, and opened by accessibility action at 170f269. Pressed states and focus in new windows read correctly at 9ca2ee0, and disabled states at 170f269 (plain tooltip triggers had no name then). A [combined macOS integration precheck](https://github.com/Cujuju/gpui-toolkit/issues/58#issuecomment-8108484213) confirmed all 13 Surfaces triggers expose title and help text in one stop per direction; VoiceOver speech remains untested | Names, roles, page headings, tabs and dialogs read from the accessibility tree on X11 and Wayland, at 951be47 and 170f269. Tab reached the three plain tooltip triggers, which had a description but no name at those revisions |
 | Spoken output, including tooltips ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) | Not run | Not run | Not run. Tooltip descriptions reach the accessibility tree, and a wrapped button keeps its own | Not run, no screen reader installed. The tooltip text is in the tree twice: the trigger's description and the visible panel |
 | IME composition and candidate window | Needs a second input language | Not run | Needs a second input language | Not run, no input method installed |
 | Window blur over a patterned test window | Not visible over remote desktop | Not run | Passed at 951be47, and opaque with blur off | Not available on the compositors used. The opaque fallback passed at 951be47 |

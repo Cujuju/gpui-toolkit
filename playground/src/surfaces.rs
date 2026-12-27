@@ -326,20 +326,20 @@ impl Surfaces {
                 .text_xs()
                 .child(label)
         };
+        let sample = |id: &'static str, label: &'static str| {
+            kv_tooltip(id, quote, chip(label))
+                .aria_label(label)
+                .focusable()
+        };
         div()
             .flex()
             .flex_wrap()
             .gap_2()
-            .child(kv_tooltip("tip-cursor", quote, chip("Follows the pointer")).focusable())
+            .child(sample("tip-cursor", "Follows the pointer"))
+            .child(sample("tip-above", "Above").placement(TooltipPlacement::AboveStart))
             .child(
-                kv_tooltip("tip-above", quote, chip("Above"))
-                    .placement(TooltipPlacement::AboveStart)
-                    .focusable(),
-            )
-            .child(
-                kv_tooltip("tip-interactive", quote, chip("Can be entered"))
+                sample("tip-interactive", "Can be entered")
                     .placement(TooltipPlacement::BelowStart)
-                    .focusable()
                     .interactive()
                     .extra(move |_, _| {
                         div()
@@ -378,14 +378,16 @@ impl Surfaces {
                 .aria_label("Outside the list"),
             )
             .children((1..=LIST_ROWS).map(|index| {
+                let label = format!("Row {index}");
                 kv_tooltip(
                     ("tip-row", index),
                     [("Row", index.to_string()), ("State", "Ready".to_owned())],
                     div()
                         .debug_selector(move || format!("tip-row-{index}"))
                         .py_1()
-                        .child(format!("Row {index}")),
+                        .child(label.clone()),
                 )
+                .aria_label(label)
                 .focusable()
                 .hide_on_scroll()
             }))
@@ -779,6 +781,45 @@ mod tests {
         }
         assert!(saw_row10_visible, "row 10 never scrolled into clipped-list");
         assert_eq!(triggers.len(), EXPECTED);
+    }
+
+    #[gpui::test]
+    fn plain_tooltip_triggers_expose_visible_names_and_descriptions(cx: &mut TestAppContext) {
+        const QUOTE: &str = "Bid: 101.20. Ask: 101.40. Volume: 18,204";
+        cx.update(crate::bind_keys);
+        let (_, cx) = cx.add_window_view(Surfaces::new);
+        cx.simulate_accessibility_activation();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let tree = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let groups: Vec<(Option<&str>, Option<&str>)> = tree["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter_map(|node| {
+                let aria = &node["aria"];
+                (aria["role"].as_str() == Some("Group"))
+                    .then_some((aria["label"].as_str(), aria["description"].as_str()))
+            })
+            .collect();
+
+        for label in ["Follows the pointer", "Above", "Can be entered"] {
+            assert!(
+                groups.contains(&(Some(label), Some(QUOTE))),
+                "missing sample trigger {label:?} in {groups:?}"
+            );
+        }
+        for index in 1..=LIST_ROWS {
+            let label = format!("Row {index}");
+            let description = format!("Row: {index}. State: Ready");
+            assert!(
+                groups.contains(&(Some(label.as_str()), Some(description.as_str()))),
+                "missing clipped row {label:?} in {groups:?}"
+            );
+        }
     }
 
     #[gpui::test]
