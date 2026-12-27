@@ -377,11 +377,19 @@ pub struct ContextMenuOptions {
     solid: bool,
     consume_outside_press: bool,
     occlude_backdrop: bool,
+    cancel_pointer_on_keydown: bool,
     round_offset: bool,
     on_close: Option<Action>,
 }
 
 impl ContextMenuOptions {
+    /// Cancel pointer confirmations in every level when keyboard input resumes.
+    #[must_use]
+    pub fn cancel_pointer_on_keydown(mut self) -> Self {
+        self.cancel_pointer_on_keydown = true;
+        self
+    }
+
     /// Keep the press that closes the menu from activating the page beneath it.
     pub fn consume_outside_press(mut self) -> Self {
         self.consume_outside_press = true;
@@ -417,6 +425,7 @@ impl ContextMenuOptions {
             solid: false,
             consume_outside_press: false,
             occlude_backdrop: false,
+            cancel_pointer_on_keydown: false,
             round_offset: false,
             on_close: None,
         }
@@ -1106,17 +1115,23 @@ impl ContextMenu {
             let action = item.on_click.clone();
             let keep = item.keep_open;
             let hold = cx.new(|cx| {
-                HoldAction::new(HoldConfig::new(duration), window, cx, move |window, cx| {
-                    let Some(menu) = menu.upgrade() else { return };
-                    let state = menu.read(cx);
-                    if state.levels.get(level).is_some_and(|current| {
-                        current.id == id && current.enabled_stops(cx).contains(&(row, 0))
-                    }) && !state.layer.is_covered(window, cx)
-                        && !state.layer.is_superseded(window, cx)
-                    {
-                        Self::activate(&menu, &action, keep, window, cx);
-                    }
-                })
+                let hold =
+                    HoldAction::new(HoldConfig::new(duration), window, cx, move |window, cx| {
+                        let Some(menu) = menu.upgrade() else { return };
+                        let state = menu.read(cx);
+                        if state.levels.get(level).is_some_and(|current| {
+                            current.id == id && current.enabled_stops(cx).contains(&(row, 0))
+                        }) && !state.layer.is_covered(window, cx)
+                            && !state.layer.is_superseded(window, cx)
+                        {
+                            Self::activate(&menu, &action, keep, window, cx);
+                        }
+                    });
+                if self.options.cancel_pointer_on_keydown {
+                    hold.cancel_pointer_on_keydown()
+                } else {
+                    hold
+                }
             });
             cx.observe(&hold, |_, _, cx| cx.notify()).detach();
             hold

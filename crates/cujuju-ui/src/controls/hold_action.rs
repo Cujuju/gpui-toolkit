@@ -4,7 +4,9 @@ use super::{
     presence::{Presence, on_gesture_lost},
     support::{Action, On, TapWatch, TextDirection, repeat_tap},
 };
-use crate::layer::{is_new_activation, modal_above, newest_order, release_key, watch_keys};
+use crate::layer::{
+    is_activation, is_new_activation, modal_above, newest_order, release_key, watch_keys,
+};
 use cujuju_core::hold::{HoldConfig, HoldEvent, HoldId, HoldState, HoldTrigger, StrokePlacement};
 use gpui::{
     App, Bounds, Context, Entity, EntityId, FocusHandle, HitboxBehavior, Hsla, KeyDownEvent,
@@ -33,6 +35,8 @@ enum Press {
 pub struct HoldAction {
     state: HoldState,
     enabled: bool,
+    cancel_pointer_on_keydown: bool,
+    suppress_release: bool,
     hovered: bool,
     press: Press,
     taps: TapWatch,
@@ -51,11 +55,35 @@ pub struct HoldAction {
 }
 
 /// Lives as long as the sensor is on the page.
-struct SensorMark;
+struct SensorMark {
+    _keys: Option<Subscription>,
+}
 
 impl SensorMark {
     fn new(hold: &Entity<HoldAction>, window: &Window, cx: &mut Context<Self>) -> Self {
-        let (mark, hold) = (cx.entity_id(), hold.downgrade());
+        let mark = cx.entity_id();
+        let keys = hold.read(cx).cancel_pointer_on_keydown.then(|| {
+            // Intercept before bindings, including when the pressed target does not have focus.
+            let weak = hold.downgrade();
+            cx.intercept_keystrokes(move |_, window, cx| {
+                let Some(hold) = weak.upgrade() else { return };
+                let current = hold.read(cx);
+                if current.sensor != Some(mark)
+                    || current.window != window.window_handle().window_id()
+                    || !current.is_holding()
+                {
+                    return;
+                }
+                if matches!(current.press, Press::Mouse | Press::Touch) {
+                    // Keep the press until release so the interrupting key cannot take it over.
+                    hold.update(cx, |s, _| s.suppress_release = true);
+                    HoldAction::cancel(&hold, window, cx);
+                } else if current.hovered && current.state.config.trigger == HoldTrigger::Hover {
+                    HoldAction::vanish(&hold, window, cx);
+                }
+            })
+        });
+        let hold = hold.downgrade();
         cx.on_release_in(window, move |_, window, cx| {
             if let Some(hold) = hold.upgrade()
                 && hold.read(cx).sensor == Some(mark)
@@ -64,7 +92,7 @@ impl SensorMark {
             }
         })
         .detach();
-        Self
+        Self { _keys: keys }
     }
 }
 
@@ -79,6 +107,8 @@ impl HoldAction {
         Self {
             state: HoldState::new(config),
             enabled: true,
+            cancel_pointer_on_keydown: false,
+            suppress_release: false,
             hovered: false,
             press: Press::None,
             taps: TapWatch::default(),
@@ -92,6 +122,13 @@ impl HoldAction {
             window: window.window_handle().window_id(),
             _lost: on_gesture_lost(window, cx, Self::lose),
         }
+    }
+
+    /// Cancel pointer holds on a keystroke in this window, leaving keyboard holds alone.
+    #[must_use]
+    pub fn cancel_pointer_on_keydown(mut self) -> Self {
+        self.cancel_pointer_on_keydown = true;
+        self
     }
 
     #[must_use]
@@ -128,9 +165,9 @@ impl HoldAction {
         self.state.progress()
     }
 
-    /// True once after a completed hold. Check it in the target's click listener.
+    /// True once after completion or keyboard interruption of a pointer hold. Check it in the target's click listener.
     pub fn take_suppressed_click(&mut self) -> bool {
-        self.state.take_suppressed_click()
+        std::mem::take(&mut self.suppress_release) || self.state.take_suppressed_click()
     }
 
     /// Starts a hold without a press. The target does not have to be in view.
@@ -143,6 +180,7 @@ impl HoldAction {
         let order = newest_order(cx);
         let id = hold.update(cx, |hold, cx| {
             cx.notify();
+            hold.suppress_release = false;
             hold.order = order;
             hold.state.start(now)
         });
@@ -273,6 +311,7 @@ impl HoldAction {
         if this.state.config.trigger != HoldTrigger::Press
             || this.is_holding()
             || this.press == Press::Touch
+            || (this.press == Press::Mouse && this.suppress_release)
             || !this.enabled
             || !this.presence.is_shown()
             || !is_new_activation(event, cx)
@@ -314,10 +353,21 @@ impl HoldAction {
     where
         E: InteractiveElement + ParentElement + Styled,
     {
-        let (down, up) = (hold.clone(), hold.clone());
+        let (guard, down, up) = (hold.clone(), hold.clone(), hold.clone());
         element
             .relative()
             .tab_index(0)
+            .capture_key_down(move |event, window, cx| {
+                // GPUI otherwise queues a second click for the interrupting Enter or Space.
+                let hold = guard.read(cx);
+                if hold.suppress_release
+                    && matches!(hold.press, Press::Mouse | Press::Touch)
+                    && is_activation(&event.keystroke.key)
+                    && !event.keystroke.modifiers.modified()
+                {
+                    window.prevent_default();
+                }
+            })
             .on_key_down(move |event, window, cx| Self::press_key(&down, event, window, cx))
             // Capture, so a hold is canceled before the release becomes a click.
             .capture_key_up(move |event, window, cx| Self::release_key(&up, event, window, cx))

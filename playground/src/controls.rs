@@ -108,6 +108,7 @@ impl Controls {
                 HoldAction::new(config, window, cx, move |_, cx| {
                     done.update(cx, |log, cx| log.record("hold complete", name, cx));
                 })
+                .cancel_pointer_on_keydown()
                 .on_stage(move |index, _, cx| {
                     stage.update(cx, |log, cx| log.record("hold stage", index, cx));
                 })

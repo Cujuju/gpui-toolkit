@@ -246,6 +246,7 @@ impl Surfaces {
             .danger()
             .into(),
         ])
+        .cancel_pointer_on_keydown()
         .occlude_backdrop()
         .round_offset()
         .with_style(ContextMenuStyle {

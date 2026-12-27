@@ -168,3 +168,53 @@ fn a_dialog_ends_the_key_hold_that_opened_it(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("alert-dialog").is_some());
     assert!(log.take().is_empty());
 }
+
+#[gpui::test]
+fn key_interrupts_pointer_before_completion_and_discards_the_queued_frame(cx: &mut TestAppContext) {
+    use super::hold_action::configured_hold;
+    let duration = STEP * 4;
+    let (log, action, cx) = configured_hold(
+        cx,
+        HoldConfig::new(duration),
+        HoldAction::cancel_pointer_on_keydown,
+    );
+    let at = center(cx, "target");
+    let left = MouseButton::Left;
+    let almost = duration - Duration::from_millis(1);
+    for key in ["f6", "enter", "space"] {
+        cx.simulate_mouse_down(at, left, Modifiers::none());
+        frame(cx, almost);
+        assert!(action.read_with(cx, |h, _| h.progress() > 0.99));
+        key_down(cx, key, false);
+        assert_eq!(action.read_with(cx, |h, _| h.progress()), 0.);
+        frame(cx, duration);
+        key_up(cx, key);
+        cx.simulate_mouse_up(at, left, Modifiers::none());
+        frame(cx, duration);
+        assert_eq!(log.take(), ["cancel"], "{key}");
+    }
+    cx.simulate_mouse_down(at, left, Modifiers::none());
+    assert_eq!(action.read_with(cx, |h, _| h.progress()), 0.);
+    frame(cx, almost);
+    assert!(log.take().is_empty());
+    frame(cx, duration - almost);
+    cx.simulate_mouse_up(at, left, Modifiers::none());
+    assert_eq!(log.take(), ["complete"]);
+}
+
+#[gpui::test]
+fn keyboard_holds_ignore_pointer_cancellation_policy(cx: &mut TestAppContext) {
+    let (log, _, cx) = super::hold_action::configured_hold(
+        cx,
+        HoldConfig::new(STEP),
+        HoldAction::cancel_pointer_on_keydown,
+    );
+    focus_next(cx);
+    for key in KEYS {
+        key_down(cx, key, false);
+        press(cx, "f6");
+        frame(cx, STEP);
+        key_up(cx, key);
+        assert_eq!(log.take(), ["complete"]);
+    }
+}
