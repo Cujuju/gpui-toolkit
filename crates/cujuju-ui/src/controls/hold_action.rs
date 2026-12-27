@@ -654,3 +654,52 @@ impl RenderOnce for HoldIndicator {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{ContentMask, PaintedPath, PathCurve, PathPaint, PathTile};
+
+    const INDICATOR_SIZE: f32 = 100.;
+    const QUARTER_PROGRESS: f32 = 0.25;
+
+    #[test]
+    fn start_angle_rotates_circle_arc_to_matching_quadrant() {
+        let bounds = Bounds::new(
+            point(px(0.), px(0.)),
+            size(px(INDICATOR_SIZE), px(INDICATOR_SIZE)),
+        );
+        let box_center = bounds.scale(1.).center();
+        for (angle, right_half, bottom_half) in [
+            (0., true, false),
+            (90., true, true),
+            (180., false, true),
+            (270., false, false),
+        ] {
+            let path = hold_indicator(QUARTER_PROGRESS, gpui::white())
+                .shape(HoldShape::Circle)
+                .start_angle(angle)
+                .path(bounds)
+                .expect("circle path");
+            let painted = PaintedPath::new(path, 1., ContentMask { bounds }, gpui::white().into());
+            let (mut paints, mut curves, mut tiles) = (
+                Vec::<PathPaint>::new(),
+                Vec::<PathCurve>::new(),
+                Vec::<PathTile>::new(),
+            );
+            painted.append_to(&mut paints, &mut curves, &mut tiles);
+            assert_eq!(paints.len(), 1, "angle {angle}");
+            let arc_center = paints[0].bounds.center();
+            assert_eq!(
+                arc_center.x > box_center.x,
+                right_half,
+                "angle {angle}: {arc_center:?} vs {box_center:?}"
+            );
+            assert_eq!(
+                arc_center.y > box_center.y,
+                bottom_half,
+                "angle {angle}: {arc_center:?} vs {box_center:?}"
+            );
+        }
+    }
+}
