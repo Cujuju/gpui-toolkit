@@ -433,3 +433,49 @@ fn extra_content_without_anything_to_show_opens_no_panel(cx: &mut TestAppContext
         assert!(!cx.shows(line), "{rows}, {content}");
     }
 }
+
+#[gpui::test]
+fn a_popover_opened_later_hides_the_tooltip(cx: &mut TestAppContext) {
+    let (state, _, cx) = host(
+        cx,
+        |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
+        |state, _, _| {
+            div()
+                .child(place(500., 100., 50., 30.).child(popover_anchor(state, target())))
+                .child(anchored_popover(state, div().size(px(50.))))
+                .child(place(100., 100., 100., 30.).child(quote("quote")))
+        },
+    );
+    cx.move_to(120., 110.);
+    assert!(cx.shows(PANEL));
+    cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
+    cx.run_until_parked();
+    assert!(!cx.shows(PANEL));
+
+    // A tooltip that appears while the popover stays open is the newer one.
+    cx.move_to(300., 300.);
+    cx.move_to(120., 110.);
+    assert!(cx.shows(PANEL));
+}
+
+#[gpui::test]
+fn a_popover_opened_from_a_tooltip_leaves_it_visible(cx: &mut TestAppContext) {
+    let (state, _, cx) = host(
+        cx,
+        |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
+        |state, _, _| {
+            let state = state.clone();
+            let quote = quote("quote").interactive().extra(move |_, _| {
+                let popover = anchored_popover(&state, div().size(px(50.)));
+                let anchor = popover_anchor(&state, target());
+                Some(div().child(anchor).child(popover).into_any_element())
+            });
+            div().child(place(100., 100., 100., 30.).child(quote))
+        },
+    );
+    cx.move_to(120., 110.);
+    cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
+    cx.run_until_parked();
+    assert!(state.read_with(cx, |state, _| state.is_open()));
+    assert!(cx.shows(PANEL));
+}

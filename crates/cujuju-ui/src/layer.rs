@@ -400,6 +400,19 @@ impl Layer {
         modal_above(order.unwrap_or_default(), window, cx)
     }
 
+    /// True once a newer panel has opened, other than from this surface. Dialogs cover a surface
+    /// instead, and it comes back after them.
+    pub fn is_superseded(&self, window: &Window, cx: &App) -> bool {
+        let id = window.window_handle().window_id();
+        self.record.order.get().is_some_and(|order| {
+            cx.global::<Layers>().open_in(id).any(|(other, record)| {
+                other > order
+                    && record.kind == LayerKind::Panel
+                    && !record.opened_from(&self.record)
+            })
+        })
+    }
+
     /// Surfaces opened from this one close afterwards, through their own entities.
     pub fn close(&self, window: &mut Window, cx: &mut App) {
         if self.is_open() && self.record.is_hidden() && !self.record.is_hint() {
