@@ -100,6 +100,8 @@ pub struct SelectFlyout {
     anchor_insets: gpui::Edges<gpui::Pixels>,
     consume_outside_press: bool,
     occlude_backdrop: bool,
+    round_offset: bool,
+    scroll_panel: bool,
     truncate_labels: bool,
     trigger: Option<Box<dyn FnOnce(SharedString, bool) -> AnyElement>>,
     placement: Placement,
@@ -133,6 +135,8 @@ pub fn select_flyout(
         anchor_insets: Default::default(),
         consume_outside_press: false,
         occlude_backdrop: false,
+        round_offset: false,
+        scroll_panel: false,
         truncate_labels: false,
         placement: Placement::BelowStart,
         style: None,
@@ -143,6 +147,13 @@ pub fn select_flyout(
 }
 
 impl SelectFlyout {
+    /// Scroll the panel and its padding together. List styles refine the same element after panel styles.
+    #[must_use]
+    pub fn scroll_panel(mut self) -> Self {
+        self.scroll_panel = true;
+        self
+    }
+
     /// Measure placement and minimum width inside the trigger's border.
     #[must_use]
     pub fn anchor_insets(mut self, insets: gpui::Edges<gpui::Pixels>) -> Self {
@@ -159,6 +170,13 @@ impl SelectFlyout {
     /// Prevent a dismissing press from starting an action beneath the list.
     pub fn consume_outside_press(mut self) -> Self {
         self.consume_outside_press = true;
+        self
+    }
+
+    /// Round the placed panel to whole logical pixels, like GPUI's anchored element.
+    #[must_use]
+    pub fn round_offset(mut self) -> Self {
+        self.round_offset = true;
         self
     }
 
@@ -267,6 +285,8 @@ impl RenderOnce for SelectFlyout {
             match_trigger_width: self.match_trigger_width,
             consume_outside_press: self.consume_outside_press,
             occlude_backdrop: self.occlude_backdrop,
+            round_offset: self.round_offset,
+            scroll_panel: self.scroll_panel,
             anchor_insets: self.anchor_insets,
             independent_hover: self.style.as_ref().is_some_and(|s| s.row_hover.is_some()),
             on_commit: Rc::new(move |index, window, cx| on_change(&values[index], window, cx)),
@@ -324,13 +344,20 @@ impl RenderOnce for SelectFlyout {
                     )
                     .into_any_element()
             },
-            |view, _, _| ComboList {
+            |view, window, cx| ComboList {
                 panel_style: self.style.as_ref().map(|s| Box::new(s.panel.clone())),
-                surface: div()
-                    .min_w(px(LIST_MIN_WIDTH))
-                    .max_h(px(LIST_MAX_HEIGHT))
-                    .py(px(LIST_PADDING))
-                    .host_style(self.style.as_ref().map(|s| &s.list)),
+                surface: if self.scroll_panel {
+                    crate::glass::plain_menu_surface(window, cx).text_sm()
+                } else {
+                    div()
+                }
+                .min_w(px(LIST_MIN_WIDTH))
+                .max_h(px(LIST_MAX_HEIGHT))
+                .py(px(LIST_PADDING))
+                .when(self.scroll_panel, |panel| {
+                    panel.host_style(self.style.as_ref().map(|s| &s.panel))
+                })
+                .host_style(self.style.as_ref().map(|s| &s.list)),
                 notice: None,
                 rows: options
                     .into_iter()

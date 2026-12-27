@@ -8,8 +8,8 @@ use crate::{
     hooks::floating_bounds,
     input::TextInput,
     layer::{
-        Layer, LayerKind, Overlay, extent, floating, overlay_probe, position, rect, watch_escape,
-        watch_release, watch_touch,
+        Layer, LayerKind, Overlay, extent, floating, menu_position, overlay_probe, rect,
+        watch_escape, watch_release, watch_touch,
     },
     slider::slider,
     theme::theme,
@@ -377,6 +377,7 @@ pub struct ContextMenuOptions {
     solid: bool,
     consume_outside_press: bool,
     occlude_backdrop: bool,
+    round_offset: bool,
     on_close: Option<Action>,
 }
 
@@ -384,6 +385,13 @@ impl ContextMenuOptions {
     /// Keep the press that closes the menu from activating the page beneath it.
     pub fn consume_outside_press(mut self) -> Self {
         self.consume_outside_press = true;
+        self
+    }
+
+    /// Round the placed panel to whole logical pixels, like GPUI's anchored element.
+    #[must_use]
+    pub fn round_offset(mut self) -> Self {
+        self.round_offset = true;
         self
     }
 
@@ -409,6 +417,7 @@ impl ContextMenuOptions {
             solid: false,
             consume_outside_press: false,
             occlude_backdrop: false,
+            round_offset: false,
             on_close: None,
         }
     }
@@ -1482,7 +1491,7 @@ impl ContextMenu {
                     let parent = rect(parent.bounds?);
                     place_submenu(trigger.top().into(), parent, size, bounds, MARGIN)
                 };
-                let origin = position(origin);
+                let origin = menu_position(origin, menu.options.round_offset);
                 menu.levels.get_mut(index)?.bounds = Some(Bounds::new(origin, measured));
                 Some(origin)
             })

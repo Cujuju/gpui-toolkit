@@ -137,6 +137,8 @@ pub(crate) struct ComboSpec {
     pub match_trigger_width: bool,
     pub consume_outside_press: bool,
     pub occlude_backdrop: bool,
+    pub round_offset: bool,
+    pub scroll_panel: bool,
     pub anchor_insets: gpui::Edges<gpui::Pixels>,
     pub independent_hover: bool,
     /// Set for a pop-out, which opens this far away on the side that has room.
@@ -519,28 +521,36 @@ pub(crate) fn combobox(
         });
         // The popover keeps this listener and the state keeps the popover.
         let (dismiss, list_state) = (state.downgrade(), controller.list.clone());
-        let list = div()
-            .id("list")
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
-            .children(rows);
-        let content = surface
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .children(notice)
-            .child(list);
-        let surface = glass_menu("surface")
-            .surface_style(panel_style)
-            .plain()
-            .overflow_visible()
-            .child(content);
+        let scroll_rows = |container: Div| {
+            container
+                .id("list")
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .children(rows)
+        };
+        let surface = if spec.scroll_panel {
+            scroll_rows(surface).into_any_element()
+        } else {
+            let content = surface
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .children(notice)
+                .child(scroll_rows(div()));
+            glass_menu("surface")
+                .surface_style(panel_style)
+                .plain()
+                .overflow_visible()
+                .child(content)
+                .into_any_element()
+        };
         anchored_popover(&popover, place.around(surface))
             .placement(spec.placement)
             .anchor_insets(spec.anchor_insets)
+            .round_offset(spec.round_offset)
             .occlude_backdrop(spec.occlude_backdrop)
             .when(spec.match_trigger_width, |panel| panel.match_anchor_width())
             .when_some(spec.popout_gap, pop_out)

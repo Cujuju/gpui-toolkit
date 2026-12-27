@@ -1026,6 +1026,16 @@ pub(crate) fn extent(size: Size<Pixels>) -> (f32, f32) {
     (size.width.into(), size.height.into())
 }
 
+/// Floating roots have zero origin, so GPUI's anchored offset is their final position.
+pub(crate) fn menu_position(origin: (f32, f32), round: bool) -> Point<Pixels> {
+    let point = position(origin);
+    if round {
+        point.map(|p| p.round())
+    } else {
+        point
+    }
+}
+
 pub(crate) fn position((left, top): (f32, f32)) -> Point<Pixels> {
     point(px(left), px(top))
 }

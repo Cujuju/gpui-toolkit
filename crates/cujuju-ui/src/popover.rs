@@ -11,8 +11,8 @@ use crate::{
     controls::presence::is_closing,
     hooks::floating_bounds,
     layer::{
-        Layer, LayerKind, Overlay, extent, floating, overlay_probe, position, rect, watch_escape,
-        watch_release,
+        Layer, LayerKind, Overlay, extent, floating, menu_position, overlay_probe, rect,
+        watch_escape, watch_release,
     },
 };
 pub use cujuju_core::overlay::Placement;
@@ -315,6 +315,7 @@ pub struct AnchoredPopover {
     match_anchor_width: bool,
     insets: gpui::Edges<Pixels>,
     occlude_backdrop: bool,
+    round_offset: bool,
     side_anchor: Option<Bounds<Pixels>>,
     parent: Option<Entity<PopoverState>>,
 
@@ -338,6 +339,7 @@ pub fn anchored_popover(
         match_anchor_width: false,
         insets: Default::default(),
         occlude_backdrop: false,
+        round_offset: false,
         side_anchor: None,
         parent: None,
 
@@ -362,6 +364,10 @@ fn inset_anchor(bounds: Bounds<Pixels>, insets: gpui::Edges<Pixels>) -> Bounds<P
 }
 
 impl AnchoredPopover {
+    pub(crate) fn round_offset(mut self, round: bool) -> Self {
+        self.round_offset = round;
+        self
+    }
     pub(crate) fn anchor_insets(mut self, insets: gpui::Edges<Pixels>) -> Self {
         self.insets = insets;
         self
@@ -540,7 +546,7 @@ impl RenderOnce for AnchoredPopover {
                 let side = this.side_anchor.map(rect);
                 let origin =
                     placement.place(rect(anchor_bounds(anchor)), side, extent(measured), bounds);
-                Some(position(origin))
+                Some(menu_position(origin, self.round_offset))
             })
         })
         .occlude_backdrop(self.occlude_backdrop)
