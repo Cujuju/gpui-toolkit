@@ -282,6 +282,238 @@ fn rows_are_described_to_screen_readers(cx: &mut TestAppContext) {
     assert!(tree.contains("Bid: 101.2. Ask: 101.4"), "{tree}");
 }
 
+fn a11y_nodes(cx: &mut VisualTestContext) -> Vec<serde_json::Value> {
+    let tree: serde_json::Value = serde_json::from_str(&cx.accessible()).unwrap();
+    tree["nodes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .cloned()
+        .collect()
+}
+
+fn has_aria(
+    nodes: &[serde_json::Value],
+    role: &str,
+    label: Option<&str>,
+    description: Option<&str>,
+) -> bool {
+    nodes.iter().any(|node| {
+        let aria = &node["aria"];
+        aria["role"].as_str() == Some(role)
+            && aria["label"].as_str() == label
+            && aria["description"].as_str() == description
+    })
+}
+
+#[gpui::test]
+fn plain_trigger_exposes_accessible_name_and_description(cx: &mut TestAppContext) {
+    let (_, _, cx) = host(
+        cx,
+        |_, _| (),
+        |_, _, _| {
+            div()
+                .child(
+                    place(100., 100., 100., 30.)
+                        .child(quote("named").aria_label("Quote summary").focusable()),
+                )
+                .child(
+                    place(100., 160., 100., 30.)
+                        .child(quote("blank").aria_label("   ").focusable()),
+                )
+                .child(
+                    place(100., 220., 100., 30.).child(
+                        kv_tooltip("empty", [("Note", "")], target())
+                            .aria_label("Empty quote")
+                            .focusable(),
+                    ),
+                )
+        },
+    );
+    let nodes = a11y_nodes(cx);
+    assert!(
+        has_aria(
+            &nodes,
+            "Group",
+            Some("Quote summary"),
+            Some("Bid: 101.2. Ask: 101.4"),
+        ),
+        "{nodes:?}"
+    );
+    assert!(
+        has_aria(&nodes, "Group", None, Some("Bid: 101.2. Ask: 101.4")),
+        "{nodes:?}"
+    );
+    assert!(
+        has_aria(&nodes, "Group", Some("Empty quote"), None),
+        "{nodes:?}"
+    );
+}
+
+#[gpui::test]
+fn nested_interactive_trigger_keeps_one_tab_stop_and_caller_description(cx: &mut TestAppContext) {
+    let ((before, button, after), _, cx) = host(
+        cx,
+        |_, cx| {
+            (
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            )
+        },
+        |(before, button, after), _, _| {
+            let control = div()
+                .id("read-quote")
+                .role(gpui::Role::Button)
+                .aria_label("Read quote")
+                .aria_description("Own description")
+                .track_focus(button)
+                .w(px(100.))
+                .h(px(30.))
+                .child("Read quote");
+            div()
+                .child(place(100., 40., 100., 30.).track_focus(before))
+                .child(place(100., 100., 100., 30.).child(kv_tooltip("quote", ROWS, control)))
+                .child(place(100., 160., 100., 30.).track_focus(after))
+        },
+    );
+
+    cx.move_focus(&before);
+    cx.update(|window, cx| window.focus_next(cx));
+    cx.run_until_parked();
+    assert!(cx.has_focus(&button));
+    assert!(cx.shows(PANEL));
+
+    let nodes = a11y_nodes(cx);
+    assert!(
+        has_aria(
+            &nodes,
+            "Button",
+            Some("Read quote"),
+            Some("Own description"),
+        ),
+        "{nodes:?}"
+    );
+    assert!(
+        has_aria(&nodes, "Group", None, Some("Bid: 101.2. Ask: 101.4")),
+        "{nodes:?}"
+    );
+
+    cx.press("escape");
+    assert!(!cx.shows(PANEL));
+    assert!(cx.has_focus(&button));
+
+    cx.update(|window, cx| window.focus_next(cx));
+    cx.run_until_parked();
+    assert!(cx.has_focus(&after));
+}
+
+#[gpui::test]
+fn trigger_swap_preserves_single_tab_stop_and_descriptions_in_both_directions(
+    cx: &mut TestAppContext,
+) {
+    let interactive = Rc::new(std::cell::Cell::new(false));
+    let mode = interactive.clone();
+    let ((before, button, after), _, cx) = host(
+        cx,
+        |_, cx| {
+            (
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            )
+        },
+        move |(before, button, after), _, _| {
+            let tip = if mode.get() {
+                let control = div()
+                    .id("read-quote")
+                    .role(gpui::Role::Button)
+                    .aria_label("Read quote")
+                    .aria_description("Own description")
+                    .track_focus(button)
+                    .w(px(100.))
+                    .h(px(30.))
+                    .child("Read quote");
+                kv_tooltip("quote", ROWS, control)
+            } else {
+                kv_tooltip("quote", ROWS, target().child("Plain quote"))
+                    .aria_label("Plain quote")
+                    .focusable()
+            };
+            div()
+                .child(place(100., 40., 100., 30.).track_focus(before))
+                .child(place(100., 100., 100., 30.).child(tip))
+                .child(place(100., 160., 100., 30.).track_focus(after))
+        },
+    );
+
+    let check_plain = |cx: &mut VisualTestContext| {
+        cx.move_focus(&before);
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+        assert!(!cx.has_focus(&before) && !cx.has_focus(&after));
+        assert!(cx.shows(PANEL));
+        let nodes = a11y_nodes(cx);
+        assert!(
+            has_aria(
+                &nodes,
+                "Group",
+                Some("Plain quote"),
+                Some("Bid: 101.2. Ask: 101.4"),
+            ),
+            "{nodes:?}"
+        );
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+        assert!(cx.has_focus(&after));
+        assert!(!cx.shows(PANEL));
+    };
+
+    let check_interactive = |cx: &mut VisualTestContext| {
+        cx.move_focus(&before);
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+        assert!(cx.has_focus(&button));
+        assert!(cx.shows(PANEL));
+        let nodes = a11y_nodes(cx);
+        assert!(
+            has_aria(
+                &nodes,
+                "Button",
+                Some("Read quote"),
+                Some("Own description"),
+            ),
+            "{nodes:?}"
+        );
+        assert!(
+            has_aria(&nodes, "Group", None, Some("Bid: 101.2. Ask: 101.4")),
+            "{nodes:?}"
+        );
+        assert!(
+            !has_aria(
+                &nodes,
+                "Group",
+                Some("Plain quote"),
+                Some("Bid: 101.2. Ask: 101.4"),
+            ),
+            "{nodes:?}"
+        );
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.run_until_parked();
+        assert!(cx.has_focus(&after));
+        assert!(!cx.shows(PANEL));
+    };
+
+    // Start plain, swap to nested interactive, then swap back to plain.
+    check_plain(cx);
+    interactive.set(true);
+    cx.redraw();
+    check_interactive(cx);
+    interactive.set(false);
+    cx.redraw();
+    check_plain(cx);
+}
+
 /// A quote inside an open popover. The rows and the disabled flag can change while it shows.
 #[allow(clippy::type_complexity)]
 fn changing(

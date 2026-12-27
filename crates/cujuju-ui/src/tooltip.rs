@@ -357,6 +357,7 @@ pub struct KvTooltip {
     placement: TooltipPlacement,
     anchor: Option<Bounds<Pixels>>,
     extra: Option<Extra>,
+    label: Option<SharedString>,
     description: Option<SharedString>,
     show_empty: bool,
     focusable: bool,
@@ -379,6 +380,7 @@ pub fn kv_tooltip<K: Into<SharedString>, V: Into<SharedString>>(
         placement: TooltipPlacement::default(),
         anchor: None,
         extra: None,
+        label: None,
         description: None,
         show_empty: false,
         focusable: false,
@@ -428,6 +430,13 @@ impl KvTooltip {
         extra: impl Fn(&mut Window, &mut App) -> E + 'static,
     ) -> Self {
         self.extra = Some(Rc::new(move |window, cx| extra(window, cx).into()));
+        self
+    }
+
+    /// Accessible name for the trigger group. Use this for plain triggers whose text GPUI
+    /// does not expose on its own; omit it around a control that already names itself.
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
         self
     }
 
@@ -550,6 +559,7 @@ impl RenderOnce for KvTooltip {
             TooltipState::new(config, window, cx)
         });
         let entries = visible_entries(self.entries, self.show_empty);
+        let label = self.label.filter(|text| !text.trim().is_empty());
         let description = self
             .description
             .filter(|text| !text.trim().is_empty())
@@ -678,8 +688,11 @@ impl RenderOnce for KvTooltip {
             .id(self.id)
             .relative()
             .track_focus(&trigger_focus.tab_stop(self.focusable))
-            .when(describe, |trigger| {
-                trigger.role(Role::Group).aria_description(description)
+            .when(describe || label.is_some(), |trigger| {
+                trigger
+                    .role(Role::Group)
+                    .when_some(label, |trigger, label| trigger.aria_label(label))
+                    .when(describe, |trigger| trigger.aria_description(description))
             })
             .child(self.trigger)
             .child(watch_pointer(state))
