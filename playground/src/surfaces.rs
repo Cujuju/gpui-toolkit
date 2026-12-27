@@ -14,9 +14,9 @@ use cujuju_ui::{
     tooltip::{TooltipPlacement, kv_tooltip, native_tooltip},
 };
 use gpui::{
-    AnyView, App, Bounds, Context, Div, Entity, FontWeight, MouseButton, Pixels, Point, Role,
-    ScrollHandle, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, size,
+    AnyView, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, MouseButton, Pixels,
+    Point, Role, ScrollHandle, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    div, prelude::*, px, size,
 };
 use serde::Serialize;
 use std::time::Duration;
@@ -545,7 +545,19 @@ impl Render for Surfaces {
 
 /// A window whose surfaces let the blurred desktop through.
 struct BlurWindow {
+    focus: FocusHandle,
     backdrop: GlassBackdrop,
+}
+
+impl BlurWindow {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Self {
+            focus,
+            backdrop: set_window_blur(true, window),
+        }
+    }
 }
 
 fn open_blur_window(cx: &mut App) {
@@ -561,10 +573,7 @@ fn open_blur_window(cx: &mut App) {
             }),
             ..Default::default()
         },
-        |window, cx| {
-            let backdrop = set_window_blur(true, window);
-            cx.new(|_| BlurWindow { backdrop })
-        },
+        |window, cx| cx.new(|cx| BlurWindow::new(window, cx)),
     )
     .detach_and_log_err(cx);
 }
@@ -578,7 +587,10 @@ impl Render for BlurWindow {
             (false, true) => "Blur is off, so surfaces are solid.",
             (false, false) => "Blur is unavailable here, so surfaces are solid.",
         };
-        glass_panel(self.backdrop, cx)
+        cujuju_ui::hooks::track_held_space(glass_panel(self.backdrop, cx))
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|_, _: &crate::Next, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &crate::Previous, window, cx| window.focus_prev(cx)))
             .size_full()
             .flex()
             .flex_col()
@@ -619,12 +631,58 @@ impl Render for BlurWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{
+        AnyWindowHandle, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext,
+    };
 
     fn click(cx: &mut VisualTestContext, selector: &'static str) {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::none());
         cx.run_until_parked();
+    }
+
+    fn press(cx: &mut VisualTestContext, key: &'static str) {
+        cx.simulate_keystrokes(key);
+        let keystroke = Keystroke::parse(key).unwrap();
+        cx.simulate_event(KeyUpEvent { keystroke });
+        cx.run_until_parked();
+    }
+
+    fn focused_a11y_label(cx: &mut VisualTestContext) -> Option<String> {
+        cx.simulate_accessibility_activation();
+        cx.refresh().unwrap();
+        cx.run_until_parked();
+        let json = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("accessibility is active");
+        let tree: serde_json::Value = serde_json::from_str(&json).expect("valid a11y JSON");
+        let focus_id = tree.get("gpui_focus")?.as_str()?;
+        tree.get("nodes")?
+            .get(focus_id)?
+            .get("aria")?
+            .get("label")?
+            .as_str()
+            .map(ToOwned::to_owned)
+    }
+
+    fn open_glass_window(
+        cx: &mut TestAppContext,
+    ) -> (AnyWindowHandle, AnyWindowHandle, VisualTestContext) {
+        cx.update(crate::bind_keys);
+        let (_, main_cx) = cx.add_window_view(Surfaces::new);
+        let main_window = main_cx.window_handle();
+        main_cx.run_until_parked();
+        click(main_cx, "open-blur");
+        cx.run_until_parked();
+        let glass_window = cx
+            .windows()
+            .into_iter()
+            .find(|handle| *handle != main_window)
+            .expect("Glass window opened");
+        let mut glass_cx = VisualTestContext::from_window(glass_window, cx);
+        glass_cx.update(|window, _| window.activate_window());
+        glass_cx.run_until_parked();
+        (main_window, glass_window, glass_cx)
     }
 
     #[gpui::test]
@@ -693,5 +751,60 @@ mod tests {
             cx.run_until_parked();
             assert_eq!(dialog.read_with(cx, |d, _| d.is_open()), still_open);
         }
+    }
+
+    #[gpui::test]
+    fn glass_window_supports_tab_traversal_and_keyboard_activation(cx: &mut TestAppContext) {
+        let (main_window, glass_window, mut glass_cx) = open_glass_window(cx);
+        let blur_window = glass_window
+            .downcast::<BlurWindow>()
+            .expect("Glass window root is BlurWindow");
+        let backdrop = |cx: &mut VisualTestContext| {
+            blur_window
+                .read_with(cx, |window, _| window.backdrop)
+                .expect("Glass window is open")
+        };
+        let initial = if can_request_window_blur() {
+            GlassBackdrop::WindowBlur
+        } else {
+            GlassBackdrop::Opaque
+        };
+        assert_eq!(backdrop(&mut glass_cx), initial);
+
+        glass_cx.simulate_keystrokes("tab");
+        glass_cx.run_until_parked();
+        assert_eq!(focused_a11y_label(&mut glass_cx).as_deref(), Some("Blur"));
+
+        press(&mut glass_cx, "space");
+        assert_eq!(backdrop(&mut glass_cx), GlassBackdrop::Opaque);
+
+        glass_cx.simulate_keystrokes("tab");
+        glass_cx.run_until_parked();
+        assert_eq!(focused_a11y_label(&mut glass_cx).as_deref(), Some("Close"));
+
+        glass_cx.simulate_keystrokes("shift-tab");
+        glass_cx.run_until_parked();
+        assert_eq!(focused_a11y_label(&mut glass_cx).as_deref(), Some("Blur"));
+
+        press(&mut glass_cx, "enter");
+        assert_eq!(backdrop(&mut glass_cx), initial);
+
+        glass_cx.simulate_keystrokes("tab");
+        glass_cx.run_until_parked();
+        assert_eq!(focused_a11y_label(&mut glass_cx).as_deref(), Some("Close"));
+
+        press(&mut glass_cx, "space");
+        assert_eq!(cx.windows(), vec![main_window]);
+    }
+
+    #[gpui::test]
+    fn glass_window_close_activates_with_enter(cx: &mut TestAppContext) {
+        let (main_window, _, mut glass_cx) = open_glass_window(cx);
+        glass_cx.simulate_keystrokes("shift-tab");
+        glass_cx.run_until_parked();
+        assert_eq!(focused_a11y_label(&mut glass_cx).as_deref(), Some("Close"));
+
+        press(&mut glass_cx, "enter");
+        assert_eq!(cx.windows(), vec![main_window]);
     }
 }
