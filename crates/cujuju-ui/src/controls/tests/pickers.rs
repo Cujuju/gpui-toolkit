@@ -1153,20 +1153,29 @@ fn styled_select_measures_the_trigger_and_each_option(cx: &mut TestAppContext) {
 #[gpui::test]
 fn custom_face_keeps_select_interactions(cx: &mut TestAppContext) {
     let (_, cx) = open(cx, (), |_, _, _| {
-        select_flyout(
-            "size",
-            "Size",
-            Some("s".into()),
-            [SelectOption::new("s", "Small")],
-            |_, _, _| {},
-        )
-        .trigger(|label, open| {
-            div()
-                .debug_selector(move || format!("{label}-{open}"))
-                .child("Choose")
-        })
-        .into_any_element()
+        div()
+            .debug_selector(|| "face-size".into())
+            .child(
+                select_flyout(
+                    "size",
+                    "Size",
+                    Some("s".into()),
+                    [SelectOption::new("s", "Small")],
+                    |_, _, _| {},
+                )
+                .with_style(SelectStyle {
+                    trigger: gpui::StyleRefinement::default().h(px(34.)),
+                    ..Default::default()
+                })
+                .trigger(|label, open| {
+                    div()
+                        .debug_selector(move || format!("{label}-{open}"))
+                        .child("Choose")
+                }),
+            )
+            .into_any_element()
     });
+    assert_eq!(cx.debug_bounds("face-size").unwrap().size.height, px(34.));
     click(cx, "Small-false");
     assert!(is_open(cx, "option-s"));
     assert!(cx.debug_bounds("Small-true").is_some());

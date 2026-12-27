@@ -212,42 +212,43 @@ impl RenderOnce for SelectFlyout {
             window,
             cx,
             |view, _, _| {
-                if let Some(trigger) = self.trigger {
-                    return trigger(text, view.open);
-                }
-                row(rtl)
-                    .items_center()
-                    .gap(px(ROW_GAP))
-                    .h(px(HEIGHT))
-                    .map(|face| {
-                        let (start, end) = (px(PADDING_START), px(PADDING_END));
-                        if rtl {
-                            face.pr(start).pl(end)
+                let face = if let Some(trigger) = self.trigger {
+                    div().child(trigger(text, view.open))
+                } else {
+                    row(rtl)
+                        .items_center()
+                        .gap(px(ROW_GAP))
+                        .h(px(HEIGHT))
+                        .map(|face| {
+                            let (start, end) = (px(PADDING_START), px(PADDING_END));
+                            if rtl {
+                                face.pr(start).pl(end)
+                            } else {
+                                face.pl(start).pr(end)
+                            }
+                        })
+                        .rounded(px(RADIUS))
+                        .border_1()
+                        .border_color(if view.open {
+                            palette.accent
                         } else {
-                            face.pl(start).pr(end)
-                        }
-                    })
-                    .rounded(px(RADIUS))
-                    .border_1()
-                    .border_color(if view.open {
-                        palette.accent
-                    } else {
-                        palette.border
-                    })
-                    .bg(palette.surface_2)
-                    .text_size(px(FONT_SIZE))
-                    .text_color(if known { palette.text } else { palette.muted })
-                    .host_style(self.style.as_ref().map(|s| &s.trigger))
+                            palette.border
+                        })
+                        .bg(palette.surface_2)
+                        .text_size(px(FONT_SIZE))
+                        .text_color(if known { palette.text } else { palette.muted })
+                        .children(selected_icon.map(|icon| icon()))
+                        .child(div().flex_1().min_w_0().truncate().child(text))
+                        .child(
+                            icon(CHEVRON_DOWN, CHEVRON_SIZE)
+                                .text_color(palette.muted)
+                                .host_style(self.style.as_ref().map(|s| &s.chevron)),
+                        )
+                };
+                face.host_style(self.style.as_ref().map(|s| &s.trigger))
                     .when_some(
                         self.style.clone().filter(|_| !self.disabled),
                         |face, style| face.hover(move |hover| hover.host_style(Some(&style.hover))),
-                    )
-                    .children(selected_icon.map(|icon| icon()))
-                    .child(div().flex_1().min_w_0().truncate().child(text))
-                    .child(
-                        icon(CHEVRON_DOWN, CHEVRON_SIZE)
-                            .text_color(palette.muted)
-                            .host_style(self.style.as_ref().map(|s| &s.chevron)),
                     )
                     .into_any_element()
             },
