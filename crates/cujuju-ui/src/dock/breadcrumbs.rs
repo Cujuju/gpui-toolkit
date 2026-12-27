@@ -13,8 +13,9 @@ use gpui::{
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// Between crumbs unless the host picks another.
-const DEFAULT_SEPARATOR: &str = "›";
+/// Between crumbs unless the host picks another. Each points along the path.
+const SEPARATOR_LTR: &str = "›";
+const SEPARATOR_RTL: &str = "‹";
 /// Names the bar for assistive technology unless the host picks another.
 const DEFAULT_LABEL: &str = "Breadcrumb";
 const ELLIPSIS: &str = "…";
@@ -31,7 +32,7 @@ enum Stop {
 }
 
 /// Shows where the user is and closes the columns after a chosen step. The path runs in the
-/// host's [`TextDirection`], left to right by default. A directional separator is the host's to flip.
+/// host's [`TextDirection`], left to right by default.
 pub struct DockBreadcrumbs {
     dock: Entity<Dock>,
     path: Vec<String>,
@@ -39,7 +40,8 @@ pub struct DockBreadcrumbs {
     expanded: bool,
     stop: Option<Stop>,
     focus: HashMap<Stop, FocusHandle>,
-    separator: SharedString,
+    /// None draws an arrow that follows the reading direction.
+    separator: Option<SharedString>,
     label: SharedString,
     render_crumb: Option<RenderCrumb>,
     _changes: Subscription,
@@ -54,15 +56,16 @@ impl DockBreadcrumbs {
             expanded: false,
             stop: None,
             focus: HashMap::new(),
-            separator: DEFAULT_SEPARATOR.into(),
+            separator: None,
             label: DEFAULT_LABEL.into(),
             render_crumb: None,
             _changes,
         }
     }
 
+    /// Drawn as given in both reading directions. The default arrow follows them.
     pub fn separator(mut self, separator: impl Into<SharedString>) -> Self {
-        self.separator = separator.into();
+        self.separator = Some(separator.into());
         self
     }
 
@@ -224,15 +227,20 @@ impl Render for DockBreadcrumbs {
         let kept = self.stop.clone().filter(|stop| stops.contains(stop));
         let tab_stop = kept.or_else(|| stops.last().cloned());
         let last = self.path.len() - 1;
+        let separator = self.separator.clone().unwrap_or_else(|| {
+            let rtl = TextDirection::is_rtl(cx);
+            if rtl { SEPARATOR_RTL } else { SEPARATOR_LTR }.into()
+        });
         let mut items: Vec<AnyElement> = Vec::new();
         for (index, run) in self.runs().into_iter().enumerate() {
             if index > 0 {
                 items.push(
                     div()
                         .flex_none()
+                        .debug_selector(|| format!("separator-{separator}"))
                         .px(metrics.header_pad / 2.)
                         .opacity(SEPARATOR_OPACITY)
-                        .child(self.separator.clone())
+                        .child(separator.clone())
                         .into_any_element(),
                 );
             }

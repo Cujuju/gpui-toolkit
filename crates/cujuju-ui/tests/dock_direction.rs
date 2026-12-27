@@ -137,6 +137,30 @@ fn the_path_starts_where_reading_starts(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_default_arrow_points_along_the_path(cx: &mut TestAppContext) {
+    let (host, cx) = open(LeftToRight, columns(), &PATH, false, cx);
+    // A host's own separator stays as given.
+    for direction in [LeftToRight, RightToLeft] {
+        cx.update(|_, cx| direction.apply(cx));
+        cx.run_until_parked();
+        bounds("separator-/", cx);
+    }
+    host.update(cx, |host, cx| {
+        host.crumbs = cx.new(|cx| DockBreadcrumbs::new(host.dock.clone(), cx));
+        cx.notify();
+    });
+    for (direction, arrow, other) in [
+        (RightToLeft, "separator-‹", "separator-›"),
+        (LeftToRight, "separator-›", "separator-‹"),
+    ] {
+        cx.update(|_, cx| direction.apply(cx));
+        cx.run_until_parked();
+        bounds(arrow, cx);
+        assert!(cx.debug_bounds(other).is_none(), "{direction:?}");
+    }
+}
+
+#[gpui::test]
 fn arrows_move_the_way_they_point(cx: &mut TestAppContext) {
     for (direction, back, forward) in [
         (LeftToRight, "left", "right"),
