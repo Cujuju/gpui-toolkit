@@ -1237,3 +1237,57 @@ fn select_tracks_anchor_resize_and_consumes_only_the_dismissal(cx: &mut TestAppC
     cx.simulate_click(outside, Modifiers::none());
     assert_eq!(log.take(), ["page"]);
 }
+
+#[gpui::test]
+fn select_backdrop_keeps_hover_and_keyboard_choices_separate(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, Log::<String>::default(), |log, _, _| {
+        let log = log.clone();
+        select_flyout(
+            "tools",
+            "Tools",
+            Some("pen".into()),
+            [
+                SelectOption::new("pen", "Pen"),
+                SelectOption::new("line", "Line"),
+            ],
+            move |v, _, _| log.push(v.to_string()),
+        )
+        .trigger(|_, _| {
+            div()
+                .w(px(240.))
+                .h(px(32.))
+                .debug_selector(|| "trigger".into())
+        })
+        .anchor_insets(gpui::Edges {
+            left: px(3.),
+            right: px(5.),
+            bottom: px(2.),
+            top: px(1.),
+        })
+        .match_trigger_width()
+        .occlude_backdrop()
+        .with_style(SelectStyle {
+            row_hover: Some(gpui::StyleRefinement::default().bg(gpui::rgb(0x353535))),
+            ..Default::default()
+        })
+        .into_any_element()
+    });
+    let log = view.read_with(cx, |v, _| v.state.clone());
+    click(cx, "trigger");
+    let anchor = cx.debug_bounds("trigger").unwrap();
+    let row = cx.debug_bounds("option-pen").unwrap();
+    // The surface has a one-pixel border, four pixels of list padding and a four-pixel gap.
+    assert_eq!(row.left(), anchor.left() + px(3. + 1.));
+    assert_eq!(row.top(), anchor.bottom() + px(4. - 2. + 1. + 4.));
+    assert_eq!(row.size.width, anchor.size.width - px(3. + 5. + 2.));
+    let line = center(cx, "option-line");
+    cx.simulate_mouse_move(line, None, Modifiers::none());
+    press(cx, "enter");
+    assert_eq!(log.take(), ["pen"]);
+    click(cx, "trigger");
+    click(cx, "option-line");
+    assert_eq!(log.take(), ["line"]);
+    click(cx, "trigger");
+    click(cx, "trigger");
+    assert!(!is_open(cx, "option-line"));
+}

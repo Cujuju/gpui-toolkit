@@ -736,3 +736,25 @@ fn menu_can_consume_the_press_that_dismisses_it(cx: &mut TestAppContext) {
     cx.click_at(700., 500.);
     assert_eq!(taken(&log), ["page"]);
 }
+
+#[gpui::test]
+fn menu_backdrop_blocks_hover_only_while_drawn(cx: &mut TestAppContext) {
+    let ((menu, log), _, cx) = host(
+        cx,
+        |window, cx| (cx.new(|cx| ContextMenu::new(window, cx)), Log::default()),
+        |(menu, log), _, _| {
+            let page = log.clone();
+            div()
+                .size_full()
+                .on_mouse_move(move |_, _, _| note(&page, "move"))
+                .child(menu.clone())
+        },
+    );
+    open_at(&menu, 100., 100., edit(&log).occlude_backdrop(), cx);
+    cx.move_to(700., 500.);
+    assert!(taken(&log).is_empty());
+    cx.click_at(700., 500.);
+    assert_eq!(taken(&log), ["closed"]);
+    cx.move_to(600., 400.);
+    assert_eq!(taken(&log), ["move"]);
+}

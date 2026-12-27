@@ -246,7 +246,7 @@ impl Surfaces {
             .danger()
             .into(),
         ])
-        .consume_outside_press()
+        .occlude_backdrop()
         .with_style(ContextMenuStyle {
             panel: StyleRefinement::default().p(px(4.)).rounded(px(12.)),
             row: StyleRefinement::default()
