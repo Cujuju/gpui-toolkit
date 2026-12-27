@@ -185,7 +185,7 @@ are in the [parity audit](docs/parity-audit.md).
 
 Differences from the SolidJS packages:
 
-- GPUI has no accessible read-only, busy, popup or live-region properties. Those states are visible and block input but are not announced. Disabled controls are reported as disabled.
+- Read-only, busy, popup and live-region states are visible, but the controls do not report them to assistive technology. Disabled controls are reported as disabled.
 - GPUI has no layout direction. Hosts set `TextDirection` and the controls mirror themselves. Dock headers and breadcrumbs follow it too, while rails and columns keep their side.
 - Hatching always runs at 45 degrees. Colors change at once instead of fading.
 - Hosts supply today's date and store open sections themselves.

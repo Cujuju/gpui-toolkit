@@ -371,15 +371,14 @@ been observed on hardware.
 ## Evidence matrix
 
 Results name the revision they ran on. 9ca2ee0 has the same code as 9aeecd0.
-7636b6e added the
-tooltip fix described above, and 3e244fa corrected when it applies. The macOS runs used an M4 Max on macOS 26.6.2 with one 2×
-display, and synthetic input. The Linux runs used Debian 13 with software rendering, virtual X11 and
+7636b6e hides a tooltip once a newer popover or menu is on screen. 3e244fa and 50daec1 corrected
+when that applies. The macOS runs used an M4 Max on macOS 26.6.2 with one 2× display, and synthetic input. The Linux runs used Debian 13 with software rendering, virtual X11 and
 Wayland displays, and synthetic input. The Windows 11 session was remote and locked, with a software display
 adapter. The Windows 10 machine was offline, so [#41](https://github.com/Cujuju/gpui-toolkit/issues/41) stays open.
 
 | Check | Windows 11 | Windows 10 | macOS | Linux |
 | --- | --- | --- | --- | --- |
-| Format, build, tests, Clippy | Passed at 3e244fa: 1,000 tests | Not run | Passed at 7636b6e: 1,008 tests, and six packaged checks | Passed at 9ca2ee0: 1,008 tests. The `cujuju-ui` tests, 647, and its Clippy passed again at 7636b6e |
+| Format, build, tests, Clippy | Passed at 50daec1: 1,001 tests | Not run | Passed at 7636b6e: 1,008 tests, and six packaged checks. The `cujuju-ui` tests, 648, and its Clippy passed again at 50daec1 | Passed at 9ca2ee0: 1,008 tests. The `cujuju-ui` tests, 649, and its Clippy passed again at 50daec1 |
 | Accessible names, roles and focus | A UI Automation client opened and read all ten pages at 4fc5726, and the pattern workshop again at 9aeecd0. Plain tooltip triggers have a description but no name | Not run | All ten pages reached by keyboard at 951be47, and opened by accessibility action at 170f269. Pressed states and focus in new windows read correctly at 9ca2ee0, and disabled states at 170f269. Plain tooltip triggers have no name | Names, roles, page headings, tabs and dialogs read from the accessibility tree on X11 and Wayland, at 951be47 and 170f269. Tab reached the three plain tooltip triggers, which have a description but no name |
 | Spoken output, including tooltips ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) | Not run | Not run | Not run. Tooltip descriptions reach the accessibility tree, and a wrapped button keeps its own | Not run, no screen reader installed. The tooltip text is in the tree twice: the trigger's description and the visible panel |
 | IME composition and candidate window | Needs a second input language | Not run | Needs a second input language | Not run, no input method installed |
@@ -392,8 +391,9 @@ adapter. The Windows 10 machine was offline, so [#41](https://github.com/Cujuju/
 
 The macOS details are in the run reports for [951be47](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8106957521),
 [170f269](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107432096),
-[9ca2ee0](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107577309) and
-[7636b6e](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8108323546),
+[9ca2ee0](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107577309),
+[7636b6e](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8108323546) and
+[50daec1](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8109106700),
 [the two-window check](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107033886) and
 [the wrapped-button check](https://github.com/Cujuju/gpui-toolkit/issues/58#issuecomment-8107016566).
 Frame times there are intervals between render callbacks, not GPU timings.
@@ -401,7 +401,8 @@ Frame times there are intervals between render callbacks, not GPU timings.
 The Linux details are in [the Debian report](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107467853),
 [its X11 window correction](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107509538),
 [the automated run at 9ca2ee0](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107756556) and
-[the recheck at 7636b6e](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8108379079).
+the rechecks at [7636b6e](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8108379079) and
+[50daec1](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8109099124).
 A later run reproduced the Wayland two-button limit described above. The Glass window's
 keyboard access passed on X11 at 170f269 and was not run on Wayland.
 
