@@ -1394,6 +1394,7 @@ fn menu_keys_controlled_select_uses_the_committed_value(cx: &mut TestAppContext)
                     [
                         SelectOption::new("one", "One"),
                         SelectOption::new("two", "Two"),
+                        SelectOption::new("off", "Off").disabled(true),
                     ],
                     move |value, _, _| log.push(value.to_string()),
                 )
@@ -1415,7 +1416,27 @@ fn menu_keys_controlled_select_uses_the_committed_value(cx: &mut TestAppContext)
     });
     focus_next(cx);
     press(cx, "enter");
-    for key in ["down", "tab", "o", "delete", "backspace", "ctrl-z"] {
+    for key in ["shift-enter", "shift-space"] {
+        let keystroke = Keystroke::parse(key).unwrap();
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(KeyUpEvent { keystroke });
+        cx.run_until_parked();
+        assert!(is_open(cx, "option-two"), "{key}");
+    }
+    click(cx, "option-off");
+    for key in [
+        "down",
+        "tab",
+        "o",
+        "delete",
+        "backspace",
+        "ctrl-z",
+        "ctrl-enter",
+    ] {
         press(cx, key);
         assert!(is_open(cx, "option-two"), "{key}");
     }

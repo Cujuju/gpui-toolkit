@@ -91,7 +91,8 @@ impl Combo {
     ) {
         let combo = state.read(cx);
         let (popover, list) = (combo.popover.read(cx), combo.list.clone());
-        let takes = popover.is_open()
+        let takes = combo.presence.is_shown()
+            && popover.is_open()
             && popover.layer().is_in(window)
             && popover.layer().owner().is_top()
             && !window.default_prevented();
@@ -104,13 +105,12 @@ impl Combo {
         }
         let focused = has_focus(window, cx);
         if focused {
-            if !combo.focus.is_focused(window) {
+            if !combo.focus.is_focused(window) && !popover.focus_handle(cx).is_focused(window) {
                 return;
             }
             let tab = list.keys.cycle_tab && crate::layer::tab_arrow(stroke).is_some();
             // Activation needs the original KeyDownEvent so repeats cannot select an item.
-            let activation =
-                crate::layer::is_activation(&stroke.key) && !stroke.modifiers.modified();
+            let activation = crate::layer::is_activation(&stroke.key) && !shortcut(stroke);
             if !tab && (!list.keys.consume_unhandled || activation) {
                 return;
             }
@@ -206,6 +206,11 @@ impl Deref for Controller {
     fn deref(&self) -> &List {
         &self.list
     }
+}
+
+fn shortcut(stroke: &gpui::Keystroke) -> bool {
+    let m = stroke.modifiers;
+    m.control || m.alt || m.platform || m.function
 }
 
 impl Controller {
@@ -327,8 +332,7 @@ impl Controller {
             return false;
         }
         let keystroke = &event.keystroke;
-        let modifiers = keystroke.modifiers;
-        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+        if shortcut(keystroke) {
             return false;
         }
         let key = keystroke.key.as_str();
