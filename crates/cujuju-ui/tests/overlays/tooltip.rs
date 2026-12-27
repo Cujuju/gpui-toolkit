@@ -1,5 +1,6 @@
 use crate::*;
 use cujuju_ui::{
+    context_menu::{ContextMenu, ContextMenuOptions, MenuItem},
     popover::{PopoverState, anchored_popover, popover_anchor},
     tooltip::{KvTooltip, TooltipPlacement, kv_tooltip, kv_tooltip_panel},
 };
@@ -483,6 +484,47 @@ fn a_popover_opened_from_a_tooltip_leaves_it_visible(cx: &mut TestAppContext) {
         cx.redraw();
         assert!(cx.shows("inner"), "{mounted_while_closed}");
         assert!(cx.shows(PANEL), "{mounted_while_closed}");
+    }
+}
+
+/// Unlike a popover, a menu stays open when its view moves to another window.
+#[gpui::test]
+fn a_menu_from_another_window_hides_the_tooltip(cx: &mut TestAppContext) {
+    for menu_first in [true, false] {
+        let mut cx = cx.new_app();
+        let mut other = cx.clone();
+        let moved = Rc::new(std::cell::Cell::new(false));
+        let stays = moved.clone();
+        let (menu, _, first) = host(
+            &mut cx,
+            |window, cx| cx.new(|cx| ContextMenu::new(window, cx)),
+            move |menu, _, _| div().children((!stays.get()).then(|| menu.clone())),
+        );
+        let options = ContextMenuOptions::new([MenuItem::new("Copy", |_, _| {}).into()]);
+        first.update(|window, cx| {
+            menu.update(cx, |menu, cx| {
+                menu.open(at(300., 300.), options, window, cx)
+            })
+        });
+        first.run_until_parked();
+        assert!(first.shows("menu-Copy"), "{menu_first}");
+        let (_, _, second) = host(&mut other, |_, _| (), {
+            let moved = moved.clone();
+            move |_, _, _| {
+                let menu = || moved.get().then(|| menu.clone());
+                div()
+                    .children(menu().filter(|_| menu_first))
+                    .child(place(100., 100., 100., 30.).child(quote("quote")))
+                    .children(menu().filter(|_| !menu_first))
+            }
+        });
+        second.move_to(120., 110.);
+        assert!(second.shows(PANEL), "{menu_first}");
+        moved.set(true);
+        second.redraw();
+        second.run_until_parked();
+        assert!(second.shows("menu-Copy"), "{menu_first}");
+        assert!(!second.shows(PANEL), "{menu_first}");
     }
 }
 

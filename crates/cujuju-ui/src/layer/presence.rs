@@ -107,8 +107,9 @@ impl Record {
         self.is_hidden() && !handled
     }
 
-    /// Ends the claim of touches that began on it.
+    /// It is hidden or has moved to another window. Ends the claim of touches that began on it.
     pub(super) fn leave_screen(&self) {
+        self.drawn.set(false);
         self.absences.set(self.absences.get() + 1);
     }
 
@@ -120,7 +121,6 @@ impl Record {
 
     fn hide(&self) {
         self.set_stage(Stage::Hidden);
-        self.drawn.set(false);
         self.leave_screen();
         self.bounds.borrow_mut().clear();
         self.owner.borrow().set_bounds(Vec::new());
