@@ -1367,3 +1367,57 @@ fn custom_trigger_reports_visible_focus_only_while_closed_when_requested(cx: &mu
     click(cx, "option-s");
     assert!(cx.debug_bounds("face-false-false").is_some());
 }
+
+#[gpui::test]
+fn menu_keys_controlled_select_uses_the_committed_value(cx: &mut TestAppContext) {
+    let picked = Log::default();
+    let log = picked.clone();
+    let (view, cx) = open(cx, (false, log), |(shown, log), _, cx| {
+        let owner = cx.entity();
+        let log = log.clone();
+        div()
+            .child(
+                select_flyout(
+                    "objects",
+                    "Objects",
+                    Some(if *shown { "two" } else { "one" }.into()),
+                    [
+                        SelectOption::new("one", "One"),
+                        SelectOption::new("two", "Two"),
+                    ],
+                    move |value, _, _| log.push(value.to_string()),
+                )
+                .controlled_open(*shown)
+                .stop_at_ends()
+                .without_typeahead()
+                .consume_unhandled_keys()
+                .on_open_change(move |open, _, cx| {
+                    owner.update(cx, |view, cx| {
+                        view.state.0 = open;
+                        cx.notify();
+                    })
+                }),
+            )
+            .child(seg_button("after", "After"))
+            .into_any_element()
+    });
+    focus_next(cx);
+    press(cx, "enter");
+    for key in ["down", "tab", "o", "delete", "backspace", "ctrl-z"] {
+        press(cx, key);
+        assert!(is_open(cx, "option-two"), "{key}");
+    }
+    press(cx, "enter");
+    assert_eq!(picked.take(), ["two"]);
+    press(cx, "enter");
+    press(cx, "escape");
+    assert!(!is_open(cx, "option-two"));
+    press(cx, "enter");
+    assert!(is_open(cx, "option-two"));
+    view.update(cx, |view, cx| {
+        view.state.0 = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!is_open(cx, "option-two"));
+}

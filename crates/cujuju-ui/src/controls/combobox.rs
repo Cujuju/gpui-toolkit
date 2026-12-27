@@ -452,6 +452,17 @@ pub(crate) fn combobox(
         combo.focus.clone(),
         combo.scroll.clone(),
     );
+    // A controlled select must draw and occlude in the frame that consumes the new value.
+    if spec.is_menu
+        && let Some(wanted) = spec.controlled_open
+    {
+        let wanted = wanted && controller.can_open;
+        if wanted != popover.read(cx).is_open() {
+            state.update(cx, |combo, _| combo.leaving = false);
+            controller.apply(wanted, window, cx);
+        }
+    }
+    let combo = state.read(cx);
     let (leaving, asked) = (combo.leaving, combo.asked_to_close);
     let shown = popover.read(cx).is_shown();
     let open = popover.read(cx).is_open();
@@ -460,7 +471,7 @@ pub(crate) fn combobox(
         state.update(cx, |combo, _| combo.seen = seen);
     }
 
-    // Rendering cannot change state, so corrections run right after it.
+    // Defer owner callbacks until the view is available again.
     let owner_wants = spec.controlled_open;
     let wanted = owner_wants.unwrap_or(open) && controller.can_open;
     let lost = seen && !shown;

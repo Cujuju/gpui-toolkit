@@ -797,3 +797,28 @@ fn menu_keydown_cancels_a_pointer_confirmation(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(at, left, Modifiers::none());
     assert_eq!(taken(&log), ["Clear"]);
 }
+
+#[gpui::test]
+fn menu_keys_focus_and_cycle_enabled_items(cx: &mut TestAppContext) {
+    let (menu, _, cx) = page(cx);
+    let log = Log::default();
+    for (keys, expected) in [
+        ("enter", "First"),
+        ("shift-tab space", "Last"),
+        ("tab tab enter", "First"),
+    ] {
+        let options = ContextMenuOptions::new([
+            item(&log, "Hidden").when(|_| false).into(),
+            item(&log, "Off").disabled(true).into(),
+            item(&log, "First").into(),
+            MenuEntry::Divider,
+            item(&log, "Last").into(),
+        ])
+        .focus_first()
+        .cycle_tab()
+        .scroll_panel();
+        open_at(&menu, 100., 100., options, cx);
+        cx.press(keys);
+        assert_eq!(taken(&log), [expected], "{keys}");
+    }
+}
