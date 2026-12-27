@@ -347,12 +347,15 @@ impl Controls {
         .consume_outside_press()
         .truncate_labels()
         .with_style(SelectStyle {
+            disabled_opacity: Some(0.45),
+            hide_focus_when_open: true,
+            active_only: true,
             trigger: StyleRefinement::default()
                 .h(px(32.))
                 .rounded(px(8.))
                 .text_size(px(12.)),
             panel: StyleRefinement::default().rounded(px(12.)),
-            selected: StyleRefinement::default()
+            active: StyleRefinement::default()
                 .bg(palette.accent)
                 .text_color(palette.bg),
             ..Default::default()

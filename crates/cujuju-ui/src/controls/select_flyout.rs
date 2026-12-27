@@ -73,6 +73,11 @@ impl SelectOption {
 
 #[derive(Clone, Default)]
 pub struct SelectStyle {
+    /// Applies to both disabled triggers and disabled rows.
+    pub disabled_opacity: Option<f32>,
+    /// Highlight only the active row. Selection remains exposed to accessibility.
+    pub active_only: bool,
+    pub hide_focus_when_open: bool,
     /// The focusable wrapper controls how much room the select takes in a flex layout.
     pub root: gpui::StyleRefinement,
     pub trigger: gpui::StyleRefinement,
@@ -244,11 +249,18 @@ impl RenderOnce for SelectFlyout {
             on_commit: Rc::new(move |index, window, cx| on_change(&values[index], window, cx)),
         };
         let options = self.options;
-        combobox(
+        let style = self.style.as_ref();
+        let disabled_opacity = style
+            .and_then(|s| s.disabled_opacity)
+            .unwrap_or(DISABLED_OPACITY);
+        let active_only = style.is_some_and(|s| s.active_only);
+        let mut hide_focus = false;
+        let root = combobox(
             spec,
             window,
             cx,
             |view, _, _| {
+                hide_focus = view.open && style.is_some_and(|s| s.hide_focus_when_open);
                 let face = if let Some(trigger) = self.trigger {
                     div().child(trigger(text, view.open))
                 } else {
@@ -315,7 +327,7 @@ impl RenderOnce for SelectFlyout {
                                 row.bg(palette.text.opacity(HOVER_OPACITY))
                                     .host_style(self.style.as_ref().map(|s| &s.active))
                             })
-                            .when(state.selected, |row| {
+                            .when(state.selected && !active_only, |row| {
                                 let tint = if active {
                                     SELECTED_ACTIVE_TINT
                                 } else {
@@ -326,7 +338,7 @@ impl RenderOnce for SelectFlyout {
                                     .host_style(self.style.as_ref().map(|s| &s.selected))
                             })
                             .when(!state.enabled, |row| {
-                                row.opacity(DISABLED_OPACITY).cursor_not_allowed()
+                                row.opacity(disabled_opacity).cursor_not_allowed()
                             })
                             .children(option.icon.map(|icon| icon()))
                             .map(|row| {
@@ -343,14 +355,16 @@ impl RenderOnce for SelectFlyout {
         .host_style(self.style.as_ref().map(|s| &s.root))
         .when_some(self.title, |root, title| {
             root.aria_description(title.clone()).tooltip(hint(title))
-        })
-        .focus_visible(move |style| {
-            style
-                .shadow(focus_ring(palette.border))
-                .host_style(self.style.as_ref().map(|s| &s.focus_visible))
+        });
+        root.when(!hide_focus, |root| {
+            root.focus_visible(move |style| {
+                style
+                    .shadow(focus_ring(palette.border))
+                    .host_style(self.style.as_ref().map(|s| &s.focus_visible))
+            })
         })
         .when(self.disabled, |root| {
-            root.opacity(DISABLED_OPACITY).cursor_not_allowed()
+            root.opacity(disabled_opacity).cursor_not_allowed()
         })
     }
 }

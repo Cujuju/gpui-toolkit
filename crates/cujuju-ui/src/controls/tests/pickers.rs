@@ -1190,6 +1190,9 @@ fn select_tracks_anchor_resize_and_consumes_only_the_dismissal(cx: &mut TestAppC
         let events = log.clone();
         div()
             .size_full()
+            .flex()
+            .flex_col()
+            .items_start()
             .on_mouse_down(MouseButton::Left, move |_, _, _| outside.push("page"))
             .child(
                 select_flyout(
@@ -1219,13 +1222,14 @@ fn select_tracks_anchor_resize_and_consumes_only_the_dismissal(cx: &mut TestAppC
     click(cx, "open");
     assert_eq!(log.take(), ["page", "open"]);
     let width = |cx: &mut VisualTestContext| cx.debug_bounds("option-one").unwrap().size.width;
-    assert!(width(cx) >= px(218.));
+    let initial = width(cx);
+    assert!(initial >= px(218.));
     view.update(cx, |view, cx| {
         view.state.0 = 280.;
         cx.notify();
     });
     cx.run_until_parked();
-    assert!(width(cx) >= px(278.));
+    assert_eq!(width(cx) - initial, px(60.));
     let outside = point(px(400.), px(300.));
     cx.simulate_click(outside, Modifiers::none());
     cx.run_until_parked();
