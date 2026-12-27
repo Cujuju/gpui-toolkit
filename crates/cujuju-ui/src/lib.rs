@@ -10,6 +10,7 @@ pub mod glass;
 pub mod hooks;
 pub mod input;
 mod layer;
+pub mod modal;
 pub mod notices;
 pub mod patterns;
 pub mod popover;

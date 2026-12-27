@@ -19,7 +19,7 @@ pub struct ButtonStyle {
 }
 
 pub struct Button {
-    id: ElementId,
+    target: Stateful<Div>,
     label: SharedString,
     style: Option<Box<ButtonStyle>>,
     disabled: bool,
@@ -28,8 +28,14 @@ pub struct Button {
 
 /// The accessible name also identifies this target in GPUI tests.
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    button_from(div().id(id), label)
+}
+
+/// Keep the host target's ID, layout and content. Attach activation through the builder
+/// so disabled targets cannot invoke it.
+pub fn button_from(target: Stateful<Div>, label: impl Into<SharedString>) -> Button {
     Button {
-        id: id.into(),
+        target,
         label: label.into(),
         style: None,
         disabled: false,
@@ -61,8 +67,8 @@ impl Button {
 
     /// Only enabled targets receive the callback. Handlers added directly to the div are host-owned.
     pub fn into_div(self) -> Stateful<Div> {
-        let target = div()
-            .id(self.id)
+        let target = self
+            .target
             .debug_selector(|| self.label.to_string())
             .role(Role::Button)
             .aria_label(self.label)
