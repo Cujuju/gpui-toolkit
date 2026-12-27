@@ -594,7 +594,7 @@ fn buttons_keep_host_children_and_gate_activation(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, Events::default(), |log, _, _| {
         let target = |label: &'static str, disabled| {
             let log = log.clone();
-            button(label, label)
+            button_from(div().id(label).tab_index(0).hover(|s| s.underline()), label)
                 .disabled(disabled)
                 .with_style(ButtonStyle {
                     base: gpui::StyleRefinement::default().h(px(32.)),

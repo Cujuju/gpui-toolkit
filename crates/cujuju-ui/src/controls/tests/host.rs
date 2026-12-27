@@ -135,6 +135,12 @@ fn modal_cycles_dismisses_and_restores_the_host_trigger(cx: &mut TestAppContext)
     frame(cx, Duration::ZERO);
     assert!(a11y_tree(cx).contains("Devices"));
     assert!(focused(cx, |p| &p.first));
+    cx.update(|window, cx| window.focus(&view.read(cx).state.trigger.clone(), cx));
+    cx.run_until_parked();
+    assert!(
+        focused(cx, |p| &p.first),
+        "the page cannot take focus through a modal"
+    );
     press(cx, "shift-tab");
     assert!(focused(cx, |p| &p.last));
     press(cx, "tab");
@@ -148,9 +154,50 @@ fn modal_cycles_dismisses_and_restores_the_host_trigger(cx: &mut TestAppContext)
     assert!(focused(cx, |p| &p.trigger));
     press(cx, "enter");
     frame(cx, Duration::ZERO);
+    view.update(cx, |view, cx| {
+        view.state.open = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(
+        focused(cx, |p| &p.trigger),
+        "owner unmount restores focus from a child"
+    );
+    press(cx, "enter");
+    frame(cx, Duration::ZERO);
     let outside = center(cx, "Show");
     cx.simulate_click(outside, Modifiers::none());
     cx.run_until_parked();
     assert!(cx.debug_bounds("panel").is_none());
     assert!(focused(cx, |p| &p.trigger));
+}
+
+#[gpui::test]
+fn width_dependent_scrollbar_layout_settles(cx: &mut TestAppContext) {
+    let (view, cx) = open(
+        cx,
+        (ScrollHandle::new(), std::cell::Cell::new(0)),
+        |(scroll, renders), _, _| {
+            renders.set(renders.get() + 1);
+            VerticalScrollbar::new(scroll)
+                .wrap(
+                    "aspect",
+                    div().w(px(200.)).h(px(190.)),
+                    div()
+                        .id("body")
+                        .size_full()
+                        .debug_selector(|| "viewport".into())
+                        .child(div().w_full().aspect_ratio(1.)),
+                )
+                .into_any_element()
+        },
+    );
+    for _ in 0..6 {
+        frame(cx, Duration::ZERO);
+    }
+    let rendered = view.read_with(cx, |v, _| v.state.1.get());
+    for _ in 0..3 {
+        frame(cx, Duration::ZERO);
+    }
+    assert_eq!(rendered, view.read_with(cx, |v, _| v.state.1.get()));
 }

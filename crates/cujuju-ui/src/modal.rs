@@ -75,6 +75,16 @@ impl State {
             .with_scopes(&[&modal.scope]);
         let mut subscriptions = Vec::from(watch_escape(cx));
         subscriptions.push(watch_release(cx));
+        subscriptions.push(
+            cx.on_focus_out(&modal.scope, window, |state, event, window, cx| {
+                if state.front(window)
+                    && window.is_window_active()
+                    && let Some(previous) = event.blurred.upgrade()
+                {
+                    window.focus(&previous, cx);
+                }
+            }),
+        );
         let weak = cx.weak_entity();
         subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
             let Some(direction) = tab_arrow(&event.keystroke) else {

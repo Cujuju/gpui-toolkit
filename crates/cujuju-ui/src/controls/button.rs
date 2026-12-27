@@ -32,7 +32,8 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butto
 }
 
 /// Keep the host target's ID, layout and content. Attach activation through the builder
-/// so disabled targets cannot invoke it.
+/// so disabled targets cannot invoke it. Define hover and focus styles in one place,
+/// either on the target or in the corresponding `ButtonStyle` fields.
 pub fn button_from(target: Stateful<Div>, label: impl Into<SharedString>) -> Button {
     Button {
         target,
@@ -76,6 +77,7 @@ impl Button {
             .host_style(self.style.as_ref().map(|s| &s.base));
         if self.disabled {
             return target
+                .tab_stop(false)
                 .opacity(DISABLED_OPACITY)
                 .host_style(self.style.as_ref().map(|s| &s.disabled));
         }
@@ -89,8 +91,10 @@ impl Button {
                     ..
                 } = *style;
                 target
-                    .hover(move |_| hover)
-                    .focus_visible(move |_| focus_visible)
+                    .when(hover.is_some(), |target| target.hover(move |_| hover))
+                    .when(focus_visible.is_some(), |target| {
+                        target.focus_visible(move |_| focus_visible)
+                    })
             })
             .when_some(self.click, |target, click| {
                 target.on_click(move |event, w, cx| click(event, w, cx))

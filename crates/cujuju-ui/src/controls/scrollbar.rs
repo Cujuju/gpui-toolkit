@@ -74,20 +74,75 @@ impl VerticalScrollbar {
     }
 
     pub fn wrap(self, id: impl Into<ElementId>, frame: Div, body: Stateful<Div>) -> Stateful<Div> {
-        let width = self.gutter();
-        let scroll = self.scroll.clone();
-        let measured = metrics(&scroll);
         frame
             .relative()
-            .pr(width)
-            .child(body.track_scroll(&scroll).overflow_y_scroll())
-            .on_children_prepainted(move |_, window, _| {
-                if measured != metrics(&scroll) {
+            .flex()
+            .flex_row()
+            .child(
+                body.min_w_0()
+                    .flex_1()
+                    .track_scroll(&self.scroll)
+                    .overflow_y_scroll(),
+            )
+            .child(Gutter(self))
+            .id(id)
+    }
+}
+
+/// When narrowing a viewport makes the content fit, try full width once. If that
+/// overflows again, keep the narrower width while the same content still fits.
+#[derive(Default)]
+struct Fit {
+    narrow: Option<(gpui::Size<Pixels>, Pixels)>,
+    reserve: bool,
+}
+
+impl Fit {
+    fn measure(&mut self, scroll: &ScrollHandle, reserved: bool) -> bool {
+        let bounds = scroll.bounds();
+        let bottom = scroll
+            .children_count()
+            .checked_sub(1)
+            .and_then(|index| scroll.bounds_for_item(index))
+            .map_or(px(0.), |child| child.bottom() - bounds.top());
+        let sample = (bounds.size, bottom);
+        if !reserved {
+            self.reserve = scroll.max_offset().y > px(0.) && self.narrow.is_some();
+            if !self.reserve {
+                self.narrow = None;
+            }
+        } else if scroll.max_offset().y > px(0.) {
+            *self = Self::default();
+        } else if self.narrow != Some(sample) {
+            self.narrow = Some(sample);
+            self.reserve = false;
+        }
+        self.reserve
+    }
+}
+
+#[derive(IntoElement)]
+struct Gutter(VerticalScrollbar);
+
+impl RenderOnce for Gutter {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let bar = self.0;
+        let scroll = bar.scroll.clone();
+        let fit = window.use_state(cx, |_, _| Fit::default());
+        let measured = metrics(&scroll);
+        let show = bar.gutter() > px(0.);
+        let reserved = show || fit.read(cx).reserve;
+        let width = if reserved { bar.style.width } else { px(0.) };
+        div()
+            .flex_none()
+            .w(width)
+            .on_children_prepainted(move |_, window, cx| {
+                let keep = fit.update(cx, |fit, _| fit.measure(&scroll, reserved));
+                if measured != metrics(&scroll) || (reserved && !show && !keep) {
                     window.on_next_frame(|window, _| window.refresh());
                 }
             })
-            .id(id)
-            .when(width > px(0.), |frame| frame.child(self))
+            .when(show, |slot| slot.child(bar))
     }
 }
 
