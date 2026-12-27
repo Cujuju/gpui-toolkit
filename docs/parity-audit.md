@@ -5,10 +5,12 @@ This audit compares the native toolkit with
 [PORT.md](../PORT.md) records what each phase delivered. This page records what the
 register's one-line summaries leave out, and what is still unproven.
 
-**Status: in progress.** All seven implementation phases are on main, and every package has been
-compared. No parity claim is made until that code, with this branch, has been
-checked on each platform.
-[#9](https://github.com/Cujuju/gpui-toolkit/issues/9) stays open until then.
+**Status: compared, with the differences below.** Every package except `capacitor-live-updates` has a
+native counterpart. The combined code passed its automated checks on Windows 11, macOS and Linux.
+This is not a claim of full parity: the differences are listed here, and some platform checks could
+not be run. Those are tracked in [#41](https://github.com/Cujuju/gpui-toolkit/issues/41) for Windows,
+[#72](https://github.com/Cujuju/gpui-toolkit/issues/72) for macOS and Linux, and
+[#24](https://github.com/Cujuju/gpui-toolkit/issues/24) for packaged updates.
 
 ## Packages
 
@@ -19,16 +21,16 @@ and unclear cases were checked in the code. It does not mean every test was port
 
 | Package | Upstream tests | Phase | Compared |
 | --- | ---: | ---: | --- |
-| accordion-dock | 322 | 3 | Test names compared, gaps below |
-| tiling-window-manager | 202 | 3 | Test names compared |
+| accordion-dock | 322 | 3 | Test names and exports compared, differences below |
+| tiling-window-manager | 202 | 3 | Test names and exports compared, differences below |
 | pill-number-picker | 148 | 4 | Test names and exports compared, differences below |
 | hooks | 145 | 1 | Test names and exports compared |
 | pill-date-picker | 141 | 4 | Test names and exports compared, differences below |
 | kv-tooltip | 124 | 2 | Test names and exports compared, differences below |
 | context-menu | 100 | 2 | Test names and exports compared, differences below |
-| virtual-log | 70 | 5 | Test names compared |
+| virtual-log | 70 | 5 | Test names and exports compared |
 | electron-updates | 69 | 7 | Test names and exports compared |
-| electron-notices | 62 | 5 | Test names compared |
+| electron-notices | 62 | 5 | Test names and exports compared |
 | chip-flyout | 55 | 4 | Test names and exports compared, differences below |
 | pill-toggle | 54 | 4 | Test names and exports compared, differences below |
 | tri-state-chip | 54 | 4 | Test names and exports compared, differences below |
@@ -45,6 +47,19 @@ and unclear cases were checked in the code. It does not mean every test was port
 | glass-menu | 25 | 2 | Test names and exports compared, differences below |
 | alert-dialog | 23 | 2 | Test names and exports compared, differences below |
 | electron-demo-screenshots | 10 | 7 | Test names and exports compared |
+
+Three more sources were compared:
+
+- **Browser tests:** each test in upstream's `playground/e2e` was matched by name with a native test,
+  apart from its CSS packaging and page coverage checks, which apply only to the web. One case was
+  missing. A tooltip stayed visible over a popover opened from code or the keyboard. It now hides,
+  and [tooltip tests](../crates/cujuju-ui/tests/overlays/tooltip.rs) cover it.
+- **Demo pages:** the native playground groups upstream's pages. Some options have tests but no live
+  demo, including the dock's open limit and rail divider and the tooltip's delays. A few control
+  options have neither, tracked in [#73](https://github.com/Cujuju/gpui-toolkit/issues/73).
+- **Dock design notes:** the notes on state, order, sizing, resizing, leaves, breadcrumbs, panels,
+  flyouts, motion, the rail and tear-off were read beside the native code and tests. No further gap
+  was found. The notes on CSS rules, flyout rendering and upstream's own tests were not read.
 
 ## Behavior the register does not name
 
@@ -116,6 +131,11 @@ One limit remains. Hover on a page element can stick beneath a dialog after a lo
   reach controls that a short window hides. In a 500-pixel-tall window, a test found that none of the
   Surfaces page's sample tooltips showed from the keyboard. The tooltip rows in that page's clipped list
   stay mouse-only until this is fixed. Tracked in [#67](https://github.com/Cujuju/gpui-toolkit/issues/67).
+- **accordion-dock, content and events:** panel titles, rail labels and the breadcrumb separator are
+  text, where upstream takes elements. `render_crumb` covers crumbs. A panel sets an accent, not its own
+  classes. `detach` returns nothing, and a failure arrives as `DetachFailed`. The host saves the layout.
+- **tiling-window-manager:** `TabStrip` cannot wrap a tab, set attributes on one, name its list or
+  replace the overflow button. Tab labels and the icons of center actions are text.
 - **accordion-dock, reading direction:** breadcrumbs, headers, their buttons and indents follow the
   host's `TextDirection`, and Left and Right move the way they point. Rails and columns keep their
   side. The default breadcrumb arrow follows it, and a host's own
@@ -347,14 +367,15 @@ been observed on hardware.
 
 ## Evidence matrix
 
-Results name the revision they ran on. 9ca2ee0 has the same code as 9aeecd0. The macOS runs used an M4 Max on macOS 26.6.2 with one 2×
+Results name the revision they ran on. 9ca2ee0 has the same code as 9aeecd0.
+c6565b8 adds the tooltip fix described above and two more tests of existing behavior. The macOS runs used an M4 Max on macOS 26.6.2 with one 2×
 display, and synthetic input. The Linux runs used Debian 13 with software rendering, virtual X11 and
 Wayland displays, and synthetic input. The Windows 11 session was remote and locked, with a software display
 adapter. The Windows 10 machine was offline, so [#41](https://github.com/Cujuju/gpui-toolkit/issues/41) stays open.
 
 | Check | Windows 11 | Windows 10 | macOS | Linux |
 | --- | --- | --- | --- | --- |
-| Format, build, tests, Clippy | Passed at 9aeecd0: 996 tests | Not run | Passed at 9ca2ee0: 1,005 tests, and six packaged checks | Passed at 170f269: 1,003 tests |
+| Format, build, tests, Clippy | Passed at c6565b8: 999 tests | Not run | Passed at 9ca2ee0: 1,005 tests, and six packaged checks | Passed at 9ca2ee0: 1,008 tests |
 | Accessible names, roles and focus | A UI Automation client opened and read all ten pages at 4fc5726, and the pattern workshop again at 9aeecd0. Plain tooltip triggers have a description but no name | Not run | All ten pages reached by keyboard at 951be47, and opened by accessibility action at 170f269. Pressed states and focus in new windows read correctly at 9ca2ee0, and disabled states at 170f269. Plain tooltip triggers have no name | Names, roles, page headings, tabs and dialogs read from the accessibility tree on X11 and Wayland, at 951be47 and 170f269. Tab reached the three plain tooltip triggers, which have a description but no name |
 | Spoken output, including tooltips ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) | Not run | Not run | Not run. Tooltip descriptions reach the accessibility tree, and a wrapped button keeps its own | Not run, no screen reader installed. The tooltip text is in the tree twice: the trigger's description and the visible panel |
 | IME composition and candidate window | Needs a second input language | Not run | Needs a second input language | Not run, no input method installed |
@@ -372,8 +393,9 @@ The macOS details are in the run reports for [951be47](https://github.com/Cujuju
 [the wrapped-button check](https://github.com/Cujuju/gpui-toolkit/issues/58#issuecomment-8107016566).
 Frame times there are intervals between render callbacks, not GPU timings.
 
-The Linux details are in [the Debian report](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107467853) and
-[its X11 window correction](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107509538).
+The Linux details are in [the Debian report](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107467853),
+[its X11 window correction](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107509538) and
+[the automated run at 9ca2ee0](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107756556).
 A later run reproduced the Wayland two-button limit described above. The Glass window's
 keyboard access passed on X11 at 170f269 and was not run on Wayland.
 
