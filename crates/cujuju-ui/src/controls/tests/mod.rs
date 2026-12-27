@@ -2,6 +2,7 @@
 
 mod a11y;
 mod chips;
+mod control_options;
 mod editable;
 mod focus;
 mod hidden;
