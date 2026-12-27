@@ -19,7 +19,7 @@ use cujuju_ui::{
     theme::theme,
 };
 use gpui::{
-    AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, FontWeight, Role, SharedString,
+    AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, FontWeight, SharedString,
     Stateful, Task, Window, div, prelude::*, px,
 };
 use serde::Serialize;
@@ -677,14 +677,7 @@ fn card(title: &'static str, cx: &App) -> Div {
 }
 
 fn heading(cx: &App) -> Stateful<Div> {
-    div()
-        .id("title")
-        .role(Role::Heading)
-        .aria_label("Controls")
-        .text_2xl()
-        .text_color(theme(cx).text)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child("Controls")
+    crate::heading("Controls").text_color(theme(cx).text)
 }
 
 impl Render for Controls {

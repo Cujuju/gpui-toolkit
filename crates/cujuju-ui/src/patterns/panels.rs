@@ -39,7 +39,9 @@ impl PatternWorkshop {
         }
         panel.child(
             row()
-                .child(edit("Merge this pair", false, cx, move |s| s.join(i - 1)))
+                .child(edit("Merge this pair", NO_STATE, cx, move |s| {
+                    s.join(i - 1)
+                }))
                 .child(hint(link.hint(), cx)),
         )
     }
@@ -124,7 +126,7 @@ impl PatternWorkshop {
                     |s| s.patch(|p| p.anon = Some(p.anon != Some(true))),
                 )));
             } else {
-                panel = panel.child(row().child(edit("Remove name", false, cx, |s| {
+                panel = panel.child(row().child(edit("Remove name", NO_STATE, cx, |s| {
                     s.patch(|p| p.cap = None);
                     s.fields.remove("Capture name");
                 })));
@@ -140,7 +142,7 @@ impl PatternWorkshop {
         panel = panel
             .child(row().children(keys.into_iter().map(|k| {
                 let token = format!("{{{k}}}");
-                action(token.clone(), false, true, cx, move |s, w, cx| {
+                action(token.clone(), NO_STATE, true, cx, move |s, w, cx| {
                     s.insert(TEMPLATE, &token, w, cx)
                 })
             })))

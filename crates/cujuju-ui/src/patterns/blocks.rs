@@ -26,7 +26,7 @@ impl PatternWorkshop {
         let ready = !input.read(cx).text().trim().is_empty();
         let chips = row().children(b.words.iter().enumerate().map(|(i, word)| {
             let word = word.clone();
-            edit(format!("{word}  ×"), false, cx, move |s| {
+            edit(format!("{word}  ×"), NO_STATE, cx, move |s| {
                 s.patch(|p| p.words.retain(|x| x != &word))
             })
             .id(("alternative", i))
@@ -45,7 +45,7 @@ impl PatternWorkshop {
                         .min_w_0()
                         .child(self.commit_field(ALTERNATIVE, input, cx)),
                 )
-                .child(action("Add", false, ready, cx, |s, _, cx| {
+                .child(action("Add", NO_STATE, ready, cx, |s, _, cx| {
                     s.finish(ALTERNATIVE, cx)
                 })),
         )
@@ -68,7 +68,7 @@ impl PatternWorkshop {
                 },
             ));
         if b.inner.is_some() {
-            tools = tools.child(edit("Ungroup", false, cx, move |s| {
+            tools = tools.child(edit("Ungroup", NO_STATE, cx, move |s| {
                 if let Some(parts) = ungroup(&s.draft().pattern.parts, i) {
                     s.replace(parts, i)
                 }
@@ -97,16 +97,16 @@ impl PatternWorkshop {
                     } else {
                         "Merge left"
                     },
-                    false,
+                    NO_STATE,
                     cx,
                     move |s| s.join(join),
                 ))
-                .child(action("Move left", false, i > 0, cx, move |s, _, _| {
+                .child(action("Move left", NO_STATE, i > 0, cx, move |s, _, _| {
                     s.move_to(i, i - 1)
                 }))
                 .child(action(
                     "Move right",
-                    false,
+                    NO_STATE,
                     i + 1 < len,
                     cx,
                     move |s, _, _| s.move_to(i, i + 1),
@@ -129,7 +129,7 @@ impl PatternWorkshop {
             panel = panel
                 .child(hint("Place the cursor where the text should split.", cx))
                 .child(slot(CUT, position.clone()))
-                .child(action("Split here", false, true, cx, move |s, _, cx| {
+                .child(action("Split here", NO_STATE, true, cx, move |s, _, cx| {
                     let field = position.read(cx);
                     if field.text() == text
                         && let Some(parts) =
@@ -158,10 +158,15 @@ impl PatternWorkshop {
         };
         let mut panel = self.structure(d, b, w, cx);
         panel = match b.kind {
-            Kind::Fixed => panel.child(edit("Add alternative words or phrases", false, cx, |s| {
-                s.choose(Kind::List);
-                s.next_focus = Some(ALTERNATIVE)
-            })),
+            Kind::Fixed => panel.child(edit(
+                "Add alternative words or phrases",
+                NO_STATE,
+                cx,
+                |s| {
+                    s.choose(Kind::List);
+                    s.next_focus = Some(ALTERNATIVE)
+                },
+            )),
             Kind::List | Kind::Except => panel.child(self.alternatives(b, w, cx)),
             Kind::Number => panel.child(
                 row()

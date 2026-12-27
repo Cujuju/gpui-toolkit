@@ -8,8 +8,8 @@ use cujuju_updates::{
 };
 use feed::Fixture;
 use gpui::{
-    AnyView, App, Context, Div, Entity, FocusHandle, FontWeight, Role, ScrollHandle, Task, Window,
-    div, prelude::*, px, relative,
+    AnyView, App, Context, Div, Entity, FocusHandle, Role, ScrollHandle, Task, Window, div,
+    prelude::*, px, relative,
 };
 use std::{
     ffi::OsString,
@@ -417,12 +417,7 @@ impl Render for Updates {
                 div()
                     .flex_none()
                     .child(
-                        div()
-                            .id("title")
-                            .role(Role::Heading)
-                            .text_2xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("App updates"),
+                        crate::heading("App updates"),
                     )
                     .child(div().text_color(t.muted).child(
                         "Signed releases come from a temporary folder. Installing only shows the command.",

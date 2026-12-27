@@ -66,7 +66,7 @@ impl PatternBuilder {
                 button(
                     format!("list-{i}-{j}"),
                     format!("{word}  ×"),
-                    false,
+                    NO_STATE,
                     true,
                     t,
                 )
@@ -128,7 +128,7 @@ impl PatternBuilder {
         if let Ok(pattern) = build_pattern(spec) {
             panel = panel.child(code(pattern, t)).child(
                 row().child(
-                    button("Edit as regex", "Edit as regex", false, true, t)
+                    button("Edit as regex", "Edit as regex", NO_STATE, true, t)
                         .on_click(cx.listener(|s, _, w, cx| s.switch(Regex, w, cx))),
                 ),
             );

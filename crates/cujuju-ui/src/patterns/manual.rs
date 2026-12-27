@@ -39,7 +39,7 @@ impl PatternWorkshop {
         for f in m.flags.chars() {
             if !seen.contains(f) {
                 seen.push(f);
-                flags = flags.child(edit(format!("Remove flag {f}"), false, cx, move |s| {
+                flags = flags.child(edit(format!("Remove flag {f}"), NO_STATE, cx, move |s| {
                     s.toggle_flag(f)
                 }))
             }
@@ -48,7 +48,7 @@ impl PatternWorkshop {
             .child(body)
             .child(flags.child(action(
                 "Use guided version",
-                false,
+                NO_STATE,
                 !self.draft().pattern.parts.is_empty(),
                 cx,
                 |s, _, _| {
@@ -63,7 +63,7 @@ impl PatternWorkshop {
             .child(row().children(SNIPPETS.map(|(label, text)| {
                 action(
                     format!("{label} {text}"),
-                    false,
+                    NO_STATE,
                     true,
                     cx,
                     move |s, w, cx| s.insert(BODY, text, w, cx),

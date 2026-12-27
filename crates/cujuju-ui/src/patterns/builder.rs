@@ -195,7 +195,7 @@ impl PatternBuilder {
     fn test(&self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let t = theme(cx);
         if !self.testing {
-            return row().child(button("Test it", "Test it", false, true, t).on_click(
+            return row().child(button("Test it", "Test it", NO_STATE, true, t).on_click(
                 cx.listener(|s, _, w, cx| {
                     s.testing = true;
                     w.focus(&s.sample.focus_handle(cx), cx);

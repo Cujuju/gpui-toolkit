@@ -1,9 +1,7 @@
 use cujuju_ui::{
     TriState, TriStateSelection, controls::ChipIndicator, theme::theme, tri_state_chip,
 };
-use gpui::{
-    AnyView, App, Context, FocusHandle, FontWeight, Role, ScrollHandle, Window, div, prelude::*,
-};
+use gpui::{AnyView, App, Context, FocusHandle, ScrollHandle, Window, div, prelude::*};
 
 pub fn demo(window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| Playground::new(window, cx)).into()
@@ -74,14 +72,7 @@ impl Render for Playground {
             .p_8()
             .bg(t.bg)
             .text_color(t.text)
-            .child(
-                div()
-                    .id("title")
-                    .role(Role::Heading)
-                    .text_2xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Tri-state filters"),
-            )
+            .child(crate::heading("Tri-state filters"))
             .child(
                 div().text_sm().text_color(t.muted).child(
                     "Click a filter or use Tab and Space to include, exclude, then clear it.",

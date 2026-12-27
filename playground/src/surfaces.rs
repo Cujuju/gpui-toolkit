@@ -14,9 +14,9 @@ use cujuju_ui::{
     tooltip::{TooltipPlacement, kv_tooltip, native_tooltip},
 };
 use gpui::{
-    AnyView, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, MouseButton, Pixels,
-    Point, Role, ScrollHandle, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    div, prelude::*, px, size,
+    AnyView, App, Bounds, Context, Div, Entity, FocusHandle, MouseButton, Pixels, Point,
+    ScrollHandle, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
+    prelude::*, px, size,
 };
 use serde::Serialize;
 use std::time::Duration;
@@ -528,15 +528,7 @@ impl Render for Surfaces {
                     .flex_col()
                     .gap_4()
                     .p_6()
-                    .child(
-                        div()
-                            .id("title")
-                            .flex_none()
-                            .role(Role::Heading)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_2xl()
-                            .child("Surfaces"),
-                    )
+                    .child(crate::heading("Surfaces").flex_none())
                     .child(div().flex_none().flex().gap_4().child(left).child(right))
                     .child(self.log.clone()),
             )

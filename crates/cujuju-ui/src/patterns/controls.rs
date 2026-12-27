@@ -41,13 +41,19 @@ pub(super) fn code(text: String, t: Theme) -> impl IntoElement {
         .child(text)
 }
 
+/// The state of a button that only acts.
+pub(super) const NO_STATE: Option<bool> = None;
+
+/// `pressed` is the state of a button that has one.
 pub(super) fn button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
-    active: bool,
+    pressed: impl Into<Option<bool>>,
     enabled: bool,
     t: Theme,
 ) -> Stateful<Div> {
+    let pressed = pressed.into();
+    let active = pressed == Some(true);
     let id = id.into();
     let label = label.into();
     div()
@@ -55,7 +61,7 @@ pub(super) fn button(
         .debug_selector(move || id.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
-        .aria_selected(active)
+        .when_some(pressed, |b, pressed| b.aria_toggled(pressed.into()))
         .min_w_0()
         .max_w_full()
         .rounded_md()
@@ -78,13 +84,13 @@ pub(super) fn button(
 }
 pub(super) fn action(
     label: impl Into<SharedString>,
-    active: bool,
+    pressed: impl Into<Option<bool>>,
     enabled: bool,
     cx: &mut Context<PatternWorkshop>,
     apply: impl Fn(&mut PatternWorkshop, &mut Window, &mut Context<PatternWorkshop>) + 'static,
 ) -> Stateful<Div> {
     let label = label.into();
-    button(label.clone(), label, active, enabled, theme(cx)).when(enabled, |b| {
+    button(label.clone(), label, pressed, enabled, theme(cx)).when(enabled, |b| {
         b.on_click(cx.listener(move |s, _, w, cx| {
             s.notice.clear();
             apply(s, w, cx);
@@ -94,11 +100,11 @@ pub(super) fn action(
 }
 pub(super) fn edit(
     label: impl Into<SharedString>,
-    active: bool,
+    pressed: impl Into<Option<bool>>,
     cx: &mut Context<PatternWorkshop>,
     apply: impl Fn(&mut PatternWorkshop) + 'static,
 ) -> Stateful<Div> {
-    action(label, active, true, cx, move |s, _, _| apply(s))
+    action(label, pressed, true, cx, move |s, _, _| apply(s))
 }
 
 pub(super) fn marked(

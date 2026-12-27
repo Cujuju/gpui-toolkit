@@ -49,7 +49,7 @@ impl PatternWorkshop {
                     } else {
                         "Should skip"
                     },
-                    false,
+                    NO_STATE,
                     cx,
                     move |s| s.session.edit_examples(|rows| rows[i].1 = !rows[i].1),
                 )
@@ -108,7 +108,7 @@ impl PatternWorkshop {
                             .child(label.to_owned()),
                     )
                     .child(
-                        edit("×", false, cx, move |s| {
+                        edit("×", NO_STATE, cx, move |s| {
                             s.editing = None;
                             s.fields.remove(EXAMPLE);
                             s.session.edit_examples(|rows| {
@@ -136,7 +136,7 @@ impl PatternWorkshop {
                     ),
             )
             .child(rows)
-            .child(row().child(edit("Add example", false, cx, |s| {
+            .child(row().child(edit("Add example", NO_STATE, cx, |s| {
                 let i = s.draft().examples().len();
                 s.session
                     .edit_examples(|rows| rows.push((String::new(), true)));

@@ -129,7 +129,7 @@ impl PatternWorkshop {
             .child(div().flex_1())
             .child(action(
                 "Undo",
-                false,
+                NO_STATE,
                 self.session.can_undo(),
                 cx,
                 |s, _, _| {
@@ -137,7 +137,7 @@ impl PatternWorkshop {
                     s.reset_fields()
                 },
             ))
-            .child(edit("Reset", false, cx, |s| {
+            .child(edit("Reset", NO_STATE, cx, |s| {
                 s.session.reset();
                 s.reset_fields()
             }))
@@ -211,11 +211,11 @@ impl PatternWorkshop {
                 }))
             })
             .child(div().flex_1())
-            .child(action("Cancel", false, true, cx, |_, _, cx| {
+            .child(action("Cancel", NO_STATE, true, cx, |_, _, cx| {
                 cx.emit(WorkshopEvent::Cancel)
             }))
             .child(
-                action("Use pattern", false, enabled, cx, |s, _, cx| s.apply(cx))
+                action("Use pattern", NO_STATE, enabled, cx, |s, _, cx| s.apply(cx))
                     .when(enabled, |b| b.bg(t.accent).text_color(t.bg)),
             )
     }
@@ -298,7 +298,7 @@ impl Render for PatternWorkshop {
                     .p_2()
                     .justify_between()
                     .child(title("Build a pattern"))
-                    .child(action("Close", false, true, cx, |_, _, cx| {
+                    .child(action("Close", NO_STATE, true, cx, |_, _, cx| {
                         cx.emit(WorkshopEvent::Cancel)
                     })),
             )
