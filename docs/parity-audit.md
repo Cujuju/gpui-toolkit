@@ -337,7 +337,7 @@ been observed on hardware.
 | Touch | No touch events found in the Windows, macOS or Linux backends. Tests use GPUI's own dispatch. Tracked in [#12](https://github.com/Cujuju/gpui-toolkit/issues/12). | Source |
 | Reduced motion | Apps can set `App::set_reduce_motion`, and components honor it. No backend was found that reads the OS preference. | Tests for the app setting, source for the OS |
 | Window blur | An app can ask for the desktop behind a window to be blurred on Windows, macOS and some Wayland compositors. GPUI does not report whether it happened. | Source |
-| Current page | AccessKit's Windows adapter reports it. The macOS one does not, and no use of it was found in the Linux one. | Windows and macOS runs, source for Linux |
+| Current page | AccessKit's Windows adapter reports it. The macOS and Linux ones do not. | Windows, macOS and Linux runs |
 | Mixed checkboxes | AccessKit's macOS adapter reports every state but off as checked, so a mixed box reads as checked. | macOS run, source |
 | Element blur | No API was found to blur content inside a window, so in-window panels need an opaque or tinted fallback. | Source |
 | X11 work area | GPUI returns the full display, so automatic notice placement cannot avoid panels and uses the bottom right. | Source |
@@ -346,27 +346,33 @@ been observed on hardware.
 ## Evidence matrix
 
 Results name the revision they ran on. The macOS runs used an M4 Max on macOS 26.6.2 with one 2×
-display, and synthetic input. The Windows 11 session was remote and locked, with a software display
+display, and synthetic input. The Linux runs used Debian 13 with software rendering, virtual X11 and
+Wayland displays, and synthetic input. The Windows 11 session was remote and locked, with a software display
 adapter. The Windows 10 machine was offline, so [#41](https://github.com/Cujuju/gpui-toolkit/issues/41) stays open.
 
 | Check | Windows 11 | Windows 10 | macOS | Linux |
 | --- | --- | --- | --- | --- |
-| Format, build, tests, Clippy | Passed at 4fc5726: 991 tests | Not run | Passed at 170f269: 1,000 tests, and six packaged checks | Pending |
-| Accessible names, roles and focus | A UI Automation client opened and read all ten pages at 4fc5726. Plain tooltip triggers have a description but no name | Not run | All ten pages reached by keyboard at 951be47, and opened by accessibility action at 170f269. Pressed and disabled states read correctly. Plain tooltip triggers have no name | Pending |
-| Spoken output, including tooltips ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) | Not run | Not run | Not run. Tooltip descriptions reach the accessibility tree, and a wrapped button keeps its own | Pending |
-| IME composition and candidate window | Needs a second input language | Not run | Needs a second input language | Pending |
-| Window blur over a patterned test window | Not visible over remote desktop | Not run | Passed at 951be47, and opaque with blur off | Pending |
-| Mixed scale and moving between displays | Needs a second display | Not run | Needs a second display | Pending |
-| 100,000-row scrolling, frame times | Remote display only | Not run | Debug build at 951be47: median 8.33 ms, p95 10.83 ms, maximum 66.66 ms between renders | Pending |
-| Two windows, Escape and focus isolation | Automated tests only | Not run | Passed at 951be47 | Pending |
-| Notice pause as the pointer leaves | Not run | Not run | Paused under the pointer and expired after it left. Exact timing not established | Pending |
-| Physical touch | No digitizer | Not run | Not applicable | Pending |
+| Format, build, tests, Clippy | Passed at 4fc5726: 991 tests | Not run | Passed at 170f269: 1,000 tests, and six packaged checks | Passed at 170f269: 1,003 tests |
+| Accessible names, roles and focus | A UI Automation client opened and read all ten pages at 4fc5726. Plain tooltip triggers have a description but no name | Not run | All ten pages reached by keyboard at 951be47, and opened by accessibility action at 170f269. Pressed and disabled states read correctly. Plain tooltip triggers have no name | Names, roles, page headings, tabs and dialogs read from the accessibility tree on X11 and Wayland, at 951be47 and 170f269. Tab reached the three plain tooltip triggers, which have a description but no name |
+| Spoken output, including tooltips ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) | Not run | Not run | Not run. Tooltip descriptions reach the accessibility tree, and a wrapped button keeps its own | Not run, no screen reader installed. The tooltip text is in the tree twice: the trigger's description and the visible panel |
+| IME composition and candidate window | Needs a second input language | Not run | Needs a second input language | Not run, no input method installed |
+| Window blur over a patterned test window | Not visible over remote desktop | Not run | Passed at 951be47, and opaque with blur off | Not available on the compositors used. The opaque fallback passed at 951be47 |
+| Mixed scale and moving between displays | Needs a second display | Not run | Needs a second display | Virtual Wayland outputs only, at 951be47: scales 1, 1.5 and 2, and a move between 1 and 2 |
+| 100,000-row scrolling, frame times | Remote display only | Not run | Debug build at 951be47: median 8.33 ms, p95 10.83 ms, maximum 66.66 ms between renders | No frame times. A 2,000-row log scrolled and followed new rows, on X11 at 951be47 and 170f269 and on Wayland at 951be47 |
+| Two windows, Escape and focus isolation | Automated tests only | Not run | Passed at 951be47 | Detaching two panels, closing one, redocking the other and quitting with one detached passed on X11 at 170f269 and on Wayland at 951be47 and 170f269. Escape isolation was checked on X11 only |
+| Notice pause as the pointer leaves | Not run | Not run | Paused under the pointer and expired after it left. Exact timing not established | Passed inline on X11 and Wayland, and in X11 popups, at 951be47 and 170f269. Wayland has no popups |
+| Physical touch | No digitizer | Not run | Not applicable | No digitizer |
 
 The macOS details are in the run reports for [951be47](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8106957521)
 and [170f269](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107432096),
 [the two-window check](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107033886) and
 [the wrapped-button check](https://github.com/Cujuju/gpui-toolkit/issues/58#issuecomment-8107016566).
 Frame times there are intervals between render callbacks, not GPU timings.
+
+The Linux details are in [the Debian report](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107467853) and
+[its X11 window correction](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107509538).
+Its Wayland check of two mouse buttons on a log ([#49](https://github.com/Cujuju/gpui-toolkit/issues/49))
+was inconclusive. The Glass window's keyboard access passed on X11 at 170f269 and was not run on Wayland.
 
 ## Running the checks
 
