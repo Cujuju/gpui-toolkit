@@ -281,14 +281,16 @@ this.
 These limits remain in the log:
 
 - **Two mouse buttons at once:** on Wayland, GPUI forgets that the left button is down once another
-  button is released, so the next move ends the mouse's hold. On Windows, GPUI stops following the
+  button is released, so the next move ends the mouse's hold.
+  [A Wayland run](https://github.com/Cujuju/gpui-toolkit/issues/49#issuecomment-8107660436) with a
+  virtual pointer reproduced this at 170f269. No physical mouse was used. On Windows, GPUI stops following the
   mouse outside the window at the same point. A left release outside is then missed, and the log
   stays held until the pointer returns or the window loses focus.
 - **Control on macOS:** GPUI reports a left release as a right one while Control is down, and hides
   that Control was down. If Control was pressed after the button, the log stays held until the
   mouse moves. [A macOS run](https://github.com/Cujuju/gpui-toolkit/issues/49#issuecomment-8093449444)
-  with synthetic AppKit events reproduced this, without a physical mouse. The two-button limits
-  come from reading the source. All are tracked in
+  with synthetic AppKit events reproduced this, without a physical mouse. The Windows
+  two-button limit comes from reading the source. All are tracked in
   [#49](https://github.com/Cujuju/gpui-toolkit/issues/49).
 - **Older Wayland compositors** do not report hidden windows. A scrolling log shown in two windows
   can then stall when one is hidden, until it is used again.
@@ -345,15 +347,15 @@ been observed on hardware.
 
 ## Evidence matrix
 
-Results name the revision they ran on. The macOS runs used an M4 Max on macOS 26.6.2 with one 2×
+Results name the revision they ran on. 9ca2ee0 has the same code as 9aeecd0. The macOS runs used an M4 Max on macOS 26.6.2 with one 2×
 display, and synthetic input. The Linux runs used Debian 13 with software rendering, virtual X11 and
 Wayland displays, and synthetic input. The Windows 11 session was remote and locked, with a software display
 adapter. The Windows 10 machine was offline, so [#41](https://github.com/Cujuju/gpui-toolkit/issues/41) stays open.
 
 | Check | Windows 11 | Windows 10 | macOS | Linux |
 | --- | --- | --- | --- | --- |
-| Format, build, tests, Clippy | Passed at 4fc5726: 991 tests | Not run | Passed at 170f269: 1,000 tests, and six packaged checks | Passed at 170f269: 1,003 tests |
-| Accessible names, roles and focus | A UI Automation client opened and read all ten pages at 4fc5726. Plain tooltip triggers have a description but no name | Not run | All ten pages reached by keyboard at 951be47, and opened by accessibility action at 170f269. Pressed and disabled states read correctly. Plain tooltip triggers have no name | Names, roles, page headings, tabs and dialogs read from the accessibility tree on X11 and Wayland, at 951be47 and 170f269. Tab reached the three plain tooltip triggers, which have a description but no name |
+| Format, build, tests, Clippy | Passed at 9aeecd0: 996 tests | Not run | Passed at 9ca2ee0: 1,005 tests, and six packaged checks | Passed at 170f269: 1,003 tests |
+| Accessible names, roles and focus | A UI Automation client opened and read all ten pages at 4fc5726, and the pattern workshop again at 9aeecd0. Plain tooltip triggers have a description but no name | Not run | All ten pages reached by keyboard at 951be47, and opened by accessibility action at 170f269. Pressed states and focus in new windows read correctly at 9ca2ee0, and disabled states at 170f269. Plain tooltip triggers have no name | Names, roles, page headings, tabs and dialogs read from the accessibility tree on X11 and Wayland, at 951be47 and 170f269. Tab reached the three plain tooltip triggers, which have a description but no name |
 | Spoken output, including tooltips ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) | Not run | Not run | Not run. Tooltip descriptions reach the accessibility tree, and a wrapped button keeps its own | Not run, no screen reader installed. The tooltip text is in the tree twice: the trigger's description and the visible panel |
 | IME composition and candidate window | Needs a second input language | Not run | Needs a second input language | Not run, no input method installed |
 | Window blur over a patterned test window | Not visible over remote desktop | Not run | Passed at 951be47, and opaque with blur off | Not available on the compositors used. The opaque fallback passed at 951be47 |
@@ -363,16 +365,17 @@ adapter. The Windows 10 machine was offline, so [#41](https://github.com/Cujuju/
 | Notice pause as the pointer leaves | Not run | Not run | Paused under the pointer and expired after it left. Exact timing not established | Passed inline on X11 and Wayland, and in X11 popups, at 951be47 and 170f269. Wayland has no popups |
 | Physical touch | No digitizer | Not run | Not applicable | No digitizer |
 
-The macOS details are in the run reports for [951be47](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8106957521)
-and [170f269](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107432096),
+The macOS details are in the run reports for [951be47](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8106957521),
+[170f269](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107432096) and
+[9ca2ee0](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107577309),
 [the two-window check](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107033886) and
 [the wrapped-button check](https://github.com/Cujuju/gpui-toolkit/issues/58#issuecomment-8107016566).
 Frame times there are intervals between render callbacks, not GPU timings.
 
 The Linux details are in [the Debian report](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107467853) and
 [its X11 window correction](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107509538).
-Its Wayland check of two mouse buttons on a log ([#49](https://github.com/Cujuju/gpui-toolkit/issues/49))
-was inconclusive. The Glass window's keyboard access passed on X11 at 170f269 and was not run on Wayland.
+A later run reproduced the Wayland two-button limit described above. The Glass window's
+keyboard access passed on X11 at 170f269 and was not run on Wayland.
 
 ## Running the checks
 
