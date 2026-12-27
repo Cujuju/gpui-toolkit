@@ -23,8 +23,8 @@ use gpui::{
 use keys::Keys;
 pub use keys::track_activation_keys;
 pub(crate) use keys::{
-    current_press, is_activation, is_bound, lose_sight_of_keys, marks_repeats, release_key,
-    watch_keys, watch_window,
+    current_press, is_activation, is_bound, is_new_activation, lose_sight_of_keys, marks_repeats,
+    release_key, watch_keys, watch_window,
 };
 use presence::{Released, Stage, end_gestures, release_focus};
 use return_focus::ReturnFocus;

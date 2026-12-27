@@ -1,0 +1,170 @@
+//! Holds of Enter and Space on a focused target.
+use super::hold_action::{STEP, hold, staged};
+use super::*;
+use crate::alert_dialog::{AlertDialog, AlertDialogOptions};
+use crate::controls::HoldAction;
+use cujuju_core::hold::{HoldConfig, HoldTrigger};
+use gpui::{KeyDownEvent, point};
+
+const KEYS: [&str; 2] = ["enter", "space"];
+
+fn key_down(cx: &mut VisualTestContext, key: &'static str, is_held: bool) {
+    cx.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse(key).unwrap(),
+        is_held,
+        prefer_character_input: false,
+    });
+    cx.run_until_parked();
+}
+
+fn key_up(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = Keystroke::parse(key).unwrap();
+    cx.simulate_event(KeyUpEvent { keystroke });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_held_key_completes_once_and_swallows_its_click(cx: &mut TestAppContext) {
+    for key in KEYS {
+        let (log, action, cx) = hold(cx, staged());
+        focus_next(cx);
+        key_down(cx, key, false);
+        frame(cx, STEP);
+        key_down(cx, key, true);
+        // A repeat does not start the hold again.
+        action.read_with(cx, |action, _| assert_eq!(action.progress(), 0.25));
+        frame(cx, STEP * 4);
+        assert_eq!(log.take(), ["stage", "complete"], "{key}");
+        key_down(cx, key, true);
+        frame(cx, STEP * 5);
+        key_up(cx, key);
+        assert!(log.take().is_empty(), "{key}");
+        press(cx, key);
+        assert_eq!(log.take(), ["cancel", "click"], "{key}");
+    }
+}
+
+#[gpui::test]
+fn only_the_held_key_ends_a_hold_early(cx: &mut TestAppContext) {
+    let (log, action, cx) = hold(cx, staged());
+    focus_next(cx);
+    key_down(cx, "enter", false);
+    frame(cx, STEP);
+    key_up(cx, "a");
+    action.read_with(cx, |action, _| assert!(action.is_holding()));
+    key_down(cx, "enter", false);
+    key_up(cx, "enter");
+    assert_eq!(log.take(), ["cancel", "click"]);
+    frame(cx, STEP * 5);
+    assert!(log.take().is_empty());
+}
+
+#[gpui::test]
+fn a_key_held_since_before_the_target_had_focus_does_nothing(cx: &mut TestAppContext) {
+    let (log, action, cx) = hold(cx, staged());
+    focus_next(cx);
+    key_down(cx, "enter", true);
+    key_down(cx, "ctrl-enter", false);
+    key_down(cx, "a", false);
+    action.read_with(cx, |action, _| assert!(!action.is_holding()));
+    frame(cx, STEP * 5);
+    assert!(log.take().is_empty());
+}
+
+#[gpui::test]
+fn losing_focus_or_the_window_ends_a_key_hold(cx: &mut TestAppContext) {
+    for deactivates in [false, true] {
+        let (log, _, cx) = hold(cx, staged());
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        focus_next(cx);
+        key_down(cx, "space", false);
+        frame(cx, STEP);
+        if deactivates {
+            cx.deactivate_window();
+        } else {
+            cx.update(|window, cx| window.blur(cx));
+        }
+        // Long enough to complete, had the hold gone on.
+        frame(cx, STEP * 5);
+        assert_eq!(log.take(), ["cancel"], "deactivates {deactivates}");
+    }
+}
+
+#[gpui::test]
+fn the_pointer_leaves_a_key_hold_alone(cx: &mut TestAppContext) {
+    let (log, _, cx) = hold(cx, staged());
+    let at = center(cx, "target");
+    let outside = at + point(px(200.), px(0.));
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    focus_next(cx);
+    key_down(cx, "enter", false);
+    frame(cx, STEP);
+    cx.simulate_mouse_move(outside, None, Modifiers::none());
+    cx.simulate_click(outside, Modifiers::none());
+    touch(cx, TouchPhase::Started, outside);
+    touch(cx, TouchPhase::Ended, outside);
+    assert!(log.take().is_empty());
+    frame(cx, STEP * 4);
+    assert_eq!(log.take(), ["stage", "complete"]);
+    // The mouse works again though the key is still down.
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_mouse_down(at, LEFT, Modifiers::none());
+    frame(cx, STEP * 5);
+    assert_eq!(log.take(), ["stage", "complete"]);
+}
+
+#[gpui::test]
+fn keys_do_not_hold_a_disabled_or_hover_target(cx: &mut TestAppContext) {
+    let hover = HoldConfig {
+        trigger: HoldTrigger::Hover,
+        ..staged()
+    };
+    for (config, enabled) in [(staged(), false), (hover, true)] {
+        let (log, action, cx) = hold(cx, config);
+        action.update(cx, |action, _| action.set_enabled(enabled));
+        focus_next(cx);
+        key_down(cx, "enter", false);
+        frame(cx, STEP * 5);
+        key_up(cx, "enter");
+        assert_eq!(log.take(), ["click"]);
+    }
+}
+
+#[gpui::test]
+fn a_dialog_ends_the_key_hold_that_opened_it(cx: &mut TestAppContext) {
+    let log = Log::<&'static str>::default();
+    let events = log.clone();
+    let window = cx.add_window(move |window, cx| {
+        let dialog = cx.new(|cx| AlertDialog::new(window, cx));
+        let opened = dialog.clone();
+        let cancel = events.clone();
+        let action = cx.new(|cx| {
+            HoldAction::new(staged(), window, cx, move |_, _| events.push("complete"))
+                .on_stage(move |_, window, cx| {
+                    let options = AlertDialogOptions::new("Continue?");
+                    opened.update(cx, |dialog, cx| dialog.open(options, window, cx));
+                })
+                .on_cancel(move |_, _| cancel.push("cancel"))
+        });
+        Harness {
+            state: (action, dialog),
+            render: |(action, dialog), _, _| {
+                let target = HoldAction::target(action, div().id("target").size(px(100.)));
+                div().child(target).child(dialog.clone()).into_any_element()
+            },
+        }
+    });
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.run_until_parked();
+    focus_next(cx);
+    key_down(cx, "enter", false);
+    // The stage and the completion fall in the same frame.
+    frame(cx, STEP * 5);
+    assert!(cx.debug_bounds("alert-dialog").is_some());
+    assert_eq!(log.take(), ["cancel"]);
+    key_down(cx, "enter", true);
+    frame(cx, STEP * 5);
+    assert!(cx.debug_bounds("alert-dialog").is_some());
+    assert!(log.take().is_empty());
+}

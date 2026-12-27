@@ -7,6 +7,7 @@ mod editable;
 mod focus;
 mod hidden;
 mod hold_action;
+mod hold_keys;
 mod number;
 mod options;
 mod pickers;

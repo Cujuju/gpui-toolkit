@@ -4,13 +4,13 @@ use super::{
     presence::{Presence, on_gesture_lost},
     support::{Action, On, TapWatch, TextDirection, repeat_tap},
 };
-use crate::layer::{modal_above, newest_order};
+use crate::layer::{is_new_activation, modal_above, newest_order, release_key, watch_keys};
 use cujuju_core::hold::{HoldConfig, HoldEvent, HoldId, HoldState, HoldTrigger, StrokePlacement};
 use gpui::{
-    App, Bounds, Context, Entity, EntityId, HitboxBehavior, Hsla, LineCap, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, Pixels,
-    StrokeOptions, Subscription, TouchDragEvent, TouchPhase, Window, WindowId, canvas, div, point,
-    prelude::*, px, size,
+    App, Bounds, Context, Entity, EntityId, FocusHandle, HitboxBehavior, Hsla, KeyDownEvent,
+    KeyUpEvent, LineCap, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    PathBuilder, PathStyle, Pixels, StrokeOptions, Subscription, TouchDragEvent, TouchPhase,
+    Window, WindowId, canvas, div, point, prelude::*, px, size,
 };
 use std::{
     f32::consts::{PI, TAU},
@@ -18,16 +18,18 @@ use std::{
 };
 
 /// How the hold in progress was started, so that its end is recognized.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 enum Press {
     #[default]
     None,
     Mouse,
     Touch,
+    /// The key, and what had focus. The release goes unseen once focus moves.
+    Key(String, Option<FocusHandle>),
 }
 
-/// A hold and what it does. Keep it in the owning view and place [`HoldAction::sensor`] inside a
-/// `relative()` target. Dropping it ends a hold without reporting a cancellation.
+/// A hold and what it does. Keep it in the owning view and wrap its button in
+/// [`HoldAction::target`]. Dropping it ends a hold without reporting a cancellation.
 pub struct HoldAction {
     state: HoldState,
     enabled: bool,
@@ -73,6 +75,7 @@ impl HoldAction {
         cx: &mut Context<Self>,
         on_complete: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
+        watch_keys(cx);
         Self {
             state: HoldState::new(config),
             enabled: true,
@@ -190,13 +193,18 @@ impl HoldAction {
         window.defer(cx, move |window, cx| Self::vanish(&hold, window, cx));
     }
 
-    /// Ends the hold if a dialog has opened since it started.
-    fn yields_to_dialog(hold: &Entity<Self>, window: &mut Window, cx: &mut App) -> bool {
-        let covered = modal_above(hold.read(cx).order, window, cx);
-        if covered {
+    /// Ends the hold if a dialog has opened, or focus has left a held key, since it started.
+    fn is_interrupted(hold: &Entity<Self>, window: &mut Window, cx: &mut App) -> bool {
+        let this = hold.read(cx);
+        let unfocused = match &this.press {
+            Press::Key(_, focus) => window.focused(cx) != *focus,
+            _ => false,
+        };
+        let interrupted = unfocused || modal_above(this.order, window, cx);
+        if interrupted {
             Self::lose(hold, window, cx);
         }
-        covered
+        interrupted
     }
 
     fn schedule(hold: &Entity<Self>, id: HoldId, window: &Window) {
@@ -210,7 +218,7 @@ impl HoldAction {
 
     fn frame(hold: &Entity<Self>, id: HoldId, window: &mut Window, cx: &mut App) {
         // A frame of an earlier hold may come from another window, whose dialogs do not matter.
-        if !hold.read(cx).state.is_current(id) || Self::yields_to_dialog(hold, window, cx) {
+        if !hold.read(cx).state.is_current(id) || Self::is_interrupted(hold, window, cx) {
             return;
         }
         let now = cx.background_executor().now();
@@ -236,8 +244,8 @@ impl HoldAction {
                     listener(window, cx);
                 }
             }
-            // A dialog that a callback opened ends the hold before anything else in this frame.
-            if Self::yields_to_dialog(hold, window, cx) {
+            // What a callback did can end the hold before anything else in this frame.
+            if Self::is_interrupted(hold, window, cx) {
                 return;
             }
         }
@@ -247,13 +255,42 @@ impl HoldAction {
     }
 
     /// True while the mouse must leave the hold alone.
-    fn follows_touch(&self) -> bool {
-        self.press == Press::Touch
+    fn ignores_mouse(&self) -> bool {
+        self.press == Press::Touch || self.follows_key()
     }
 
     /// True while a touch must leave the hold alone.
-    fn follows_mouse(&self) -> bool {
-        self.press == Press::Mouse && self.is_holding()
+    fn ignores_touch(&self) -> bool {
+        self.press == Press::Mouse && self.is_holding() || self.follows_key()
+    }
+
+    fn follows_key(&self) -> bool {
+        matches!(self.press, Press::Key(..)) && self.is_holding()
+    }
+
+    fn press_key(hold: &Entity<Self>, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+        let this = hold.read(cx);
+        if this.state.config.trigger != HoldTrigger::Press
+            || this.is_holding()
+            || this.press == Press::Touch
+            || !this.enabled
+            || !this.presence.is_shown()
+            || !is_new_activation(event, cx)
+        {
+            return;
+        }
+        let press = Press::Key(event.keystroke.key.clone(), window.focused(cx));
+        hold.update(cx, |hold, _| hold.press = press);
+        Self::start(hold, window, cx);
+    }
+
+    fn release_key(hold: &Entity<Self>, event: &KeyUpEvent, window: &mut Window, cx: &mut App) {
+        let released = &event.keystroke.key;
+        release_key(released, cx);
+        if matches!(&hold.read(cx).press, Press::Key(key, _) if key == released) {
+            hold.update(cx, |hold, _| hold.press = Press::None);
+            Self::cancel(hold, window, cx);
+        }
     }
 
     fn begin_press(hold: &Entity<Self>, press: Press, window: &mut Window, cx: &mut App) {
@@ -271,7 +308,24 @@ impl HoldAction {
         }
     }
 
-    /// An invisible layer that follows the pointer over its `relative()` parent.
+    /// Makes `element` a tab stop that a pointer, Enter or Space can hold. Set another tab index on
+    /// the result if needed. Keys hold only with [`HoldTrigger::Press`].
+    pub fn target<E>(hold: &Entity<Self>, element: E) -> E
+    where
+        E: InteractiveElement + ParentElement + Styled,
+    {
+        let (down, up) = (hold.clone(), hold.clone());
+        element
+            .relative()
+            .tab_index(0)
+            .on_key_down(move |event, window, cx| Self::press_key(&down, event, window, cx))
+            // Capture, so a hold is canceled before the release becomes a click.
+            .capture_key_up(move |event, window, cx| Self::release_key(&up, event, window, cx))
+            .child(Self::sensor(hold))
+    }
+
+    /// An invisible layer that follows only the pointer over its `relative()` parent. Prefer
+    /// [`Self::target`], which also works from the keyboard.
     pub fn sensor(hold: &Entity<Self>) -> impl IntoElement {
         Sensor(hold.clone())
     }
@@ -289,7 +343,7 @@ impl HoldAction {
                         if phase.bubble()
                             && event.button == MouseButton::Left
                             && trigger(&hold, cx) == HoldTrigger::Press
-                            && !hold.read(cx).follows_touch()
+                            && !hold.read(cx).ignores_mouse()
                             && !taps.is_tap()
                             && hitbox.is_hovered(window)
                         {
@@ -304,7 +358,7 @@ impl HoldAction {
                         if !phase.capture() || event.button != MouseButton::Left {
                             return;
                         }
-                        if hold.read(cx).follows_touch() || taps.is_tap() {
+                        if hold.read(cx).ignores_mouse() || taps.is_tap() {
                             return;
                         }
                         // `is_hovered` is false after a key press, wherever the mouse is.
@@ -335,7 +389,7 @@ impl HoldAction {
                 window.on_mouse_event({
                     let (hold, hover, hitbox) = (hold.clone(), hover.clone(), hitbox.clone());
                     move |event: &MouseMoveEvent, phase, window, cx| {
-                        if !phase.capture() || hold.read(cx).follows_touch() {
+                        if !phase.capture() || hold.read(cx).ignores_mouse() {
                             return;
                         }
                         let inside = hitbox.is_hovered(window);
@@ -360,7 +414,7 @@ impl HoldAction {
                                 // that would end a hold of the mouse.
                                 window.prevent_default();
                                 cx.stop_propagation();
-                                if !hold.read(cx).follows_mouse() {
+                                if !hold.read(cx).ignores_touch() {
                                     Self::begin_press(&hold, Press::Touch, window, cx);
                                 }
                             }
@@ -392,7 +446,7 @@ impl HoldAction {
                     }
                 });
                 window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
-                    if phase.capture() && !hold.read(cx).follows_touch() {
+                    if phase.capture() && !hold.read(cx).ignores_mouse() {
                         hover(false, window, cx);
                     }
                 });

@@ -2,7 +2,9 @@
 
 use super::{Layers, Record, modal_open, presence::end_gestures};
 use cujuju_core::overlay::{HeldKeys, KeyPress};
-use gpui::{App, AppContext, Context, Entity, KeystrokeEvent, Subscription, Window, WindowId};
+use gpui::{
+    App, AppContext, Context, Entity, KeyDownEvent, KeystrokeEvent, Subscription, Window, WindowId,
+};
 use std::collections::HashMap;
 
 /// What GPUI calls the one desktop platform that reports repeats as new presses.
@@ -56,6 +58,15 @@ const ACTIVATION: [&str; 2] = ["enter", "space"];
 
 pub(crate) fn is_activation(key: &str) -> bool {
     ACTIVATION.contains(&key)
+}
+
+/// Whether this event may start an action: an unmodified Enter or Space that is not a repeat.
+/// Call `watch_keys` first.
+pub(crate) fn is_new_activation(event: &KeyDownEvent, cx: &App) -> bool {
+    let stroke = &event.keystroke;
+    is_activation(&stroke.key)
+        && !stroke.modifiers.modified()
+        && !current_press(cx).is_repeat(marks_repeats(cx).then_some(event.is_held))
 }
 
 /// Follows Enter and Space from now on. Call once while the app starts, before it opens a window.
