@@ -156,6 +156,7 @@ impl TextInput {
                     let hint = window.text_system().shape_line(text, size, &[run], None);
                     (hint, align)
                 });
+                let mut foreground_caret = None;
                 for (i, line) in lines.iter().enumerate() {
                     let origin =
                         point(bounds.left() - scroll, bounds.top() + row_height * i as f32);
@@ -176,13 +177,18 @@ impl TextInput {
                                     .unwrap_or_else(|| palette.accent.opacity(SELECTION_OPACITY)),
                             )
                         };
-                        window.paint_quad(fill(
+                        let quad = fill(
                             Bounds::from_corners(
                                 point(x(a), origin.y),
                                 point(right, origin.y + row_height),
                             ),
                             color,
-                        ));
+                        );
+                        if selection.is_empty() && appearance.caret_on_top {
+                            foreground_caret = Some(quad);
+                        } else {
+                            window.paint_quad(quad);
+                        }
                     }
                     let _ =
                         line.shaped
@@ -191,6 +197,9 @@ impl TextInput {
                 if let Some((hint, align)) = hint {
                     let width = Some(bounds.size.width);
                     let _ = hint.paint(bounds.origin, row_height, align, width, window, cx);
+                }
+                if let Some(caret) = foreground_caret {
+                    window.paint_quad(caret);
                 }
                 input.update(cx, |s, _| {
                     s.bounds = Some(bounds);

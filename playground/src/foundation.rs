@@ -49,6 +49,7 @@ impl Foundation {
             .with_style(TextInputStyle {
                 row_height: px(18.),
                 caret_width: px(1.),
+                caret_on_top: true,
                 selection_color: Some(gpui::rgb(0x1674de)),
                 ..Default::default()
             })

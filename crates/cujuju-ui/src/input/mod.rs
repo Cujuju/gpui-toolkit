@@ -76,6 +76,8 @@ pub fn bind_input_keys(cx: &mut App) {
 /// Unset colors follow the window accent.
 #[derive(Clone, Copy, Debug)]
 pub struct TextInputStyle {
+    /// Paint the caret over glyphs and placeholder text. Selection stays behind text.
+    pub caret_on_top: bool,
     pub caret_width: Pixels,
     pub caret_color: Option<gpui::Rgba>,
     pub selection_color: Option<gpui::Rgba>,
@@ -85,6 +87,7 @@ pub struct TextInputStyle {
 impl Default for TextInputStyle {
     fn default() -> Self {
         Self {
+            caret_on_top: false,
             caret_width: gpui::px(1.5),
             caret_color: None,
             selection_color: None,
