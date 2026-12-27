@@ -301,7 +301,11 @@ impl Layer {
         let inside = focused.is_some_and(|focus| self.record.holds(&focus, window));
         self.record.holds_focus.set(inside);
         *self.record.last_focus.borrow_mut() = window.focused(cx).map(|focus| focus.downgrade());
-        self.record.drawn.set(true);
+        let appeared = !self.record.drawn.replace(true);
+        if appeared && self.record.kind == LayerKind::Panel {
+            // An older tooltip learns only now that this panel has superseded it.
+            window.defer(cx, |window, _| window.refresh());
+        }
         self.record.placement.suspended.set(false);
         // The owner of the target may itself be hidden.
         if records(window, cx)

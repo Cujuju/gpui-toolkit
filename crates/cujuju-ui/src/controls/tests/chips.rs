@@ -628,13 +628,16 @@ fn language_leaves_unsorted_and_active_orders_intact(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn chips_stay_under_the_pointer_as_clear_and_active_chips_appear(cx: &mut TestAppContext) {
-    let (_, cx) = chips(cx, &[], None, |flyout, state| {
+    let (view, cx) = chips(cx, &[], None, |flyout, state| {
         flyout.show_active(state.options.clone())
     });
     click(cx, "chip-trigger");
+    log(&view, cx);
     let before = cx.debug_bounds("chip-a").unwrap();
-    for state in ["included", "excluded", "neutral"] {
+    for (selected, clear) in [("+[a] -[]", true), ("+[] -[a]", true), ("+[] -[]", false)] {
         click(cx, "chip-a");
-        assert_eq!(cx.debug_bounds("chip-a"), Some(before), "{state}");
+        assert_eq!(log(&view, cx), [selected]);
+        assert_eq!(shows(cx, "chip-clear"), clear, "{selected}");
+        assert_eq!(cx.debug_bounds("chip-a"), Some(before), "{selected}");
     }
 }

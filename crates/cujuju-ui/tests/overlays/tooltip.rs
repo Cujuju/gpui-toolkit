@@ -460,22 +460,58 @@ fn a_popover_opened_later_hides_the_tooltip(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_popover_opened_from_a_tooltip_leaves_it_visible(cx: &mut TestAppContext) {
-    let (state, _, cx) = host(
+    for mounted_while_closed in [true, false] {
+        let mut cx = cx.new_app();
+        let (state, _, cx) = host(
+            &mut cx,
+            |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
+            move |state, _, _| {
+                let state = state.clone();
+                let quote = quote("quote").interactive().extra(move |_, cx| {
+                    let mounted = mounted_while_closed || state.read(cx).is_open();
+                    let inner = div().debug_selector(|| "inner".into()).size(px(50.));
+                    let popover = mounted.then(|| anchored_popover(&state, inner));
+                    let anchor = popover_anchor(&state, target());
+                    Some(div().child(anchor).children(popover).into_any_element())
+                });
+                div().child(place(100., 100., 100., 30.).child(quote))
+            },
+        );
+        cx.move_to(120., 110.);
+        cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
+        cx.run_until_parked();
+        cx.redraw();
+        assert!(cx.shows("inner"), "{mounted_while_closed}");
+        assert!(cx.shows(PANEL), "{mounted_while_closed}");
+    }
+}
+
+#[gpui::test]
+fn a_popover_hides_the_tooltip_only_once_it_appears(cx: &mut TestAppContext) {
+    let ((state, clipped), _, cx) = host(
         cx,
-        |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
-        |state, _, _| {
-            let state = state.clone();
-            let quote = quote("quote").interactive().extra(move |_, _| {
-                let popover = anchored_popover(&state, div().size(px(50.)));
-                let anchor = popover_anchor(&state, target());
-                Some(div().child(anchor).child(popover).into_any_element())
-            });
-            div().child(place(100., 100., 100., 30.).child(quote))
+        |window, cx| {
+            let state = cx.new(|cx| PopoverState::new(window, cx));
+            (state, Rc::new(std::cell::Cell::new(true)))
+        },
+        |(state, clipped), _, _| {
+            let top = if clipped.get() { 100. } else { 0. };
+            let anchor = place(0., top, 50., 30.).child(popover_anchor(state, target()));
+            div()
+                .child(place(500., 100., 50., 30.).overflow_hidden().child(anchor))
+                .child(anchored_popover(state, div().size(px(50.))))
+                .child(place(100., 100., 100., 30.).child(quote("quote")))
         },
     );
     cx.move_to(120., 110.);
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
     cx.run_until_parked();
+    cx.redraw();
     assert!(state.read_with(cx, |state, _| state.is_open()));
     assert!(cx.shows(PANEL));
+
+    clipped.set(false);
+    cx.redraw();
+    cx.run_until_parked();
+    assert!(!cx.shows(PANEL));
 }
