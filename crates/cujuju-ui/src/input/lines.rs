@@ -102,7 +102,9 @@ impl TextInput {
     }
     /// A single line fills the field, which a plain input takes from its host.
     pub(super) fn row_height(&self, bounds: Bounds<Pixels>) -> Pixels {
-        if self.rows > 1 {
+        if self.rows > 1 && self.plain {
+            self.style.row_height
+        } else if self.rows > 1 {
             px(FIELD_HEIGHT)
         } else {
             bounds.size.height

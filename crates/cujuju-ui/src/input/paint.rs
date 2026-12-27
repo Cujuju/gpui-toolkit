@@ -5,7 +5,6 @@ use gpui::{
     TextRun, UnderlineStyle, canvas, fill, point, prelude::*, px,
 };
 
-const CARET_WIDTH: f32 = 1.5;
 const SELECTION_OPACITY: f32 = 0.32;
 pub(super) const FIELD_HEIGHT: f32 = 22.;
 
@@ -13,6 +12,7 @@ impl TextInput {
     pub(super) fn field(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let input = cx.entity();
         let rows = self.rows;
+        let appearance = self.style;
         canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
@@ -47,7 +47,7 @@ impl TextInput {
                 let cursor = s.editor.cursor();
                 // A host can be shorter than the rows asked for.
                 let rows = if rows > 1 {
-                    let fitting = (bounds.size.height / px(FIELD_HEIGHT)) as usize;
+                    let fitting = (bounds.size.height / s.row_height(bounds)) as usize;
                     rows.min(fitting.max(1))
                 } else {
                     rows
@@ -117,7 +117,7 @@ impl TextInput {
                     .collect::<Vec<_>>();
                 let current = &lines[row - first];
                 let caret = current.shaped.x_for_index(cursor - current.start);
-                let width = (bounds.size.width - px(CARET_WIDTH)).max(px(0.));
+                let width = (bounds.size.width - appearance.caret_width).max(px(0.));
                 let room = width - current.shaped.width();
                 let scroll = if s.plain && s.rows == 1 && room > px(0.) {
                     // A negative scroll moves short text toward the host's alignment.
@@ -164,9 +164,17 @@ impl TextInput {
                     let b = (line.start + line.shaped.text.len()).min(selection.end);
                     if focus.is_focused(window) && !disabled && a <= b {
                         let (right, color) = if selection.is_empty() {
-                            (x(a) + px(CARET_WIDTH), palette.accent)
+                            (
+                                x(a) + appearance.caret_width,
+                                appearance.caret_color.unwrap_or(palette.accent),
+                            )
                         } else {
-                            (x(b), palette.accent.opacity(SELECTION_OPACITY))
+                            (
+                                x(b),
+                                appearance
+                                    .selection_color
+                                    .unwrap_or_else(|| palette.accent.opacity(SELECTION_OPACITY)),
+                            )
                         };
                         window.paint_quad(fill(
                             Bounds::from_corners(

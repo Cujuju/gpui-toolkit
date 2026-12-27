@@ -74,7 +74,28 @@ pub fn bind_input_keys(cx: &mut App) {
     ]);
 }
 
+/// Unset colors follow the window accent.
+#[derive(Clone, Copy, Debug)]
+pub struct TextInputStyle {
+    pub caret_width: Pixels,
+    pub caret_color: Option<gpui::Rgba>,
+    pub selection_color: Option<gpui::Rgba>,
+    /// Plain multiline fields only. Single lines fill their host.
+    pub row_height: Pixels,
+}
+impl Default for TextInputStyle {
+    fn default() -> Self {
+        Self {
+            caret_width: gpui::px(1.5),
+            caret_color: None,
+            selection_color: None,
+            row_height: gpui::px(paint::FIELD_HEIGHT),
+        }
+    }
+}
+
 pub struct TextInput {
+    style: TextInputStyle,
     focus: FocusHandle,
     editor: Editor,
     rows: usize,
@@ -99,6 +120,7 @@ impl TextInput {
             scroll: Pixels::default(),
             selecting: false,
             plain: false,
+            style: TextInputStyle::default(),
             disabled: false,
             placeholder: SharedString::default(),
             label: None,
@@ -109,6 +131,19 @@ impl TextInput {
     #[must_use]
     pub fn plain(mut self) -> Self {
         self.plain = true;
+        self
+    }
+
+    #[must_use]
+    pub fn with_style(mut self, mut style: TextInputStyle) -> Self {
+        let defaults = TextInputStyle::default();
+        if !f32::from(style.row_height).is_finite() || style.row_height <= gpui::px(0.) {
+            style.row_height = defaults.row_height;
+        }
+        if !f32::from(style.caret_width).is_finite() || style.caret_width <= gpui::px(0.) {
+            style.caret_width = defaults.caret_width;
+        }
+        self.style = style;
         self
     }
 
