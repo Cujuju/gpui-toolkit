@@ -376,17 +376,21 @@ fn close_button(on_close: OnClose, palette: GlassMenuPalette) -> impl IntoElemen
         .on_click(move |_, window, cx| on_close(window, cx))
 }
 
+pub(crate) fn plain_menu_surface(window: &Window, cx: &App) -> Div {
+    let host = theme(window, cx);
+    div()
+        .rounded(px(MENU_RADIUS))
+        .border_1()
+        .border_color(host.border)
+        .bg(host.surface)
+        .shadow(drop_shadows())
+        .text_color(host.text)
+}
+
 impl RenderOnce for GlassMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (surface, palette) = if self.plain {
-            let host = theme(window, cx);
-            let surface = div()
-                .rounded(px(MENU_RADIUS))
-                .border_1()
-                .border_color(host.border)
-                .bg(host.surface)
-                .shadow(drop_shadows())
-                .text_color(host.text);
+            let surface = plain_menu_surface(window, cx);
             (surface, host_palette(window, cx))
         } else {
             (

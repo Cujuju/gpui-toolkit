@@ -343,13 +343,21 @@ impl Controls {
                 });
             },
         )
+        .anchor_insets(gpui::Edges::all(px(1.)))
         .match_trigger_width()
-        .consume_outside_press()
+        .scroll_panel()
+        .occlude_backdrop()
+        .round_offset()
         .truncate_labels()
         .with_style(SelectStyle {
             disabled_opacity: Some(0.45),
             hide_focus_when_open: true,
             active_only: true,
+            row_hover: Some(
+                StyleRefinement::default()
+                    .bg(palette.border)
+                    .text_color(palette.text),
+            ),
             trigger: StyleRefinement::default()
                 .h(px(32.))
                 .rounded(px(8.))

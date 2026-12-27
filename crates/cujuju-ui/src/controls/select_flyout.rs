@@ -87,17 +87,25 @@ pub struct SelectStyle {
     pub panel: gpui::StyleRefinement,
     pub list: gpui::StyleRefinement,
     pub row: gpui::StyleRefinement,
+    /// When set, pointer hover leaves the keyboard-active row unchanged.
+    pub row_hover: Option<gpui::StyleRefinement>,
     pub active: gpui::StyleRefinement,
     pub selected: gpui::StyleRefinement,
 }
+
+type TriggerBuilder = Box<dyn FnOnce(SharedString, bool, bool) -> AnyElement>;
 
 #[derive(IntoElement)]
 pub struct SelectFlyout {
     on_open_change: Option<On<bool>>,
     match_trigger_width: bool,
+    anchor_insets: gpui::Edges<gpui::Pixels>,
     consume_outside_press: bool,
+    occlude_backdrop: bool,
+    round_offset: bool,
+    scroll_panel: bool,
     truncate_labels: bool,
-    trigger: Option<Box<dyn FnOnce(SharedString, bool) -> AnyElement>>,
+    trigger: Option<TriggerBuilder>,
     placement: Placement,
     style: Option<Rc<SelectStyle>>,
     id: ElementId,
@@ -126,7 +134,11 @@ pub fn select_flyout(
         trigger: None,
         on_open_change: None,
         match_trigger_width: false,
+        anchor_insets: Default::default(),
         consume_outside_press: false,
+        occlude_backdrop: false,
+        round_offset: false,
+        scroll_panel: false,
         truncate_labels: false,
         placement: Placement::BelowStart,
         style: None,
@@ -137,6 +149,20 @@ pub fn select_flyout(
 }
 
 impl SelectFlyout {
+    /// Scroll the panel and its padding together. List styles refine the same element after panel styles.
+    #[must_use]
+    pub fn scroll_panel(mut self) -> Self {
+        self.scroll_panel = true;
+        self
+    }
+
+    /// Measure placement and minimum width inside the trigger's border.
+    #[must_use]
+    pub fn anchor_insets(mut self, insets: gpui::Edges<gpui::Pixels>) -> Self {
+        self.anchor_insets = insets;
+        self
+    }
+
     /// Keep the list at least as wide as the trigger, within the window.
     pub fn match_trigger_width(mut self) -> Self {
         self.match_trigger_width = true;
@@ -147,6 +173,20 @@ impl SelectFlyout {
     pub fn consume_outside_press(mut self) -> Self {
         self.consume_outside_press = true;
         self
+    }
+
+    /// Round the placed panel to whole logical pixels, like GPUI's anchored element.
+    #[must_use]
+    pub fn round_offset(mut self) -> Self {
+        self.round_offset = true;
+        self
+    }
+
+    /// Block pointer hover behind the open menu and consume its dismissal press.
+    #[must_use]
+    pub fn occlude_backdrop(mut self) -> Self {
+        self.occlude_backdrop = true;
+        self.consume_outside_press()
     }
 
     /// Ellipsize labels inside constrained rows. Accessibility and search keep the full label.
@@ -166,11 +206,20 @@ impl SelectFlyout {
     /// Replace the face with non-interactive host content. Receives the shown label and open state.
     #[must_use]
     pub fn trigger<E: IntoElement>(
-        mut self,
+        self,
         build: impl FnOnce(SharedString, bool) -> E + 'static,
     ) -> Self {
-        self.trigger = Some(Box::new(move |text, open| {
-            build(text, open).into_any_element()
+        self.trigger_with_focus(move |text, open, _| build(text, open))
+    }
+
+    /// Build the face with the label, open state and keyboard focus visibility.
+    #[must_use]
+    pub fn trigger_with_focus<E: IntoElement>(
+        mut self,
+        build: impl FnOnce(SharedString, bool, bool) -> E + 'static,
+    ) -> Self {
+        self.trigger = Some(Box::new(move |text, open, focus_visible| {
+            build(text, open, focus_visible).into_any_element()
         }));
         self
     }
@@ -246,6 +295,11 @@ impl RenderOnce for SelectFlyout {
             on_open_change: self.on_open_change,
             match_trigger_width: self.match_trigger_width,
             consume_outside_press: self.consume_outside_press,
+            occlude_backdrop: self.occlude_backdrop,
+            round_offset: self.round_offset,
+            scroll_panel: self.scroll_panel,
+            anchor_insets: self.anchor_insets,
+            independent_hover: self.style.as_ref().is_some_and(|s| s.row_hover.is_some()),
             on_commit: Rc::new(move |index, window, cx| on_change(&values[index], window, cx)),
         };
         let options = self.options;
@@ -262,7 +316,7 @@ impl RenderOnce for SelectFlyout {
             |view, _, _| {
                 hide_focus = view.open && style.is_some_and(|s| s.hide_focus_when_open);
                 let face = if let Some(trigger) = self.trigger {
-                    div().child(trigger(text, view.open))
+                    div().child(trigger(text, view.open, view.focus_visible && !hide_focus))
                 } else {
                     row(rtl)
                         .items_center()
@@ -301,13 +355,20 @@ impl RenderOnce for SelectFlyout {
                     )
                     .into_any_element()
             },
-            |view, _, _| ComboList {
+            |view, window, cx| ComboList {
                 panel_style: self.style.as_ref().map(|s| Box::new(s.panel.clone())),
-                surface: div()
-                    .min_w(px(LIST_MIN_WIDTH))
-                    .max_h(px(LIST_MAX_HEIGHT))
-                    .py(px(LIST_PADDING))
-                    .host_style(self.style.as_ref().map(|s| &s.list)),
+                surface: if self.scroll_panel {
+                    crate::glass::plain_menu_surface(window, cx).text_sm()
+                } else {
+                    div()
+                }
+                .min_w(px(LIST_MIN_WIDTH))
+                .max_h(px(LIST_MAX_HEIGHT))
+                .py(px(LIST_PADDING))
+                .when(self.scroll_panel, |panel| {
+                    panel.host_style(self.style.as_ref().map(|s| &s.panel))
+                })
+                .host_style(self.style.as_ref().map(|s| &s.list)),
                 notice: None,
                 rows: options
                     .into_iter()
@@ -337,6 +398,16 @@ impl RenderOnce for SelectFlyout {
                                     .text_color(palette.accent)
                                     .host_style(self.style.as_ref().map(|s| &s.selected))
                             })
+                            .when_some(
+                                self.style
+                                    .as_ref()
+                                    .and_then(|s| s.row_hover.as_ref())
+                                    .filter(|_| state.enabled),
+                                |row, hover| {
+                                    let hover = hover.clone();
+                                    row.hover(move |s| s.host_style(Some(&hover)))
+                                },
+                            )
                             .when(!state.enabled, |row| {
                                 row.opacity(disabled_opacity).cursor_not_allowed()
                             })

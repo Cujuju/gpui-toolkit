@@ -1237,3 +1237,133 @@ fn select_tracks_anchor_resize_and_consumes_only_the_dismissal(cx: &mut TestAppC
     cx.simulate_click(outside, Modifiers::none());
     assert_eq!(log.take(), ["page"]);
 }
+
+#[gpui::test]
+fn select_backdrop_keeps_hover_and_keyboard_choices_separate(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, Log::<String>::default(), |log, _, _| {
+        let log = log.clone();
+        select_flyout(
+            "tools",
+            "Tools",
+            Some("pen".into()),
+            [
+                SelectOption::new("pen", "Pen"),
+                SelectOption::new("line", "Line"),
+            ],
+            move |v, _, _| log.push(v.to_string()),
+        )
+        .trigger(|_, _| {
+            div()
+                .w(px(240.))
+                .h(px(32.))
+                .debug_selector(|| "trigger".into())
+        })
+        .anchor_insets(gpui::Edges {
+            left: px(3.),
+            right: px(5.),
+            bottom: px(2.),
+            top: px(1.),
+        })
+        .match_trigger_width()
+        .occlude_backdrop()
+        .with_style(SelectStyle {
+            row_hover: Some(gpui::StyleRefinement::default().bg(gpui::rgb(0x353535))),
+            ..Default::default()
+        })
+        .into_any_element()
+    });
+    let log = view.read_with(cx, |v, _| v.state.clone());
+    click(cx, "trigger");
+    let anchor = cx.debug_bounds("trigger").unwrap();
+    let row = cx.debug_bounds("option-pen").unwrap();
+    // The surface has a one-pixel border, four pixels of list padding and a four-pixel gap.
+    assert_eq!(row.left(), anchor.left() + px(3. + 1.));
+    assert_eq!(row.top(), anchor.bottom() + px(4. - 2. + 1. + 4.));
+    assert_eq!(row.size.width, anchor.size.width - px(3. + 5. + 2.));
+    let line = center(cx, "option-line");
+    cx.simulate_mouse_move(line, None, Modifiers::none());
+    press(cx, "enter");
+    assert_eq!(log.take(), ["pen"]);
+    click(cx, "trigger");
+    click(cx, "option-line");
+    assert_eq!(log.take(), ["line"]);
+    click(cx, "trigger");
+    click(cx, "trigger");
+    assert!(!is_open(cx, "option-line"));
+}
+
+#[gpui::test]
+fn rounded_select_scrolls_with_panel_padding(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, (), |_, _, _| {
+        select_flyout(
+            "settings",
+            "Settings",
+            None,
+            (0..12).map(|i| SelectOption::new(i.to_string(), format!("Item {i}"))),
+            |_, _, _| {},
+        )
+        .trigger(|_, _| {
+            div()
+                .w(px(200.))
+                .h(px(32.))
+                .debug_selector(|| "settings".into())
+        })
+        .anchor_insets(gpui::Edges {
+            bottom: px(0.5),
+            ..Default::default()
+        })
+        .round_offset()
+        .scroll_panel()
+        .with_style(SelectStyle {
+            panel: gpui::StyleRefinement::default().max_h(px(100.)).p_0(),
+            list: gpui::StyleRefinement::default().py(px(8.)),
+            row: gpui::StyleRefinement::default().h(px(30.)).py_0(),
+            ..Default::default()
+        })
+        .into_any_element()
+    });
+    click(cx, "settings");
+    let top = cx.debug_bounds("settings").unwrap().bottom() + px(4.);
+    assert_eq!(cx.debug_bounds("option-0").unwrap().top(), top + px(9.));
+    press(cx, "end");
+    assert_eq!(
+        cx.debug_bounds("option-11").unwrap().bottom(),
+        top + px(100.)
+    );
+    press(cx, "enter");
+    assert!(!is_open(cx, "option-11"));
+}
+
+#[gpui::test]
+fn custom_trigger_reports_visible_focus_only_while_closed_when_requested(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, (), |_, _, _| {
+        select_flyout(
+            "size",
+            "Size",
+            None,
+            [SelectOption::new("s", "Small")],
+            |_, _, _| {},
+        )
+        .with_style(SelectStyle {
+            hide_focus_when_open: true,
+            ..Default::default()
+        })
+        .trigger_with_focus(|_, open, visible| {
+            div()
+                .debug_selector(move || format!("face-{open}-{visible}"))
+                .child("Size")
+        })
+        .into_any_element()
+    });
+    assert!(cx.debug_bounds("face-false-false").is_some());
+    focus_next(cx);
+    press(cx, "right");
+    assert!(cx.debug_bounds("face-false-true").is_some());
+    press(cx, "space");
+    assert!(cx.debug_bounds("face-true-false").is_some());
+    press(cx, "escape");
+    assert!(cx.debug_bounds("face-false-true").is_some());
+    click(cx, "face-false-true");
+    click(cx, "option-s");
+    assert!(cx.debug_bounds("face-false-false").is_some());
+}

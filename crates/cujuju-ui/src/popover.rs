@@ -11,8 +11,8 @@ use crate::{
     controls::presence::is_closing,
     hooks::floating_bounds,
     layer::{
-        Layer, LayerKind, Overlay, extent, floating, overlay_probe, position, rect, watch_escape,
-        watch_release,
+        Layer, LayerKind, Overlay, extent, floating, menu_position, overlay_probe, rect,
+        watch_escape, watch_release,
     },
 };
 pub use cujuju_core::overlay::Placement;
@@ -313,6 +313,9 @@ pub struct AnchoredPopover {
     content: AnyElement,
     placement: PopoverPlacement,
     match_anchor_width: bool,
+    insets: gpui::Edges<Pixels>,
+    occlude_backdrop: bool,
+    round_offset: bool,
     side_anchor: Option<Bounds<Pixels>>,
     parent: Option<Entity<PopoverState>>,
 
@@ -334,6 +337,9 @@ pub fn anchored_popover(
         content: content.into_any_element(),
         placement: PopoverPlacement::default(),
         match_anchor_width: false,
+        insets: Default::default(),
+        occlude_backdrop: false,
+        round_offset: false,
         side_anchor: None,
         parent: None,
 
@@ -345,7 +351,32 @@ pub fn anchored_popover(
     }
 }
 
+fn inset_anchor(bounds: Bounds<Pixels>, insets: gpui::Edges<Pixels>) -> Bounds<Pixels> {
+    let left = (bounds.left() + insets.left).min(bounds.right());
+    let top = (bounds.top() + insets.top).min(bounds.bottom());
+    Bounds::from_corners(
+        gpui::point(left, top),
+        gpui::point(
+            (bounds.right() - insets.right).max(left),
+            (bounds.bottom() - insets.bottom).max(top),
+        ),
+    )
+}
+
 impl AnchoredPopover {
+    pub(crate) fn round_offset(mut self, round: bool) -> Self {
+        self.round_offset = round;
+        self
+    }
+    pub(crate) fn anchor_insets(mut self, insets: gpui::Edges<Pixels>) -> Self {
+        self.insets = insets;
+        self
+    }
+    pub(crate) fn occlude_backdrop(mut self, occlude: bool) -> Self {
+        self.occlude_backdrop = occlude;
+        self
+    }
+
     /// Use the anchor as a minimum width, bounded by available window space.
     pub fn match_anchor_width(mut self) -> Self {
         self.match_anchor_width = true;
@@ -461,11 +492,12 @@ impl RenderOnce for AnchoredPopover {
 
         let margin = px(self.placement.margin) * 2.;
         let room = floating_bounds(window, cx).size;
+        let anchor_bounds = move |a: Anchor| inset_anchor(a.bounds, self.insets);
         let anchor_width = self
             .state
             .read(cx)
             .anchor
-            .map(|anchor| anchor.bounds.size.width);
+            .map(|anchor| anchor_bounds(anchor).size.width);
         let max_width = (room.width - margin).max(px(0.));
         let panel = div()
             .id(("popover", self.state.entity_id()))
@@ -489,8 +521,8 @@ impl RenderOnce for AnchoredPopover {
                 let anchor = this.anchor;
                 this.placed_for = anchor;
                 let shown = anchor.is_some_and(|anchor| anchor.visible.is_some());
-                let resized =
-                    self.match_anchor_width && anchor.map(|a| a.bounds.size.width) != anchor_width;
+                let resized = self.match_anchor_width
+                    && anchor.map(|a| anchor_bounds(a).size.width) != anchor_width;
                 if this.shown != shown || resized {
                     this.shown = shown;
                     // Observers may read `is_shown`, so tell them once drawing is done.
@@ -512,14 +544,26 @@ impl RenderOnce for AnchoredPopover {
                     }
                 }
                 let side = this.side_anchor.map(rect);
-                let origin = placement.place(rect(anchor.bounds), side, extent(measured), bounds);
-                Some(position(origin))
+                let origin =
+                    placement.place(rect(anchor_bounds(anchor)), side, extent(measured), bounds);
+                Some(menu_position(origin, self.round_offset))
             })
         })
+        .occlude_backdrop(self.occlude_backdrop)
         .on_outside_press({
             let state = self.state;
             move |event, window, cx| {
-                PopoverState::pressed_outside(&state, event.position, window, cx);
+                if self.occlude_backdrop {
+                    // The trigger sits behind the backdrop and cannot toggle the list itself.
+                    PopoverState::dismiss(
+                        &state,
+                        DismissReason::OutsidePress(event.position),
+                        window,
+                        cx,
+                    );
+                } else {
+                    PopoverState::pressed_outside(&state, event.position, window, cx);
+                }
             }
         })
         .into_any_element()
