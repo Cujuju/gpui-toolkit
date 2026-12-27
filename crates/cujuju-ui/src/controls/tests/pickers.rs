@@ -1333,3 +1333,37 @@ fn rounded_select_scrolls_with_panel_padding(cx: &mut TestAppContext) {
     press(cx, "enter");
     assert!(!is_open(cx, "option-11"));
 }
+
+#[gpui::test]
+fn custom_trigger_reports_visible_focus_only_while_closed_when_requested(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, (), |_, _, _| {
+        select_flyout(
+            "size",
+            "Size",
+            None,
+            [SelectOption::new("s", "Small")],
+            |_, _, _| {},
+        )
+        .with_style(SelectStyle {
+            hide_focus_when_open: true,
+            ..Default::default()
+        })
+        .trigger_with_focus(|_, open, visible| {
+            div()
+                .debug_selector(move || format!("face-{open}-{visible}"))
+                .child("Size")
+        })
+        .into_any_element()
+    });
+    assert!(cx.debug_bounds("face-false-false").is_some());
+    focus_next(cx);
+    press(cx, "right");
+    assert!(cx.debug_bounds("face-false-true").is_some());
+    press(cx, "space");
+    assert!(cx.debug_bounds("face-true-false").is_some());
+    press(cx, "escape");
+    assert!(cx.debug_bounds("face-false-true").is_some());
+    click(cx, "face-false-true");
+    click(cx, "option-s");
+    assert!(cx.debug_bounds("face-false-false").is_some());
+}

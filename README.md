@@ -63,6 +63,7 @@ Use `.anchor_insets(edges)` to exclude trigger borders from panel width and plac
 Use `.round_offset()` on selects and context menus to match GPUI anchored placement.
 With `.scroll_panel()`, the select scrolls its rows and padding together. List styles
 apply to the panel after panel styles.
+Use `.trigger_with_focus(...)` when a custom face needs to draw its own keyboard focus.
 Set `SelectStyle::row_hover` to style pointer hover independently of keyboard navigation.
 Selects and context menus can `.consume_outside_press()` to protect a canvas below.
 Use `.occlude_backdrop()` to also block hover behind a visible panel.

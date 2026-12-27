@@ -103,7 +103,7 @@ pub struct SelectFlyout {
     round_offset: bool,
     scroll_panel: bool,
     truncate_labels: bool,
-    trigger: Option<Box<dyn FnOnce(SharedString, bool) -> AnyElement>>,
+    trigger: Option<Box<dyn FnOnce(SharedString, bool, bool) -> AnyElement>>,
     placement: Placement,
     style: Option<Rc<SelectStyle>>,
     id: ElementId,
@@ -204,11 +204,20 @@ impl SelectFlyout {
     /// Replace the face with non-interactive host content. Receives the shown label and open state.
     #[must_use]
     pub fn trigger<E: IntoElement>(
-        mut self,
+        self,
         build: impl FnOnce(SharedString, bool) -> E + 'static,
     ) -> Self {
-        self.trigger = Some(Box::new(move |text, open| {
-            build(text, open).into_any_element()
+        self.trigger_with_focus(move |text, open, _| build(text, open))
+    }
+
+    /// Build the face with the label, open state and keyboard focus visibility.
+    #[must_use]
+    pub fn trigger_with_focus<E: IntoElement>(
+        mut self,
+        build: impl FnOnce(SharedString, bool, bool) -> E + 'static,
+    ) -> Self {
+        self.trigger = Some(Box::new(move |text, open, focus_visible| {
+            build(text, open, focus_visible).into_any_element()
         }));
         self
     }
@@ -305,7 +314,7 @@ impl RenderOnce for SelectFlyout {
             |view, _, _| {
                 hide_focus = view.open && style.is_some_and(|s| s.hide_focus_when_open);
                 let face = if let Some(trigger) = self.trigger {
-                    div().child(trigger(text, view.open))
+                    div().child(trigger(text, view.open, view.focus_visible && !hide_focus))
                 } else {
                     row(rtl)
                         .items_center()

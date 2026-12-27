@@ -150,6 +150,7 @@ pub(crate) struct ComboSpec {
 }
 
 pub(crate) struct ComboView {
+    pub focus_visible: bool,
     pub open: bool,
     pub active: Option<usize>,
 }
@@ -473,6 +474,9 @@ pub(crate) fn combobox(
         window.defer(cx, move |_, cx| controller.activate(active, true, cx));
     }
     let view = ComboView {
+        focus_visible: !spec.disabled
+            && focus.is_focused(window)
+            && window.last_input_was_keyboard(),
         open,
         active: active.filter(|_| open),
     };
