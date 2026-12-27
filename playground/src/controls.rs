@@ -345,7 +345,9 @@ impl Controls {
         )
         .anchor_insets(gpui::Edges::all(px(1.)))
         .match_trigger_width()
+        .scroll_panel()
         .occlude_backdrop()
+        .round_offset()
         .truncate_labels()
         .with_style(SelectStyle {
             disabled_opacity: Some(0.45),

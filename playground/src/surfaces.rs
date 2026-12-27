@@ -247,6 +247,7 @@ impl Surfaces {
             .into(),
         ])
         .occlude_backdrop()
+        .round_offset()
         .with_style(ContextMenuStyle {
             panel: StyleRefinement::default().p(px(4.)).rounded(px(12.)),
             row: StyleRefinement::default()

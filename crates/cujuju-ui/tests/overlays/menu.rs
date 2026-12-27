@@ -758,3 +758,11 @@ fn menu_backdrop_blocks_hover_only_while_drawn(cx: &mut TestAppContext) {
     cx.move_to(600., 400.);
     assert_eq!(taken(&log), ["move"]);
 }
+
+#[gpui::test]
+fn menu_rounds_after_placement_when_requested(cx: &mut TestAppContext) {
+    let (menu, _, cx) = page(cx);
+    let log = Log::default();
+    open_at(&menu, 100.25, 120.5, edit(&log).round_offset(), cx);
+    assert_eq!(cx.bounds("menu-level-0").origin, at(100., 121.));
+}

@@ -1291,3 +1291,45 @@ fn select_backdrop_keeps_hover_and_keyboard_choices_separate(cx: &mut TestAppCon
     click(cx, "trigger");
     assert!(!is_open(cx, "option-line"));
 }
+
+#[gpui::test]
+fn rounded_select_scrolls_with_panel_padding(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, (), |_, _, _| {
+        select_flyout(
+            "settings",
+            "Settings",
+            None,
+            (0..12).map(|i| SelectOption::new(i.to_string(), format!("Item {i}"))),
+            |_, _, _| {},
+        )
+        .trigger(|_, _| {
+            div()
+                .w(px(200.))
+                .h(px(32.))
+                .debug_selector(|| "settings".into())
+        })
+        .anchor_insets(gpui::Edges {
+            bottom: px(0.5),
+            ..Default::default()
+        })
+        .round_offset()
+        .scroll_panel()
+        .with_style(SelectStyle {
+            panel: gpui::StyleRefinement::default().max_h(px(100.)).p_0(),
+            list: gpui::StyleRefinement::default().py(px(8.)),
+            row: gpui::StyleRefinement::default().h(px(30.)).py_0(),
+            ..Default::default()
+        })
+        .into_any_element()
+    });
+    click(cx, "settings");
+    let top = cx.debug_bounds("settings").unwrap().bottom() + px(4.);
+    assert_eq!(cx.debug_bounds("option-0").unwrap().top(), top + px(9.));
+    press(cx, "end");
+    assert_eq!(
+        cx.debug_bounds("option-11").unwrap().bottom(),
+        top + px(100.)
+    );
+    press(cx, "enter");
+    assert!(!is_open(cx, "option-11"));
+}

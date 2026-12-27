@@ -60,6 +60,9 @@ to require a continuous pointer, Enter or Space press.
 
 Use `.match_trigger_width()` for a select panel at least as wide as its anchor.
 Use `.anchor_insets(edges)` to exclude trigger borders from panel width and placement.
+Use `.round_offset()` on selects and context menus to match GPUI anchored placement.
+With `.scroll_panel()`, the select scrolls its rows and padding together. List styles
+apply to the panel after panel styles.
 Set `SelectStyle::row_hover` to style pointer hover independently of keyboard navigation.
 Selects and context menus can `.consume_outside_press()` to protect a canvas below.
 Use `.occlude_backdrop()` to also block hover behind a visible panel.
