@@ -1182,3 +1182,54 @@ fn custom_face_keeps_select_interactions(cx: &mut TestAppContext) {
     press(cx, "escape");
     assert!(cx.debug_bounds("Small-false").is_some());
 }
+
+#[gpui::test]
+fn select_tracks_anchor_resize_and_consumes_only_the_dismissal(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, (220., Log::<&str>::default()), |(width, log), _, _| {
+        let outside = log.clone();
+        let events = log.clone();
+        div()
+            .size_full()
+            .on_mouse_down(MouseButton::Left, move |_, _, _| outside.push("page"))
+            .child(
+                select_flyout(
+                    "select",
+                    "Choose",
+                    None,
+                    [SelectOption::new("one", "One")],
+                    |_, _, _| {},
+                )
+                .trigger({
+                    let width = *width;
+                    move |_, _| {
+                        div()
+                            .w(px(width))
+                            .h(px(28.))
+                            .debug_selector(|| "open".into())
+                    }
+                })
+                .match_trigger_width()
+                .truncate_labels()
+                .consume_outside_press()
+                .on_open_change(move |open, _, _| events.push(if open { "open" } else { "close" })),
+            )
+            .into_any_element()
+    });
+    let log = view.read_with(cx, |view, _| view.state.1.clone());
+    click(cx, "open");
+    assert_eq!(log.take(), ["page", "open"]);
+    let width = |cx: &mut VisualTestContext| cx.debug_bounds("option-one").unwrap().size.width;
+    assert!(width(cx) >= px(218.));
+    view.update(cx, |view, cx| {
+        view.state.0 = 280.;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(width(cx) >= px(278.));
+    let outside = point(px(400.), px(300.));
+    cx.simulate_click(outside, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(log.take(), ["close"]);
+    cx.simulate_click(outside, Modifiers::none());
+    assert_eq!(log.take(), ["page"]);
+}

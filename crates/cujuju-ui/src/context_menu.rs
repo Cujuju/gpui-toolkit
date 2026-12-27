@@ -375,10 +375,17 @@ pub struct ContextMenuOptions {
     header: Option<RenderHeader>,
     min_width: Pixels,
     solid: bool,
+    consume_outside_press: bool,
     on_close: Option<Action>,
 }
 
 impl ContextMenuOptions {
+    /// Keep the press that closes the menu from activating the page beneath it.
+    pub fn consume_outside_press(mut self) -> Self {
+        self.consume_outside_press = true;
+        self
+    }
+
     #[must_use]
     pub fn with_style(mut self, style: ContextMenuStyle) -> Self {
         self.style = Some(Rc::new(style));
@@ -392,6 +399,7 @@ impl ContextMenuOptions {
             header: None,
             min_width: px(MIN_WIDTH),
             solid: false,
+            consume_outside_press: false,
             on_close: None,
         }
     }
@@ -1475,8 +1483,15 @@ impl ContextMenu {
             return level_panel.into_any_element();
         }
         level_panel
-            .on_outside_press(move |_, window, cx| {
-                pressed.update(cx, |menu, cx| menu.close(window, cx)).ok();
+            .on_outside_press(move |event, window, cx| {
+                pressed
+                    .update(cx, |menu, cx| {
+                        if menu.options.consume_outside_press {
+                            menu.layer.consume_press(event.position, window, cx);
+                        }
+                        menu.close(window, cx)
+                    })
+                    .ok();
             })
             .into_any_element()
     }

@@ -716,3 +716,23 @@ fn anchored_holds_require_a_full_press_on_the_same_row(cx: &mut TestAppContext) 
     keys::key_up("space", cx);
     assert_eq!(taken(&log), ["Clear"]);
 }
+
+#[gpui::test]
+fn menu_can_consume_the_press_that_dismisses_it(cx: &mut TestAppContext) {
+    let ((menu, log), _, cx) = host(
+        cx,
+        |window, cx| (cx.new(|cx| ContextMenu::new(window, cx)), Log::default()),
+        |(menu, log), _, _| {
+            let page = log.clone();
+            div()
+                .size_full()
+                .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| note(&page, "page"))
+                .child(menu.clone())
+        },
+    );
+    open_at(&menu, 100., 100., edit(&log).consume_outside_press(), cx);
+    cx.click_at(700., 500.);
+    assert_eq!(taken(&log), ["closed"]);
+    cx.click_at(700., 500.);
+    assert_eq!(taken(&log), ["page"]);
+}

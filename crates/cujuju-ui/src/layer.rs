@@ -572,6 +572,13 @@ impl Layer {
     pub fn is_uncovered(&self, position: Point<Pixels>, cx: &App) -> bool {
         self.top_rank_at(position, cx) <= Some(self.record.placement.rank())
     }
+    /// Hidden panels and panels behind the press target must not intercept page input.
+    pub fn consume_press(&self, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        if self.is_drawn() && self.is_uncovered(position, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
 }
 
 /// Surfaces on screen in this window, without hints.

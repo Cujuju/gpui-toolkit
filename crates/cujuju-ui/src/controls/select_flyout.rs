@@ -4,7 +4,8 @@ use super::{
     combobox::{ComboList, ComboRow, ComboSpec, combobox},
     seg_buttons::hint,
     support::{
-        CHEVRON_DOWN, DISABLED_OPACITY, HOVER_OPACITY, OnRef, TextDirection, focus_ring, icon, row,
+        CHEVRON_DOWN, DISABLED_OPACITY, HOVER_OPACITY, On, OnRef, TextDirection, focus_ring, icon,
+        row,
     },
 };
 use crate::HostStyle;
@@ -87,6 +88,10 @@ pub struct SelectStyle {
 
 #[derive(IntoElement)]
 pub struct SelectFlyout {
+    on_open_change: Option<On<bool>>,
+    match_trigger_width: bool,
+    consume_outside_press: bool,
+    truncate_labels: bool,
     trigger: Option<Box<dyn FnOnce(SharedString, bool) -> AnyElement>>,
     placement: Placement,
     style: Option<Rc<SelectStyle>>,
@@ -114,6 +119,10 @@ pub fn select_flyout(
         options: options.into_iter().collect(),
         placeholder: "Select…".into(),
         trigger: None,
+        on_open_change: None,
+        match_trigger_width: false,
+        consume_outside_press: false,
+        truncate_labels: false,
         placement: Placement::BelowStart,
         style: None,
         title: None,
@@ -123,6 +132,32 @@ pub fn select_flyout(
 }
 
 impl SelectFlyout {
+    /// Keep the list at least as wide as the trigger, within the window.
+    pub fn match_trigger_width(mut self) -> Self {
+        self.match_trigger_width = true;
+        self
+    }
+
+    /// Prevent a dismissing press from starting an action beneath the list.
+    pub fn consume_outside_press(mut self) -> Self {
+        self.consume_outside_press = true;
+        self
+    }
+
+    /// Ellipsize labels inside constrained rows. Accessibility and search keep the full label.
+    pub fn truncate_labels(mut self) -> Self {
+        self.truncate_labels = true;
+        self
+    }
+
+    pub fn on_open_change(
+        mut self,
+        listener: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_open_change = Some(Rc::new(listener));
+        self
+    }
+
     /// Replace the face with non-interactive host content. Receives the shown label and open state.
     #[must_use]
     pub fn trigger<E: IntoElement>(
@@ -203,7 +238,9 @@ impl RenderOnce for SelectFlyout {
             is_menu: true,
             placement: self.placement,
             controlled_open: None,
-            on_open_change: None,
+            on_open_change: self.on_open_change,
+            match_trigger_width: self.match_trigger_width,
+            consume_outside_press: self.consume_outside_press,
             on_commit: Rc::new(move |index, window, cx| on_change(&values[index], window, cx)),
         };
         let options = self.options;
@@ -292,7 +329,13 @@ impl RenderOnce for SelectFlyout {
                                 row.opacity(DISABLED_OPACITY).cursor_not_allowed()
                             })
                             .children(option.icon.map(|icon| icon()))
-                            .child(option.label)
+                            .map(|row| {
+                                if self.truncate_labels {
+                                    row.child(div().min_w_0().truncate().child(option.label))
+                                } else {
+                                    row.child(option.label)
+                                }
+                            })
                     })
                     .collect(),
             },
