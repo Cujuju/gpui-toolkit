@@ -176,13 +176,13 @@ fn modal_cycles_dismisses_and_restores_the_host_trigger(cx: &mut TestAppContext)
 fn width_dependent_scrollbar_layout_settles(cx: &mut TestAppContext) {
     let (view, cx) = open(
         cx,
-        (ScrollHandle::new(), std::cell::Cell::new(0)),
-        |(scroll, renders), _, _| {
+        (ScrollHandle::new(), std::cell::Cell::new(0), 190.),
+        |(scroll, renders, height), _, _| {
             renders.set(renders.get() + 1);
             VerticalScrollbar::new(scroll)
                 .wrap(
                     "aspect",
-                    div().w(px(200.)).h(px(190.)),
+                    div().w(px(200.)).h(px(*height)),
                     div()
                         .id("body")
                         .size_full()
@@ -200,4 +200,13 @@ fn width_dependent_scrollbar_layout_settles(cx: &mut TestAppContext) {
         frame(cx, Duration::ZERO);
     }
     assert_eq!(rendered, view.read_with(cx, |v, _| v.state.1.get()));
+    assert_eq!(cx.debug_bounds("viewport").unwrap().size.width, px(185.));
+    assert!(cx.debug_bounds("vertical-bar").is_none());
+    view.update(cx, |v, cx| {
+        v.state.2 = 220.;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    frame(cx, Duration::ZERO);
+    assert_eq!(cx.debug_bounds("viewport").unwrap().size.width, px(200.));
 }

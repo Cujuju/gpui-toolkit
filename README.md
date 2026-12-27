@@ -101,6 +101,17 @@ your view. Render dialogs and context menus as children of the root view.
 with `Theme::apply_to`. Detached dock panels follow their dock's window. Native notice windows use
 the app's theme unless `appearance.palette` is set.
 
+Use [`button` or `button_from`](crates/cujuju-ui/src/controls/button.rs) for a named target
+with host text or icons. Attach the callback before `into_div()` to respect the disabled state.
+Set each hover or focus style in one place. When tracking an explicit GPUI focus handle, set
+`tab_stop(true)` on the handle to include it in keyboard navigation.
+
+Mount [`modal`](crates/cujuju-ui/src/modal.rs) while the dialog is open. Keep the frame scope
+stable and track the last enabled tab stop on its final control. Remove the modal to restore
+focus. The [Shortcuts example](playground/src/surfaces.rs) combines a custom dialog with
+[`VerticalScrollbar::wrap`](crates/cujuju-ui/src/controls/scrollbar.rs). Reuse a scroll handle
+across renders and mount `drag_click_guard()` at the window root.
+
 Wrap a button in [`HoldAction::target`](crates/cujuju-ui/src/controls/hold_action.rs) so that the
 pointer, Enter and Space can hold it.
 

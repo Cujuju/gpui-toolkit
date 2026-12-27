@@ -64,7 +64,8 @@ impl VerticalScrollbar {
         self
     }
 
-    /// Width reserved by the last measured viewport.
+    /// Width of the visible bar for the last measured viewport. If only the narrower
+    /// layout fits, the wrapper retains a blank gutter to avoid oscillation.
     pub fn gutter(&self) -> Pixels {
         if self.scroll.max_offset().y > px(0.) {
             self.style.width.max(px(0.))
