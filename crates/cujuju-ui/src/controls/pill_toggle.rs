@@ -84,9 +84,9 @@ impl Motion {
 pub struct PillToggle {
     id: ElementId,
     base: Stateful<Div>,
-    label: SharedString,
+    action: Option<(SharedString, Action)>,
+    animate_track: bool,
     enabled: bool,
-    on_toggle: Action,
     appearance: ToggleAppearance,
     size: ToggleSize,
     custom_size: Option<(f32, f32)>,
@@ -110,13 +110,20 @@ pub fn pill_toggle(
     enabled: bool,
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> PillToggle {
+    let mut toggle = pill_indicator(id, enabled);
+    toggle.action = Some((label.into(), Rc::new(on_toggle)));
+    toggle
+}
+
+/// Presentation for a row that owns its role, focus and activation.
+pub fn pill_indicator(id: impl Into<ElementId>, enabled: bool) -> PillToggle {
     let id = id.into();
     PillToggle {
         base: div().id(id.clone()),
         id,
-        label: label.into(),
+        action: None,
+        animate_track: false,
         enabled,
-        on_toggle: Rc::new(on_toggle),
         appearance: ToggleAppearance::default(),
         size: ToggleSize::default(),
         custom_size: None,
@@ -158,6 +165,13 @@ impl PillToggle {
     #[must_use]
     pub fn dot_size(mut self, size: f32) -> Self {
         self.dot_size = Some(size);
+        self
+    }
+
+    /// Interpolate the track channels with the dot's eased position.
+    #[must_use]
+    pub fn animate_track(mut self) -> Self {
+        self.animate_track = true;
         self
     }
 
@@ -230,6 +244,17 @@ impl Styled for PillToggle {
 impl InteractiveElement for PillToggle {
     fn interactivity(&mut self) -> &mut Interactivity {
         self.base.interactivity()
+    }
+}
+
+fn track_color(off: Rgba, on: Rgba, position: f32) -> Rgba {
+    let t = position.clamp(0., 1.);
+    let channel = |a: f32, b: f32| a * (1. - t) + b * t;
+    Rgba {
+        r: channel(off.r, on.r),
+        g: channel(off.g, on.g),
+        b: channel(off.b, on.b),
+        a: channel(off.a, on.a),
     }
 }
 
@@ -338,26 +363,43 @@ impl RenderOnce for PillToggle {
                 .collect()
         };
 
-        let track = if self.enabled && !mixed { on } else { off };
+        let track = if self.animate_track {
+            track_color(off, on, position)
+        } else if self.enabled && !mixed {
+            on
+        } else {
+            off
+        };
         let ring = focus_ring(if eye { palette.text } else { off });
         let toggled = if mixed {
             Toggled::Mixed
         } else {
             self.enabled.into()
         };
-        let on_toggle = self.on_toggle;
-        self.base
+        let base = self
+            .base
             .group(GROUP)
             .relative()
             .flex_none()
             .w(px(width))
             .h(px(height))
+            .map(|toggle| {
+                if eye {
+                    toggle.rounded_sm()
+                } else {
+                    toggle.rounded_full().bg(track)
+                }
+            })
+            .children(content);
+        let Some((label, on_toggle)) = self.action else {
+            return base.into_any_element();
+        };
+        base
             // A switch is on or off; only a checkbox can be mixed.
             .role(if mixed { Role::CheckBox } else { Role::Switch })
-            .aria_label(self.label)
+            .aria_label(label)
             .aria_toggled(toggled)
             .report_disabled(self.disabled)
-            .map(|toggle| if eye { toggle.rounded_sm() } else { toggle.rounded_full().bg(track) })
             .map(|toggle| {
                 if self.disabled {
                     toggle.opacity(DISABLED_OPACITY).cursor_not_allowed()
@@ -370,7 +412,6 @@ impl RenderOnce for PillToggle {
                         .when(self.read_only, |toggle| toggle.opacity(READ_ONLY_OPACITY))
                 }
             })
-            .children(content)
             .on_click(move |event, window, cx| {
                 cx.stop_propagation();
                 let enter = matches!(event, ClickEvent::Keyboard(key) if key.button == KeyboardButton::Enter);
@@ -378,13 +419,29 @@ impl RenderOnce for PillToggle {
                     on_toggle(window, cx);
                 }
             })
-            .reveal_on_focus()
+            .reveal_on_focus().into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn animated_track_uses_the_dot_fraction_without_overshoot() {
+        let (off, on) = (rgb(0xff0000), rgb(0x0000ff));
+        assert_eq!(track_color(off, on, -0.1), off);
+        assert_eq!(track_color(off, on, 1.1), on);
+        assert_eq!(
+            track_color(off, on, 0.5),
+            Rgba {
+                r: 0.5,
+                g: 0.,
+                b: 0.5,
+                a: 1.
+            }
+        );
+    }
 
     #[test]
     fn the_dot_stays_inside_every_track() {

@@ -53,6 +53,7 @@ type RenderHeader = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 #[derive(Clone)]
 pub struct MenuItem {
     hold: Option<Duration>,
+    indicator: Option<Rc<dyn Fn(f32) -> AnyElement>>,
     label: SharedString,
     on_click: Action,
     danger: bool,
@@ -75,6 +76,7 @@ impl MenuItem {
             on_click: Rc::new(on_click),
             danger: false,
             hold: None,
+            indicator: None,
             disabled: false,
             disabled_reason: None,
             icon: None,
@@ -88,6 +90,12 @@ impl MenuItem {
     /// Require an uninterrupted pointer, Enter or Space press. Short clicks never activate.
     pub fn hold_to_confirm(mut self, duration: Duration) -> Self {
         self.hold = Some(duration);
+        self
+    }
+
+    /// Draw the progress of a hold-to-confirm item over its row.
+    pub fn hold_indicator<E: IntoElement>(mut self, build: impl Fn(f32) -> E + 'static) -> Self {
+        self.indicator = Some(Rc::new(move |progress| build(progress).into_any_element()));
         self
     }
 
@@ -1120,6 +1128,7 @@ impl ContextMenu {
                 let selector = label.clone();
                 let (action, keep) = (item.on_click.clone(), item.keep_open);
                 let item_danger = item.danger;
+                let indicator = item.indicator.clone();
                 let hold = self.item_hold(level, row, &item, window, cx);
                 let content = row_base(("item", row), palette, item.disabled, style.clone())
                     .debug_selector(move || format!("menu-{selector}"))
@@ -1154,7 +1163,14 @@ impl ContextMenu {
                                     return HoldAction::target(
                                         &hold,
                                         item.aria_description("Hold to confirm").child(
-                                            hold_indicator(progress, color).shape(HoldShape::Rect),
+                                            indicator.map_or_else(
+                                                || {
+                                                    hold_indicator(progress, color)
+                                                        .shape(HoldShape::Rect)
+                                                        .into_any_element()
+                                                },
+                                                |build| build(progress),
+                                            ),
                                         ),
                                     );
                                 }

@@ -76,6 +76,7 @@ pub struct SelectStyle {
     pub root: gpui::StyleRefinement,
     pub trigger: gpui::StyleRefinement,
     pub hover: gpui::StyleRefinement,
+    pub focus_visible: gpui::StyleRefinement,
     pub chevron: gpui::StyleRefinement,
     pub panel: gpui::StyleRefinement,
     pub list: gpui::StyleRefinement,
@@ -86,7 +87,7 @@ pub struct SelectStyle {
 
 #[derive(IntoElement)]
 pub struct SelectFlyout {
-    underlay: Option<AnyElement>,
+    trigger: Option<Box<dyn FnOnce(SharedString, bool) -> AnyElement>>,
     placement: Placement,
     style: Option<Rc<SelectStyle>>,
     id: ElementId,
@@ -112,7 +113,7 @@ pub fn select_flyout(
         value,
         options: options.into_iter().collect(),
         placeholder: "Select…".into(),
-        underlay: None,
+        trigger: None,
         placement: Placement::BelowStart,
         style: None,
         title: None,
@@ -122,10 +123,15 @@ pub fn select_flyout(
 }
 
 impl SelectFlyout {
-    /// An absolutely positioned decoration beneath the trigger contents.
+    /// Replace the face with non-interactive host content. Receives the shown label and open state.
     #[must_use]
-    pub fn trigger_underlay(mut self, decoration: impl IntoElement) -> Self {
-        self.underlay = Some(decoration.into_any_element());
+    pub fn trigger<E: IntoElement>(
+        mut self,
+        build: impl FnOnce(SharedString, bool) -> E + 'static,
+    ) -> Self {
+        self.trigger = Some(Box::new(move |text, open| {
+            build(text, open).into_any_element()
+        }));
         self
     }
 
@@ -206,6 +212,9 @@ impl RenderOnce for SelectFlyout {
             window,
             cx,
             |view, _, _| {
+                if let Some(trigger) = self.trigger {
+                    return trigger(text, view.open);
+                }
                 row(rtl)
                     .items_center()
                     .gap(px(ROW_GAP))
@@ -233,9 +242,6 @@ impl RenderOnce for SelectFlyout {
                         self.style.clone().filter(|_| !self.disabled),
                         |face, style| face.hover(move |hover| hover.host_style(Some(&style.hover))),
                     )
-                    .when_some(self.underlay, |face, underlay| {
-                        face.relative().child(underlay)
-                    })
                     .children(selected_icon.map(|icon| icon()))
                     .child(div().flex_1().min_w_0().truncate().child(text))
                     .child(
@@ -294,7 +300,11 @@ impl RenderOnce for SelectFlyout {
         .when_some(self.title, |root, title| {
             root.aria_description(title.clone()).tooltip(hint(title))
         })
-        .focus_visible(move |style| style.shadow(focus_ring(palette.border)))
+        .focus_visible(move |style| {
+            style
+                .shadow(focus_ring(palette.border))
+                .host_style(self.style.as_ref().map(|s| &s.focus_visible))
+        })
         .when(self.disabled, |root| {
             root.opacity(DISABLED_OPACITY).cursor_not_allowed()
         })

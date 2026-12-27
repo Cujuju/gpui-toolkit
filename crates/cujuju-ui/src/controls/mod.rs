@@ -21,6 +21,7 @@ mod tri_state_chip;
 
 pub use chip_flyout::*;
 pub use collapsible::*;
+pub use cujuju_core::hold::{HoldConfig, StrokePlacement};
 pub use date_picker::*;
 pub use editable_list_flyout::*;
 pub use editable_list_row::*;
