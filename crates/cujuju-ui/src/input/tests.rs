@@ -88,6 +88,8 @@ fn marked_text_round_trips_utf16_selection_bounds_and_one_undo(cx: &mut TestAppC
 #[gpui::test]
 fn opt_in_lines_keep_breaks_and_report_each_utf16_rectangle(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
+    #[cfg(target_os = "macos")]
+    cx.update(|cx| cx.bind_keys([KeyBinding::new("cmd-y", Redo, Some(INPUT_CONTEXT))]));
     let (field, cx) = cx.add_window_view(|w, cx| {
         let input = TextInput::multiline("🪐\r\nb", 2, cx);
         w.focus(&input.focus, cx);

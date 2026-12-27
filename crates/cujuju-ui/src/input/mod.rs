@@ -36,7 +36,8 @@ actions!(
     ]
 );
 
-const INPUT_CONTEXT: &str = "CujujuInput";
+/// Use with GPUI's KeyBinding to add host shortcuts for these fields.
+pub const INPUT_CONTEXT: &str = "CujujuInput";
 
 /// Register once in the host application's startup callback.
 pub fn bind_input_keys(cx: &mut App) {
@@ -69,7 +70,8 @@ pub fn bind_input_keys(cx: &mut App) {
         KeyBinding::new(primary("cmd-v", "ctrl-v"), Paste, context),
         KeyBinding::new(primary("cmd-z", "ctrl-z"), Undo, context),
         KeyBinding::new(primary("cmd-shift-z", "ctrl-shift-z"), Redo, context),
-        KeyBinding::new(primary("cmd-y", "ctrl-y"), Redo, context),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-y", Redo, context),
     ]);
 }
 
