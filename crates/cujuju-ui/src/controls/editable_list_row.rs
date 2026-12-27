@@ -5,8 +5,7 @@ use super::{
     presence::Presence,
     seg_buttons::hint,
     support::{
-        Action, CHECK, DISABLED_OPACITY, GRIP, On, PENCIL, TRASH, TextDirection, TextIcon,
-        focus_ring, row,
+        Action, DISABLED_OPACITY, GRIP, On, PENCIL, TRASH, TextDirection, TextIcon, focus_ring, row,
     },
 };
 use crate::{
@@ -35,9 +34,6 @@ const TRAILING_SCALE: f32 = 0.85;
 const ICON_SIZE: f32 = 12.;
 const ICON_PADDING: f32 = 4.;
 const GRIP_SIZE: f32 = 14.;
-const CHECKBOX_SIZE: f32 = 13.;
-const CHECKBOX_RADIUS: f32 = 3.;
-const CHECK_SIZE: f32 = 10.;
 const ACTIVE_TINT: f32 = 0.1;
 const HOVER_TINT: f32 = 0.05;
 const ICON_DISABLED_OPACITY: f32 = 0.4;
@@ -654,55 +650,6 @@ fn icon_button(
         .child(TextIcon(data, ICON_SIZE))
 }
 
-fn checkbox(
-    checkbox: &Checkbox,
-    focus: &FocusHandle,
-    name: &SharedString,
-    disabled: bool,
-    window: &Window,
-    cx: &App,
-) -> Stateful<Div> {
-    let palette = theme(window, cx);
-    let Checkbox {
-        checked, on_toggle, ..
-    } = checkbox.clone();
-    div()
-        .id("checkbox")
-        .debug_selector(|| "row-checkbox".into())
-        .role(Role::CheckBox)
-        .aria_label(format!("Toggle {name}"))
-        .aria_toggled(checked.into())
-        .report_disabled(disabled)
-        .flex_none()
-        .size(px(CHECKBOX_SIZE))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(CHECKBOX_RADIUS))
-        .border_1()
-        .border_color(if checked {
-            palette.accent
-        } else {
-            palette.muted
-        })
-        .when(checked, |mark| {
-            mark.bg(palette.accent)
-                .text_color(palette.bg)
-                .child(TextIcon(CHECK, CHECK_SIZE))
-        })
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .map(|mark| {
-            if disabled {
-                mark.opacity(DISABLED_OPACITY).cursor_not_allowed()
-            } else {
-                mark.track_focus(&focus.clone().tab_stop(true))
-                    .cursor_pointer()
-                    .focus_visible(move |style| style.shadow(focus_ring(palette.border)))
-                    .on_click(move |_, window, cx| on_toggle(!checked, window, cx))
-            }
-        })
-}
-
 fn rail(color: Rgba, rtl: bool) -> BoxShadow {
     let x = if rtl { -RAIL_WIDTH } else { RAIL_WIDTH };
     BoxShadow::new(px(x), px(0.), color.into()).inset()
@@ -944,7 +891,17 @@ impl RenderOnce for EditableListRow {
             .children(leading.map(|leading| div().flex().flex_none().items_center().child(leading)))
             .children((self.checkbox.as_ref()).map(|mark| {
                 let disabled = busy || mark.disabled;
-                checkbox(mark, &focus.checkbox, &self.name, disabled, window, cx)
+                let toggle = mark.on_toggle.clone();
+                super::checkbox(
+                    "checkbox",
+                    format!("Toggle {}", self.name),
+                    mark.checked,
+                    move |checked, w, cx| toggle(checked, w, cx),
+                )
+                .disabled(disabled)
+                .track_focus(&focus.checkbox)
+                .into_div(window, cx)
+                .debug_selector(|| "row-checkbox".into())
             }))
             .child(name)
             .children(pencil)

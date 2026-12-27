@@ -22,7 +22,7 @@ pub struct Button {
     target: Stateful<Div>,
     label: SharedString,
     style: Option<Box<ButtonStyle>>,
-    disabled: bool,
+    pub(super) disabled: bool,
     click: Option<OnRef<ClickEvent>>,
 }
 

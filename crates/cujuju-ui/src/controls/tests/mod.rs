@@ -12,6 +12,7 @@ mod host;
 mod number;
 mod options;
 mod pickers;
+mod preferences;
 mod simple;
 mod stacks;
 

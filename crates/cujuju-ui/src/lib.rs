@@ -18,6 +18,7 @@ mod popup_menu;
 pub mod slider;
 pub mod theme;
 pub mod tiling;
+pub mod title_bar;
 pub mod tooltip;
 pub mod virtual_log;
 pub use a11y::open_window;

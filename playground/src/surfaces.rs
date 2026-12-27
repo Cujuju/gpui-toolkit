@@ -842,6 +842,14 @@ impl Render for BlurWindow {
             .gap_4()
             .p_4()
             .pt(px(TITLEBAR_HEIGHT))
+            .child(
+                cujuju_ui::title_bar::drag_area()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(px(TITLEBAR_HEIGHT)),
+            )
             .text_sm()
             .child(status)
             .child(
