@@ -5,8 +5,8 @@ This audit compares the native toolkit with
 [PORT.md](../PORT.md) records what each phase delivered. This page records what the
 register's one-line summaries leave out, and what is still unproven.
 
-**Status: in progress.** All seven implementation phases are on main at 2632380, and every package
-has been compared. No parity claim is made until that code, with this branch, has been
+**Status: in progress.** All seven implementation phases are on main, and every package has been
+compared. No parity claim is made until that code, with this branch, has been
 checked on each platform.
 [#9](https://github.com/Cujuju/gpui-toolkit/issues/9) stays open until then.
 
@@ -116,8 +116,6 @@ One limit remains. Hover on a page element can stick beneath a dialog after a lo
   reach controls that a short window hides. In a 500-pixel-tall window, a test found that none of the
   Surfaces page's sample tooltips showed from the keyboard. The tooltip rows in that page's clipped list
   stay mouse-only until this is fixed. Tracked in [#67](https://github.com/Cujuju/gpui-toolkit/issues/67).
-- **Disabled controls:** on macOS, three disabled samples reported themselves as enabled. Tracked in
-  [#65](https://github.com/Cujuju/gpui-toolkit/issues/65).
 - **accordion-dock, reading direction:** breadcrumbs, headers, their buttons and indents follow the
   host's `TextDirection`, and Left and Right move the way they point. Rails and columns keep their
   side. The default breadcrumb arrow follows it, and a host's own
@@ -317,6 +315,9 @@ The review of the integrated code, and a UI Automation client on Windows 11, fou
 - **Five playground headings and three text fields had no accessible name.** A
   [playground test](../playground/src/main.rs) now checks names and button states on every page as it opens.
 - **The default breadcrumb arrow pointed backward in right-to-left layouts.**
+- **Disabled controls reported themselves as enabled.** macOS showed it on three samples. Fixed in
+  [#68](https://github.com/Cujuju/gpui-toolkit/pull/68), and here for pattern workshop buttons.
+- **The Glass window had no keyboard access.** Fixed in [#70](https://github.com/Cujuju/gpui-toolkit/pull/70).
 
 [Accessibility tests](../crates/cujuju-ui/tests/dock_accessibility.rs) read GPUI's tree, which
 omits the current-page mark. A UI Automation client on Windows 11 read `current=page` from the
@@ -347,8 +348,8 @@ adapter. The Windows 10 machine was offline, so [#41](https://github.com/Cujuju/
 
 | Check | Windows 11 | Windows 10 | macOS | Linux |
 | --- | --- | --- | --- | --- |
-| Format, build, tests, Clippy | @WIN@ | Not run | Passed at 951be47: 991 tests | Pending |
-| Accessible names, roles and focus | @UIA@ | Not run | All ten pages reached by keyboard at 951be47. The Glass window was not ([#66](https://github.com/Cujuju/gpui-toolkit/issues/66)) | Pending |
+| Format, build, tests, Clippy | Passed at 4fc5726: 991 tests | Not run | Passed at 951be47: 991 tests | Pending |
+| Accessible names, roles and focus | A UI Automation client opened and read all ten pages at 4fc5726. Plain tooltip triggers have a description but no name | Not run | All ten pages reached by keyboard at 951be47. A new window can omit which control has focus ([#69](https://github.com/Cujuju/gpui-toolkit/issues/69)) | Pending |
 | Spoken output, including tooltips ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) | Not run | Not run | Not run. Tooltip descriptions reach the accessibility tree, and a wrapped button keeps its own | Pending |
 | IME composition and candidate window | Needs a second input language | Not run | Needs a second input language | Pending |
 | Window blur over a patterned test window | Not visible over remote desktop | Not run | Passed at 951be47, and opaque with blur off | Pending |
