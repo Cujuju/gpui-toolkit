@@ -154,9 +154,14 @@ fn modal_cycles_dismisses_and_restores_the_host_trigger(cx: &mut TestAppContext)
     assert!(focused(cx, |p| &p.trigger));
     press(cx, "enter");
     frame(cx, Duration::ZERO);
-    view.update(cx, |view, cx| {
-        view.state.open = false;
-        cx.notify();
+    assert!(focused(cx, |p| &p.first), "before focus switch");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            window.focus(&view.state.last, cx);
+            assert!(view.state.last.is_focused(window));
+            view.state.open = false;
+            cx.notify();
+        });
     });
     cx.run_until_parked();
     assert!(

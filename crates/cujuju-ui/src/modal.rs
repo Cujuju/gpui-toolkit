@@ -153,7 +153,7 @@ impl Overlay for State {
         &self.layer
     }
     fn focus_scopes(&self) -> Vec<FocusHandle> {
-        vec![self.scope.clone()]
+        vec![self.scope.clone(), self.last.clone()]
     }
     fn escape(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let dismiss = this.read(cx).dismiss.clone();
