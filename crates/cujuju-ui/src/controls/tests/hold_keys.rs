@@ -272,3 +272,21 @@ fn key_cancels_a_hold_configured_to_outlive_outside_release(cx: &mut TestAppCont
     frame(cx, STEP);
     assert_eq!(log.take(), ["cancel"]);
 }
+
+#[gpui::test]
+fn outside_release_after_interruption_leaves_no_click_to_suppress(cx: &mut TestAppContext) {
+    let (_, action, cx) = super::hold_action::configured_hold(
+        cx,
+        HoldConfig::new(STEP),
+        HoldAction::cancel_pointer_on_keydown,
+    );
+    let at = center(cx, "target");
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    press(cx, "f6");
+    cx.simulate_mouse_up(
+        at + point(px(200.), px(0.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    assert!(!action.update(cx, |action, _| action.take_suppressed_click()));
+}
