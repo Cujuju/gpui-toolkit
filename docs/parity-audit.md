@@ -55,8 +55,10 @@ Three more sources were compared:
   missing. A `KvTooltip` stayed visible over a popover opened from code or the keyboard. It now hides,
   and [tooltip tests](../crates/cujuju-ui/tests/overlays/tooltip.rs) cover it.
 - **Demo pages:** the native playground groups upstream's pages. Some options have tests but no live
-  demo, including the dock's open limit and rail divider and the tooltip's delays. A few control
-  options have neither, tracked in [#73](https://github.com/Cujuju/gpui-toolkit/issues/73).
+  demo, including the dock's open limit and rail divider, the tooltip's delays, and the control
+  options tracked in [#73](https://github.com/Cujuju/gpui-toolkit/issues/73), which are now covered by
+  [control option tests](../crates/cujuju-ui/src/controls/tests/control_options.rs) and
+  [hold indicator angle tests](../crates/cujuju-ui/src/controls/hold_action.rs).
 - **Dock design notes:** the notes on state, order, sizing, resizing, leaves, breadcrumbs, panels,
   flyouts, motion, the rail and tear-off were read beside the native code and tests. No further gap
   was found. The notes on CSS rules, flyout rendering and upstream's own tests were not read.
