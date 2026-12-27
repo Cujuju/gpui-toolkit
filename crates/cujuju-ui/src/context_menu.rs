@@ -378,11 +378,35 @@ pub struct ContextMenuOptions {
     consume_outside_press: bool,
     occlude_backdrop: bool,
     cancel_pointer_on_keydown: bool,
+    cycle_tab: bool,
+    focus_first: bool,
+    scroll_panel: bool,
     round_offset: bool,
     on_close: Option<Action>,
 }
 
 impl ContextMenuOptions {
+    /// Move among enabled items with Tab and Shift-Tab, wrapping at the ends.
+    #[must_use]
+    pub fn cycle_tab(mut self) -> Self {
+        self.cycle_tab = true;
+        self
+    }
+
+    /// Focus the first enabled item when opening the root menu.
+    #[must_use]
+    pub fn focus_first(mut self) -> Self {
+        self.focus_first = true;
+        self
+    }
+
+    /// Scroll the padded panel directly on levels without a header or search field.
+    #[must_use]
+    pub fn scroll_panel(mut self) -> Self {
+        self.scroll_panel = true;
+        self
+    }
+
     /// Cancel pointer confirmations in every level when keyboard input resumes.
     #[must_use]
     pub fn cancel_pointer_on_keydown(mut self) -> Self {
@@ -426,6 +450,9 @@ impl ContextMenuOptions {
             consume_outside_press: false,
             occlude_backdrop: false,
             cancel_pointer_on_keydown: false,
+            cycle_tab: false,
+            focus_first: false,
+            scroll_panel: false,
             round_offset: false,
             on_close: None,
         }
@@ -567,6 +594,24 @@ impl ContextMenu {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::from(watch_escape(cx));
         subscriptions.push(watch_release(cx));
+        let weak = cx.weak_entity();
+        subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(arrow) = crate::layer::tab_arrow(&event.keystroke) else {
+                return;
+            };
+            if let Some(menu) = weak.upgrade() {
+                let current = menu.read(cx);
+                if current.options.cycle_tab
+                    && current.layer.is_in(window)
+                    && current.layer.owner().is_top()
+                    && current.focus.contains_focused(window, cx)
+                    && !window.default_prevented()
+                {
+                    window.prevent_default();
+                    menu.update(cx, |menu, cx| menu.navigate(arrow, window, cx));
+                }
+            }
+        }));
         let focus = cx.focus_handle();
         Self {
             layer: Layer::new(LayerKind::Panel, window, cx).with_scopes(&[&focus]),
@@ -600,6 +645,18 @@ impl ContextMenu {
         self.timer = None;
         self.layer.open(window, cx);
         self.layer.focus(&self.focus, window, cx);
+        if self.options.focus_first {
+            // Visibility predicates may read the view currently opening this menu.
+            let id = self.levels[0].id;
+            cx.defer_in(window, move |menu, window, cx| {
+                if let Some(root) = menu.levels.first().filter(|root| root.id == id)
+                    && menu.focus.is_focused(window)
+                    && let Some(stop) = root.enabled_stops(cx).first()
+                {
+                    menu.focus_stop(0, *stop, window, cx);
+                }
+            });
+        }
         cx.notify();
     }
 
@@ -854,6 +911,10 @@ impl ContextMenu {
         if event.keystroke.modifiers.modified() {
             return;
         }
+        self.navigate(event.keystroke.key.as_str(), window, cx);
+    }
+
+    fn navigate(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let index = self.focused_level(window, cx);
         let Some(level) = self.levels.get(index) else {
             return;
@@ -870,7 +931,7 @@ impl ContextMenu {
             .as_ref()
             .is_some_and(|input| input.focus_handle(cx).is_focused(window));
         let last = stops.len().checked_sub(1);
-        let next = match event.keystroke.key.as_str() {
+        let next = match key {
             "down" => current.map_or(Some(0), |at| Some((at + 1) % stops.len())),
             "up" => current.map_or(last, |at| at.checked_sub(1).or(last)),
             "home" if !searching => Some(0),
@@ -1424,6 +1485,7 @@ impl ContextMenu {
             .map(|header| header(window, cx));
 
         let list = glass_menu(("menu", index))
+            .scroll_panel(self.options.scroll_panel)
             .surface_style(
                 self.options
                     .style

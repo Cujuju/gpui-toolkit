@@ -53,6 +53,13 @@ impl WindowWatch {
     }
 }
 
+/// Map only Tab and Shift-Tab, leaving window-switching shortcuts alone.
+pub(crate) fn tab_arrow(stroke: &gpui::Keystroke) -> Option<&'static str> {
+    let mods = stroke.modifiers;
+    (stroke.key == "tab" && !mods.control && !mods.platform && !mods.alt && !mods.function)
+        .then_some(if mods.shift { "up" } else { "down" })
+}
+
 /// The keys that press a focused button.
 const ACTIVATION: [&str; 2] = ["enter", "space"];
 

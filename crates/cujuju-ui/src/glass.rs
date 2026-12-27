@@ -242,6 +242,7 @@ pub struct GlassMenu {
     header_divider: bool,
     plain: bool,
     overflow_visible: bool,
+    scroll_panel: bool,
     backdrop: GlassBackdrop,
     scroll: Option<ScrollHandle>,
     pinned: Option<AnyElement>,
@@ -259,6 +260,7 @@ pub fn glass_menu(id: impl Into<ElementId>) -> GlassMenu {
         header_divider: true,
         plain: false,
         overflow_visible: false,
+        scroll_panel: false,
         backdrop: GlassBackdrop::default(),
         scroll: None,
         pinned: None,
@@ -268,6 +270,11 @@ pub fn glass_menu(id: impl Into<ElementId>) -> GlassMenu {
 }
 
 impl GlassMenu {
+    pub(crate) fn scroll_panel(mut self, enabled: bool) -> Self {
+        self.scroll_panel = enabled;
+        self
+    }
+
     pub(crate) fn surface_style(mut self, style: Option<Box<gpui::StyleRefinement>>) -> Self {
         self.surface_style = style;
         self
@@ -424,6 +431,20 @@ impl RenderOnce for GlassMenu {
                         .children(self.on_close.map(|close| close_button(close, palette))),
                 )
         });
+        let surface = surface
+            .id(self.id)
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .text_sm()
+            .host_style(self.surface_style.as_deref());
+        // Search fields and headers stay pinned outside the row scroller.
+        if self.scroll_panel && !has_header && self.pinned.is_none() && self.footer.is_none() {
+            return surface
+                .overflow_y_scroll()
+                .when_some(self.scroll, |panel, scroll| panel.track_scroll(&scroll))
+                .children(self.children);
+        }
         let body = div()
             .id("body")
             .flex()
@@ -432,14 +453,7 @@ impl RenderOnce for GlassMenu {
             .overflow_y_scroll()
             .when_some(self.scroll, |body, scroll| body.track_scroll(&scroll))
             .children(self.children);
-
         surface
-            .id(self.id)
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .text_sm()
-            .host_style(self.surface_style.as_deref())
             .when(!self.overflow_visible, |menu| menu.overflow_hidden())
             .children(header)
             .children(self.pinned.map(|pinned| div().flex_none().child(pinned)))
