@@ -259,6 +259,7 @@ fn mixed_slider_previews_commit_once_or_cancel(cx: &mut TestAppContext) {
                     key.borrow_mut().push(Commit(value))
                 })
                 .mixed(true)
+                .exact_max()
                 .value_text("Mixed")
                 .disabled(disabled.get())
                 .with_style(SliderStyle {
@@ -283,6 +284,8 @@ fn mixed_slider_previews_commit_once_or_cancel(cx: &mut TestAppContext) {
     assert_eq!(events.take(), [Preview(0.), Preview(48.), Commit(96.25)]);
     cx.press("home");
     assert_eq!(events.take(), [Commit(0.)]);
+    cx.press("end");
+    assert_eq!(events.take(), [Commit(96.25)]);
     for reason in ["escape", "capture", "disabled"] {
         cx.simulate_mouse_down(at(155., 110.), left, Modifiers::none());
         match reason {
@@ -296,4 +299,25 @@ fn mixed_slider_previews_commit_once_or_cancel(cx: &mut TestAppContext) {
         cx.simulate_mouse_up(at(203., 110.), left, Modifiers::none());
         assert_eq!(events.take(), [Preview(48.), Cancel], "{reason}");
     }
+}
+
+#[gpui::test]
+fn default_slider_snaps_pointer_and_end_to_the_same_step(cx: &mut TestAppContext) {
+    let (events, _, cx) = host(
+        cx,
+        |_, _| Rc::new(RefCell::new(Vec::new())),
+        |events, _, _| {
+            let events = events.clone();
+            place(100., 100., 110., 32.).child(slider(
+                "width",
+                "Width",
+                0.,
+                0. ..=96.25,
+                move |v, _, _| events.borrow_mut().push(v),
+            ))
+        },
+    );
+    cx.click_at(205., 108.);
+    cx.press("end");
+    assert_eq!(events.take(), [96., 96.]);
 }

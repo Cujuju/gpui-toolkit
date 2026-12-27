@@ -74,6 +74,7 @@ pub struct Slider {
     style: SliderStyle,
     disabled: bool,
     mixed: bool,
+    exact_max: bool,
     on_drag: Option<OnDrag>,
     value_text: Option<SharedString>,
     id: ElementId,
@@ -99,6 +100,7 @@ pub fn slider(
         style: SliderStyle::default(),
         disabled: false,
         mixed: false,
+        exact_max: false,
         on_drag: None,
         value_text: None,
         label: label.into(),
@@ -142,6 +144,12 @@ impl Slider {
         self
     }
 
+    /// Make the upper limit reachable even when it falls between steps.
+    pub fn exact_max(mut self) -> Self {
+        self.exact_max = true;
+        self
+    }
+
     pub fn step(mut self, step: f32) -> Self {
         self.step = step;
         self
@@ -173,11 +181,21 @@ struct Change {
     step: f32,
     listener: OnChange,
     mixed: bool,
+    exact_max: bool,
 }
 
 impl Change {
+    fn snap(&self, value: f32) -> f32 {
+        let (min, max) = (*self.range.start(), *self.range.end());
+        if self.exact_max && value >= max {
+            max.max(min)
+        } else {
+            snap_to_step(value, min, max, self.step)
+        }
+    }
+
     fn to(&self, value: f32, window: &mut Window, cx: &mut App) {
-        let value = snap_to_step(value, *self.range.start(), *self.range.end(), self.step);
+        let value = self.snap(value);
         if self.mixed || value != self.value {
             (self.listener)(value, window, cx);
         }
@@ -188,11 +206,11 @@ impl Change {
         let travel = f32::from(bounds.size.width) - thumb;
         let fraction = (f32::from(x - bounds.left()) - thumb / 2.) / travel.max(1.);
         let (min, max) = (*self.range.start(), *self.range.end());
-        // A selection can extend the range by a fraction of a step.
-        if fraction >= 1. {
-            return max.max(min);
-        }
-        snap_to_step(min + fraction.max(0.) * (max - min), min, max, self.step)
+        self.snap(if fraction >= 1. {
+            max
+        } else {
+            min + fraction.max(0.) * (max - min)
+        })
     }
 }
 
@@ -217,6 +235,7 @@ impl RenderOnce for Slider {
             step: self.step,
             listener: self.on_change,
             mixed: self.mixed,
+            exact_max: self.exact_max,
         };
         let (value, step, vertical) = (self.value, self.step, self.vertical_keys);
         let nudge = |direction: f32| {
