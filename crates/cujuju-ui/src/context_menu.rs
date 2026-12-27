@@ -378,11 +378,35 @@ pub struct ContextMenuOptions {
     consume_outside_press: bool,
     occlude_backdrop: bool,
     cancel_pointer_on_keydown: bool,
+    cycle_tab: bool,
+    focus_first: bool,
+    scroll_panel: bool,
     round_offset: bool,
     on_close: Option<Action>,
 }
 
 impl ContextMenuOptions {
+    /// Move among enabled items with Tab and Shift-Tab, wrapping at the ends.
+    #[must_use]
+    pub fn cycle_tab(mut self) -> Self {
+        self.cycle_tab = true;
+        self
+    }
+
+    /// Focus the first enabled item on open. Only keyboard input shows a focus highlight.
+    #[must_use]
+    pub fn focus_first(mut self) -> Self {
+        self.focus_first = true;
+        self
+    }
+
+    /// Scroll the padded panel directly on levels without a header or search field.
+    #[must_use]
+    pub fn scroll_panel(mut self) -> Self {
+        self.scroll_panel = true;
+        self
+    }
+
     /// Cancel pointer confirmations in every level when keyboard input resumes.
     #[must_use]
     pub fn cancel_pointer_on_keydown(mut self) -> Self {
@@ -426,6 +450,9 @@ impl ContextMenuOptions {
             consume_outside_press: false,
             occlude_backdrop: false,
             cancel_pointer_on_keydown: false,
+            cycle_tab: false,
+            focus_first: false,
+            scroll_panel: false,
             round_offset: false,
             on_close: None,
         }
@@ -567,6 +594,25 @@ impl ContextMenu {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::from(watch_escape(cx));
         subscriptions.push(watch_release(cx));
+        let weak = cx.weak_entity();
+        subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(arrow) = crate::layer::tab_arrow(&event.keystroke) else {
+                return;
+            };
+            if let Some(menu) = weak.upgrade() {
+                let current = menu.read(cx);
+                if current.options.cycle_tab
+                    && current.layer.is_in(window)
+                    && current.layer.owner().is_top()
+                    && current.focus.contains_focused(window, cx)
+                    && !window.default_prevented()
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    menu.update(cx, |menu, cx| menu.navigate(arrow, window, cx));
+                }
+            }
+        }));
         let focus = cx.focus_handle();
         Self {
             layer: Layer::new(LayerKind::Panel, window, cx).with_scopes(&[&focus]),
@@ -600,6 +646,18 @@ impl ContextMenu {
         self.timer = None;
         self.layer.open(window, cx);
         self.layer.focus(&self.focus, window, cx);
+        if self.options.focus_first {
+            // Visibility predicates may read the view currently opening this menu.
+            let id = self.levels[0].id;
+            cx.defer_in(window, move |menu, window, cx| {
+                if let Some(root) = menu.levels.first().filter(|root| root.id == id)
+                    && menu.focus.is_focused(window)
+                    && let Some(stop) = root.enabled_stops(cx).first()
+                {
+                    menu.focus_stop(0, *stop, window, cx);
+                }
+            });
+        }
         cx.notify();
     }
 
@@ -854,6 +912,10 @@ impl ContextMenu {
         if event.keystroke.modifiers.modified() {
             return;
         }
+        self.navigate(event.keystroke.key.as_str(), window, cx);
+    }
+
+    fn navigate(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let index = self.focused_level(window, cx);
         let Some(level) = self.levels.get(index) else {
             return;
@@ -870,7 +932,7 @@ impl ContextMenu {
             .as_ref()
             .is_some_and(|input| input.focus_handle(cx).is_focused(window));
         let last = stops.len().checked_sub(1);
-        let next = match event.keystroke.key.as_str() {
+        let next = match key {
             "down" => current.map_or(Some(0), |at| Some((at + 1) % stops.len())),
             "up" => current.map_or(last, |at| at.checked_sub(1).or(last)),
             "home" if !searching => Some(0),
@@ -963,14 +1025,13 @@ impl Overlay for ContextMenu {
 
 /// Lets host content open a submenu from inside a custom row.
 pub struct CustomRow {
-    style: Option<Rc<ContextMenuStyle>>,
+    look: RowLook,
     menu: WeakEntity<ContextMenu>,
     level: usize,
     row: usize,
     submenu: Option<Submenu>,
     open: bool,
     focus: Option<FocusHandle>,
-    palette: GlassMenuPalette,
 }
 
 impl CustomRow {
@@ -986,18 +1047,28 @@ impl CustomRow {
             submenu,
             self.open,
             focus,
-            (self.palette, self.style.clone()),
+            self.look.clone(),
         )
         .child(content)
         .into_any_element()
     }
 }
 
+#[derive(Clone)]
+struct RowLook {
+    palette: GlassMenuPalette,
+    style: Option<Rc<ContextMenuStyle>>,
+    keyboard_focus_only: bool,
+}
+
 fn row_base(
     id: impl Into<ElementId>,
-    palette: GlassMenuPalette,
     disabled: bool,
-    style: Option<Rc<ContextMenuStyle>>,
+    RowLook {
+        palette,
+        style,
+        keyboard_focus_only,
+    }: RowLook,
 ) -> Stateful<gpui::Div> {
     div()
         .id(id)
@@ -1017,9 +1088,12 @@ fn row_base(
                     s.bg(palette.surface_raised)
                         .host_style(style.as_ref().map(|s| &s.hover))
                 };
-                row.cursor_pointer()
-                    .hover(highlight.clone())
-                    .focus(highlight)
+                let row = row.cursor_pointer().hover(highlight.clone());
+                if keyboard_focus_only {
+                    row.focus_visible(highlight)
+                } else {
+                    row.focus(highlight)
+                }
             }
         })
 }
@@ -1043,11 +1117,12 @@ fn submenu_trigger(
     submenu: &Submenu,
     open: bool,
     focus: &FocusHandle,
-    (palette, style): (GlassMenuPalette, Option<Rc<ContextMenuStyle>>),
+    look: RowLook,
 ) -> Stateful<gpui::Div> {
     let measured = menu.clone();
+    let palette = look.palette;
     let stop = (row, 0);
-    row_base(("submenu", row), palette, submenu.disabled, style)
+    row_base(("submenu", row), submenu.disabled, look)
         .role(Role::MenuItem)
         .aria_label(submenu.label.clone())
         .aria_expanded(open)
@@ -1149,6 +1224,11 @@ impl ContextMenu {
         let palette = self.palette(window, cx);
         let this = cx.entity();
         let style = self.options.style.clone();
+        let look = RowLook {
+            palette,
+            style: style.clone(),
+            keyboard_focus_only: self.options.focus_first,
+        };
         let entry = self.levels[level].entries[row].clone();
         let open = self.levels[level].hover.active() == Some(row);
         let id = self.levels[level].id;
@@ -1171,7 +1251,7 @@ impl ContextMenu {
                 let item_danger = item.danger;
                 let indicator = item.indicator.clone();
                 let hold = self.item_hold(level, row, &item, window, cx);
-                let content = row_base(("item", row), palette, item.disabled, style.clone())
+                let content = row_base(("item", row), item.disabled, look)
                     .debug_selector(move || format!("menu-{selector}"))
                     .role(if checked.is_some() {
                         Role::MenuItemCheckBox
@@ -1312,26 +1392,18 @@ impl ContextMenu {
                 };
                 let icon = submenu.icon.as_ref().and_then(|icon| icon(window, cx));
                 let selector = submenu.label.clone();
-                submenu_trigger(
-                    this.downgrade(),
-                    level,
-                    row,
-                    &submenu,
-                    open,
-                    &focus,
-                    (palette, style.clone()),
-                )
-                .debug_selector(move || format!("menu-{selector}"))
-                .children(icon.map(|icon| icon_slot(icon, style.as_deref())))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(submenu.label.clone()),
-                )
-                .child(div().flex_none().text_color(palette.text_muted).child("›"))
-                .into_any_element()
+                submenu_trigger(this.downgrade(), level, row, &submenu, open, &focus, look)
+                    .debug_selector(move || format!("menu-{selector}"))
+                    .children(icon.map(|icon| icon_slot(icon, style.as_deref())))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(submenu.label.clone()),
+                    )
+                    .child(div().flex_none().text_color(palette.text_muted).child("›"))
+                    .into_any_element()
             }
             MenuEntry::Buttons(buttons) => {
                 let buttons: Vec<_> = buttons
@@ -1342,7 +1414,7 @@ impl ContextMenu {
                         let icon = button.icon.as_ref().and_then(|icon| icon(window, cx));
                         let (this, action) = (this.clone(), button.on_click.clone());
                         let selector = button.label.clone();
-                        row_base(("button", index), palette, button.disabled, style.clone())
+                        row_base(("button", index), button.disabled, look.clone())
                             .debug_selector(move || format!("menu-{selector}"))
                             .role(Role::MenuItem)
                             .aria_label(button.label.clone())
@@ -1382,14 +1454,13 @@ impl ContextMenu {
                     .as_ref()
                     .and_then(|_| self.stop(level, (row, 0), cx));
                 let custom = CustomRow {
-                    style,
+                    look,
                     menu: this.downgrade(),
                     level,
                     row,
                     submenu,
                     open,
                     focus,
-                    palette,
                 };
                 div()
                     .id(("custom", row))
@@ -1424,6 +1495,7 @@ impl ContextMenu {
             .map(|header| header(window, cx));
 
         let list = glass_menu(("menu", index))
+            .scroll_panel(self.options.scroll_panel)
             .surface_style(
                 self.options
                     .style

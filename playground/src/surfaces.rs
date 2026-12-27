@@ -247,6 +247,9 @@ impl Surfaces {
             .into(),
         ])
         .cancel_pointer_on_keydown()
+        .cycle_tab()
+        .focus_first()
+        .scroll_panel()
         .occlude_backdrop()
         .round_offset()
         .with_style(ContextMenuStyle {

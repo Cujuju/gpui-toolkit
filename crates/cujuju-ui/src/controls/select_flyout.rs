@@ -97,6 +97,8 @@ type TriggerBuilder = Box<dyn FnOnce(SharedString, bool, bool) -> AnyElement>;
 
 #[derive(IntoElement)]
 pub struct SelectFlyout {
+    keys: super::combobox::ListKeys,
+    open: Option<bool>,
     on_open_change: Option<On<bool>>,
     match_trigger_width: bool,
     anchor_insets: gpui::Edges<gpui::Pixels>,
@@ -126,6 +128,8 @@ pub fn select_flyout(
     on_change: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
 ) -> SelectFlyout {
     SelectFlyout {
+        keys: Default::default(),
+        open: None,
         id: id.into(),
         label: label.into(),
         value,
@@ -149,6 +153,40 @@ pub fn select_flyout(
 }
 
 impl SelectFlyout {
+    /// Let the owner decide whether to open. The next render supplies the initial selection.
+    #[must_use]
+    pub fn controlled_open(mut self, open: bool) -> Self {
+        self.open = Some(open);
+        self
+    }
+
+    /// Cycle through enabled rows with Tab and Shift-Tab.
+    #[must_use]
+    pub fn cycle_tab(mut self) -> Self {
+        self.keys.cycle_tab = true;
+        self
+    }
+
+    /// Keep the active row when moving past either end.
+    #[must_use]
+    pub fn stop_at_ends(mut self) -> Self {
+        self.keys.stop_at_ends = true;
+        self
+    }
+
+    #[must_use]
+    pub fn without_typeahead(mut self) -> Self {
+        self.keys.without_typeahead = true;
+        self
+    }
+
+    /// Keep shortcuts and unhandled keys off the page while open. Escape still dismisses.
+    #[must_use]
+    pub fn consume_unhandled_keys(mut self) -> Self {
+        self.keys.consume_unhandled = true;
+        self
+    }
+
     /// Scroll the panel and its padding together. List styles refine the same element after panel styles.
     #[must_use]
     pub fn scroll_panel(mut self) -> Self {
@@ -291,7 +329,8 @@ impl RenderOnce for SelectFlyout {
             disabled: self.disabled,
             is_menu: true,
             placement: self.placement,
-            controlled_open: None,
+            keys: self.keys,
+            controlled_open: self.open,
             on_open_change: self.on_open_change,
             match_trigger_width: self.match_trigger_width,
             consume_outside_press: self.consume_outside_press,

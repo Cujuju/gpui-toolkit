@@ -392,6 +392,7 @@ impl RenderOnce for DatePicker {
         let items: Rc<[Expiration]> = self.items.into();
         let (committed, on_change) = (items.clone(), self.on_change);
         let spec = ComboSpec {
+            keys: Default::default(),
             match_trigger_width: false,
             consume_outside_press: false,
             occlude_backdrop: false,

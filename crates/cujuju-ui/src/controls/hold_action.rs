@@ -345,6 +345,10 @@ impl HoldAction {
     }
 
     fn end_press(hold: &Entity<Self>, inside: bool, window: &mut Window, cx: &mut App) {
+        if !inside && hold.read(cx).suppress_release {
+            // An outside release produces no click to suppress.
+            hold.update(cx, |hold, _| hold.suppress_release = false);
+        }
         if inside || hold.read(cx).state.config.cancel_on_release_outside {
             hold.update(cx, |hold, _| hold.press = Press::None);
             Self::cancel(hold, window, cx);

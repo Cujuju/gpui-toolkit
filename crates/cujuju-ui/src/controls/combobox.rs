@@ -61,7 +61,7 @@ impl Combo {
             }),
             cx.intercept_keystrokes(move |event, window, cx| {
                 if let Some(state) = this.upgrade() {
-                    Self::unfocused_key(state, event, window, cx);
+                    Self::intercept_key(state, event, window, cx);
                 }
             }),
         ];
@@ -82,8 +82,8 @@ impl Combo {
         }
     }
 
-    /// An owner can open the list while nothing has focus. The topmost one then takes the keys.
-    fn unfocused_key(
+    /// Handle owner-opened lists without focus and reserve host shortcuts before GPUI dispatches bindings.
+    fn intercept_key(
         state: Entity<Self>,
         event: &KeystrokeEvent,
         window: &mut Window,
@@ -91,20 +91,37 @@ impl Combo {
     ) {
         let combo = state.read(cx);
         let (popover, list) = (combo.popover.read(cx), combo.list.clone());
-        let takes = popover.is_open()
+        let takes = combo.presence.is_shown()
+            && popover.is_open()
             && popover.layer().is_in(window)
             && popover.layer().owner().is_top()
-            && !has_focus(window, cx)
             && !window.default_prevented();
         let Some(list) = list.filter(|_| takes) else {
             return;
         };
+        let stroke = &event.keystroke;
+        if stroke.key == "escape" && !stroke.modifiers.modified() {
+            return;
+        }
+        let focused = has_focus(window, cx);
+        if focused {
+            if !combo.focus.is_focused(window) && !popover.focus_handle(cx).is_focused(window) {
+                return;
+            }
+            let tab = list.keys.cycle_tab && crate::layer::tab_arrow(stroke).is_some();
+            // Activation needs the original KeyDownEvent so repeats cannot select an item.
+            let activation = crate::layer::is_activation(&stroke.key) && !shortcut(stroke);
+            if !tab && (!list.keys.consume_unhandled || activation) {
+                return;
+            }
+        }
+        let consume = list.keys.consume_unhandled;
         let event = KeyDownEvent {
             keystroke: event.keystroke.clone(),
             is_held: false,
             prefer_character_input: false,
         };
-        if (Controller { state, list }).key(&event, window, cx) {
+        if (Controller { state, list }).key(&event, window, cx) || consume {
             // Closing this list puts another on top, which must not take the same key.
             window.prevent_default();
             cx.stop_propagation();
@@ -122,8 +139,17 @@ pub(crate) struct ComboRow {
     pub selected: bool,
 }
 
+#[derive(Default, Clone, Copy)]
+pub(crate) struct ListKeys {
+    pub cycle_tab: bool,
+    pub stop_at_ends: bool,
+    pub without_typeahead: bool,
+    pub consume_unhandled: bool,
+}
+
 /// Everything about a combobox except how it looks.
 pub(crate) struct ComboSpec {
+    pub keys: ListKeys,
     pub id: ElementId,
     pub label: SharedString,
     pub value: SharedString,
@@ -157,6 +183,7 @@ pub(crate) struct ComboView {
 
 /// What the control was last given.
 struct List {
+    keys: ListKeys,
     selected: Option<SharedString>,
     rows: Rc<[ComboRow]>,
     is_menu: bool,
@@ -179,6 +206,11 @@ impl Deref for Controller {
     fn deref(&self) -> &List {
         &self.list
     }
+}
+
+fn shortcut(stroke: &gpui::Keystroke) -> bool {
+    let m = stroke.modifiers;
+    m.control || m.alt || m.platform || m.function
 }
 
 impl Controller {
@@ -277,9 +309,17 @@ impl Controller {
             "end" => ListMove::Last,
             _ => return false,
         };
-        let next = move_in_list(self.rows.len(), self.active(cx), movement, |index| {
+        let current = self.active(cx);
+        let next = move_in_list(self.rows.len(), current, movement, |index| {
             self.rows[index].enabled
         });
+        if self.keys.stop_at_ends
+            && let (Some(from), Some(to)) = (current, next)
+            && ((movement == ListMove::Next && to < from)
+                || (movement == ListMove::Previous && to > from))
+        {
+            return true;
+        }
         if next.is_some() {
             self.activate(next, true, cx);
         }
@@ -292,8 +332,7 @@ impl Controller {
             return false;
         }
         let keystroke = &event.keystroke;
-        let modifiers = keystroke.modifiers;
-        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+        if shortcut(keystroke) {
             return false;
         }
         let key = keystroke.key.as_str();
@@ -320,6 +359,11 @@ impl Controller {
             }
             return opens;
         }
+        if self.keys.cycle_tab
+            && let Some(arrow) = crate::layer::tab_arrow(keystroke)
+        {
+            return self.moves(arrow, cx);
+        }
         if self.moves(key, cx) {
             return true;
         }
@@ -330,7 +374,7 @@ impl Controller {
                 }
                 true
             }
-            _ if self.is_menu => {
+            _ if self.is_menu && !self.keys.without_typeahead => {
                 let Some(text) = keystroke
                     .key_char
                     .as_ref()
@@ -368,6 +412,7 @@ pub(crate) fn combobox(
     let key = ElementId::from((spec.id.clone(), "combo"));
     let state = window.use_keyed_state(key, cx, Combo::new);
     let list_state = Rc::new(List {
+        keys: spec.keys,
         selected: spec.selected,
         is_menu: spec.is_menu,
         can_open: !spec.disabled && (!spec.is_menu || spec.rows.iter().any(|row| row.enabled)),
@@ -411,6 +456,17 @@ pub(crate) fn combobox(
         combo.focus.clone(),
         combo.scroll.clone(),
     );
+    // A controlled select must draw and occlude in the frame that consumes the new value.
+    if spec.is_menu
+        && let Some(wanted) = spec.controlled_open
+    {
+        let wanted = wanted && controller.can_open;
+        if wanted != popover.read(cx).is_open() {
+            state.update(cx, |combo, _| combo.leaving = false);
+            controller.apply(wanted, window, cx);
+        }
+    }
+    let combo = state.read(cx);
     let (leaving, asked) = (combo.leaving, combo.asked_to_close);
     let shown = popover.read(cx).is_shown();
     let open = popover.read(cx).is_open();
@@ -419,7 +475,7 @@ pub(crate) fn combobox(
         state.update(cx, |combo, _| combo.seen = seen);
     }
 
-    // Rendering cannot change state, so corrections run right after it.
+    // Defer owner callbacks until the view is available again.
     let owner_wants = spec.controlled_open;
     let wanted = owner_wants.unwrap_or(open) && controller.can_open;
     let lost = seen && !shown;

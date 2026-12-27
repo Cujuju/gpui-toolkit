@@ -347,6 +347,7 @@ impl Controls {
         .anchor_insets(gpui::Edges::all(px(1.)))
         .match_trigger_width()
         .scroll_panel()
+        .cycle_tab()
         .occlude_backdrop()
         .round_offset()
         .truncate_labels()

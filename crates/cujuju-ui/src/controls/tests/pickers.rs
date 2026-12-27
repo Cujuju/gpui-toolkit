@@ -1266,6 +1266,7 @@ fn select_backdrop_keeps_hover_and_keyboard_choices_separate(cx: &mut TestAppCon
         })
         .match_trigger_width()
         .occlude_backdrop()
+        .cycle_tab()
         .with_style(SelectStyle {
             row_hover: Some(gpui::StyleRefinement::default().bg(gpui::rgb(0x353535))),
             ..Default::default()
@@ -1280,6 +1281,13 @@ fn select_backdrop_keeps_hover_and_keyboard_choices_separate(cx: &mut TestAppCon
     assert_eq!(row.left(), anchor.left() + px(3. + 1.));
     assert_eq!(row.top(), anchor.bottom() + px(4. - 2. + 1. + 4.));
     assert_eq!(row.size.width, anchor.size.width - px(3. + 5. + 2.));
+    press(cx, "shift-tab");
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    press(cx, "enter");
+    assert_eq!(log.take(), ["line"]);
+    click(cx, "trigger");
+    press(cx, "tab");
+    press(cx, "tab");
     let line = center(cx, "option-line");
     cx.simulate_mouse_move(line, None, Modifiers::none());
     press(cx, "enter");
@@ -1366,4 +1374,83 @@ fn custom_trigger_reports_visible_focus_only_while_closed_when_requested(cx: &mu
     click(cx, "face-false-true");
     click(cx, "option-s");
     assert!(cx.debug_bounds("face-false-false").is_some());
+}
+
+#[gpui::test]
+fn menu_keys_controlled_select_uses_the_committed_value(cx: &mut TestAppContext) {
+    let picked = Log::default();
+    let log = picked.clone();
+    let (view, cx) = open(cx, (false, log), |(shown, log), _, cx| {
+        let owner = cx.weak_entity();
+        let page = log.clone();
+        let log = log.clone();
+        div()
+            .on_key_down(move |event, _, _| page.push(event.keystroke.key.clone()))
+            .child(
+                select_flyout(
+                    "objects",
+                    "Objects",
+                    Some(if *shown { "two" } else { "one" }.into()),
+                    [
+                        SelectOption::new("one", "One"),
+                        SelectOption::new("two", "Two"),
+                        SelectOption::new("off", "Off").disabled(true),
+                    ],
+                    move |value, _, _| log.push(value.to_string()),
+                )
+                .controlled_open(*shown)
+                .stop_at_ends()
+                .without_typeahead()
+                .consume_unhandled_keys()
+                .on_open_change(move |open, _, cx| {
+                    owner
+                        .update(cx, |view, cx| {
+                            view.state.0 = open;
+                            cx.notify();
+                        })
+                        .unwrap()
+                }),
+            )
+            .child(seg_button("after", "After"))
+            .into_any_element()
+    });
+    focus_next(cx);
+    press(cx, "enter");
+    for key in ["shift-enter", "shift-space"] {
+        let keystroke = Keystroke::parse(key).unwrap();
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(KeyUpEvent { keystroke });
+        cx.run_until_parked();
+        assert!(is_open(cx, "option-two"), "{key}");
+    }
+    click(cx, "option-off");
+    for key in [
+        "down",
+        "tab",
+        "o",
+        "delete",
+        "backspace",
+        "ctrl-z",
+        "ctrl-enter",
+    ] {
+        press(cx, key);
+        assert!(is_open(cx, "option-two"), "{key}");
+    }
+    press(cx, "enter");
+    assert_eq!(picked.take(), ["two"]);
+    press(cx, "enter");
+    press(cx, "escape");
+    assert!(!is_open(cx, "option-two"));
+    press(cx, "enter");
+    assert!(is_open(cx, "option-two"));
+    view.update(cx, |view, cx| {
+        view.state.0 = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!is_open(cx, "option-two"));
 }
