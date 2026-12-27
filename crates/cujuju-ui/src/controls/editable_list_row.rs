@@ -10,6 +10,7 @@ use super::{
     },
 };
 use crate::{
+    a11y::A11yDisabledExt,
     alert_dialog::{self, AlertDialog, AlertDialogOptions},
     layer::{last_shown, overlay_probe},
     theme::theme,
@@ -633,6 +634,7 @@ fn icon_button(
         .debug_selector(move || id.into())
         .role(Role::Button)
         .aria_label(label)
+        .aria_disabled(disabled)
         .tooltip(hint(title.into()))
         .flex_none()
         .p(px(ICON_PADDING))
@@ -669,6 +671,7 @@ fn checkbox(
         .role(Role::CheckBox)
         .aria_label(format!("Toggle {name}"))
         .aria_toggled(checked.into())
+        .aria_disabled(disabled)
         .flex_none()
         .size(px(CHECKBOX_SIZE))
         .flex()
@@ -808,6 +811,7 @@ impl RenderOnce for EditableListRow {
                     .debug_selector(|| "row-label".into())
                     .role(Role::Button)
                     .aria_label(self.name.clone())
+                    .aria_disabled(press.is_none())
                     .track_focus(&edit.read(cx).home().clone().tab_stop(true))
                     .items_center()
                     .justify_between()

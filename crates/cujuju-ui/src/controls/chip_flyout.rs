@@ -10,6 +10,7 @@ use super::{
     tri_state_chip::{ChipIndicator, TriStateChip, tri_state_chip},
 };
 use crate::{
+    a11y::A11yDisabledExt,
     glass::glass_menu,
     input::TextInput,
     popover::{Placement, PopoverState, anchored_popover, popover_anchor},
@@ -550,6 +551,7 @@ impl ChipFlyout {
             .role(Role::Button)
             .aria_label(name)
             .aria_expanded(open)
+            .aria_disabled(self.disabled)
             .flex_none()
             .items_center()
             .gap(px(TRIGGER_GAP))

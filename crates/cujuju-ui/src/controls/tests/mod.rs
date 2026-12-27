@@ -1,5 +1,6 @@
 //! Interaction tests that drive the controls through a window.
 
+mod a11y;
 mod chips;
 mod editable;
 mod focus;

@@ -1,6 +1,7 @@
 //! A menu opened at a point, with submenus, sliders, checks and button rows.
 
 use crate::{
+    a11y::A11yDisabledExt,
     glass::{GlassMenuPalette, glass_menu, host_palette, menu_palette, readable},
     hooks::floating_bounds,
     input::TextInput,
@@ -910,6 +911,7 @@ fn row_base(
         .gap_2()
         .px(px(ROW_PADDING_X))
         .py(px(ROW_PADDING_Y))
+        .aria_disabled(disabled)
         .map(|row| {
             if disabled {
                 row.opacity(DISABLED_OPACITY)

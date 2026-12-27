@@ -1,5 +1,6 @@
 //! Cujuju controls rendered directly with GPUI.
 
+pub(crate) mod a11y;
 pub mod alert_dialog;
 pub mod context_menu;
 pub mod controls;

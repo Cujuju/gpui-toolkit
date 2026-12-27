@@ -1,7 +1,7 @@
 //! A filter chip that is unselected, included or excluded.
 
 use super::support::{DISABLED_OPACITY, TextDirection, focus_ring, row};
-use crate::theme::theme;
+use crate::{a11y::A11yDisabledExt, theme::theme};
 use cujuju_core::{TriState, chips::ChipMode};
 use gpui::{
     AnyElement, App, Background, Div, ElementId, FontWeight, Interactivity, Role, SharedString,
@@ -341,6 +341,7 @@ impl RenderOnce for TriStateChip {
             .role(Role::Button)
             .aria_label(name)
             .aria_toggled(selected.into())
+            .aria_disabled(self.disabled)
             .when(selected, |chip| chip.bg(color.opacity(TINT)))
             .children(decoration)
             .children(self.overlay)
