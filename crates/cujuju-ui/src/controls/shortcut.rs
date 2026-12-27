@@ -1,11 +1,10 @@
 //! Controlled shortcut recording. The host decides which bindings to accept and how to store them.
 
-use super::{presence::Presence, support::On};
+use super::{Button, presence::Presence, support::On};
 use crate::{HostStyle, theme::theme};
 use gpui::{
-    App, Context, Div, Element, ElementId, FocusHandle, FontWeight, IntoElement,
-    KeybindingKeystroke, RenderOnce, SharedString, Stateful, StyleRefinement, Subscription, Window,
-    div, prelude::*, px,
+    App, Context, Element, ElementId, FocusHandle, FontWeight, IntoElement, KeybindingKeystroke,
+    RenderOnce, SharedString, StyleRefinement, Subscription, Window, div, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -66,7 +65,7 @@ pub enum ShortcutEvent {
 
 #[derive(IntoElement)]
 pub struct ShortcutRecorder {
-    target: Stateful<Div>,
+    target: Button,
     recording: bool,
     scope: Option<FocusHandle>,
     listener: On<ShortcutEvent>,
@@ -75,7 +74,7 @@ pub struct ShortcutRecorder {
 /// Supply a named button with the desired keycaps, prompt and styling. Tab stays with
 /// the host. Escape and leaving the focus scope request cancellation.
 pub fn shortcut_recorder(
-    target: Stateful<Div>,
+    target: Button,
     recording: bool,
     on_event: impl Fn(ShortcutEvent, &mut Window, &mut App) + 'static,
 ) -> ShortcutRecorder {
@@ -89,6 +88,7 @@ pub fn shortcut_recorder(
 
 impl ShortcutRecorder {
     /// Include sibling controls such as Clear. Track this handle on the enclosing row.
+    /// Handle outside presses on that row with `on_mouse_down_out` instead of on the button.
     #[must_use]
     pub fn focus_scope(mut self, scope: &FocusHandle) -> Self {
         self.scope = Some(scope.clone());
@@ -165,7 +165,13 @@ impl Recorder {
 
 impl RenderOnce for ShortcutRecorder {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id = Element::id(&self.target).expect("stateful recorder target");
+        let disabled = self.target.disabled;
+        let target = self.target.into_div();
+        if disabled {
+            return target;
+        }
+        let standalone = self.scope.is_none();
+        let id = Element::id(&target).expect("stateful recorder target");
         let state = window.use_keyed_state(ElementId::from((id, "recorder")), cx, |w, cx| {
             Recorder::new(w, cx)
         });
@@ -184,7 +190,12 @@ impl RenderOnce for ShortcutRecorder {
             weak.update(cx, |recorder, cx| recorder.cancel(window, cx))
                 .ok();
         });
-        self.target
+        target
+            .when(standalone && self.recording, |target| {
+                target.on_mouse_down_out(move |_, window, cx| {
+                    state.update(cx, |recorder, cx| recorder.cancel(window, cx));
+                })
+            })
             .track_focus(&focus)
             .child(sensor)
             .on_click(move |_, window, cx| {

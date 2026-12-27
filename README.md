@@ -108,7 +108,7 @@ Set each hover or focus style in one place. When tracking an explicit GPUI focus
 
 Pass a named button to [`shortcut_recorder`](crates/cujuju-ui/src/controls/shortcut.rs).
 Set recording on Start, validate each mapped Key, and end recording on acceptance or Cancel.
-Use `focus_scope` for a row with a Clear button. The host supplies key labels, system shortcut
+For a row with a Clear button, use `focus_scope` and handle outside presses on that row. The host supplies key labels, system shortcut
 registration, and cleanup on unmount. Tab stays available to the host.
 
 Use [`checkbox`](crates/cujuju-ui/src/controls/checkbox.rs) for an independent toggle.

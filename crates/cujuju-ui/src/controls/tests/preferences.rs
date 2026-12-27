@@ -21,9 +21,12 @@ fn recorder_keeps_clear_in_scope_and_leaves_tab_to_the_host(cx: &mut TestAppCont
     };
     let (view, cx) = open(cx, state, |state, _, cx| {
         let owner = cx.weak_entity();
-        let button_target = button("rec", "Record")
-            .into_div()
-            .child(keycap("K").with_style(StyleRefinement::default().min_w(px(40.))));
+        let button_target = button_from(
+            div()
+                .id("rec")
+                .child(keycap("K").with_style(StyleRefinement::default().min_w(px(40.)))),
+            "Record",
+        );
         let recorder = shortcut_recorder(button_target, state.recording, move |event, _, cx| {
             owner
                 .update(cx, |v, cx| {
@@ -177,4 +180,47 @@ fn swatches_leave_choice_and_activation_to_the_segment(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("slash").is_some());
     press(cx, "enter");
     assert!(!view.read_with(cx, |v, _| v.state));
+}
+
+#[gpui::test]
+fn standalone_recorder_respects_disabled_buttons_and_outside_presses(cx: &mut TestAppContext) {
+    let events = Log::default();
+    let log = events.clone();
+    let (_, cx) = open(cx, (false, log), |(active, log), _, cx| {
+        let owner = cx.weak_entity();
+        let log = log.clone();
+        div()
+            .child(shortcut_recorder(
+                button_from(div().id("disabled").child("Disabled"), "Disabled").disabled(true),
+                false,
+                |_, _, _| panic!("disabled recorder activated"),
+            ))
+            .child(shortcut_recorder(
+                button_from(div().id("enabled").child("Enabled"), "Enabled"),
+                *active,
+                move |event, _, cx| {
+                    owner
+                        .update(cx, |v, cx| {
+                            v.state.0 = matches!(event, ShortcutEvent::Start);
+                            log.push(v.state.0);
+                            cx.notify();
+                        })
+                        .unwrap();
+                },
+            ))
+            .child(
+                div()
+                    .id("outside")
+                    .debug_selector(|| "Outside".to_owned())
+                    .child("Outside"),
+            )
+            .into_any_element()
+    });
+    click(cx, "Disabled");
+    focus_next(cx);
+    press(cx, "enter");
+    assert_eq!(events.take(), [true]);
+    click(cx, "Outside");
+    press(cx, "x");
+    assert_eq!(events.take(), [false]);
 }

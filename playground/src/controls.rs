@@ -13,8 +13,8 @@ use cujuju_ui::{
         CheckboxStyle, ChipIndicator, ChipTab, CollapsibleVariant, EditableItem, Expiration,
         ExpirationState, HoldAction, HoldShape, NumberLayout, NumberSegment, PickerSize,
         PressEffect, SegRole, SegStyle, SelectOption, SelectStyle, ShortcutEvent, SwatchStyle,
-        TextDirection, ToggleAppearance, button, checkbox, chip_flyout, collapsible, color_swatch,
-        date_picker, editable_list_flyout, editable_list_row, hold_indicator, keycap,
+        TextDirection, ToggleAppearance, button_from, checkbox, chip_flyout, collapsible,
+        color_swatch, date_picker, editable_list_flyout, editable_list_row, hold_indicator, keycap,
         number_picker, pill_toggle, seg_button, seg_group, select_flyout, shortcut_recorder,
         tri_state_chip,
     },
@@ -452,8 +452,8 @@ impl Controls {
 
     fn shortcut_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t = theme(window, cx);
-        let button = button("shortcut", "Edit shortcut")
-            .into_div()
+        let button = div()
+            .id("shortcut")
             .flex()
             .items_center()
             .gap_1()
@@ -476,40 +476,44 @@ impl Controls {
                 }))
             });
         let view = cx.weak_entity();
-        let recorder = shortcut_recorder(button, self.recording, move |event, _, cx| {
-            view.update(cx, |this, cx| {
-                match event {
-                    ShortcutEvent::Start => this.recording = true,
-                    ShortcutEvent::Cancel => this.recording = false,
-                    ShortcutEvent::Key(key) => {
-                        let m = key.modifiers();
-                        let mut parts: Vec<_> = [
-                            (m.control, "Ctrl"),
-                            (m.alt, "Alt"),
-                            (m.shift, "Shift"),
-                            (
-                                m.platform,
-                                if cfg!(target_os = "macos") {
-                                    "Cmd"
-                                } else {
-                                    "Super"
-                                },
-                            ),
-                        ]
-                        .into_iter()
-                        .filter(|(held, _)| *held)
-                        .map(|(_, name)| name.to_owned())
-                        .collect();
-                        parts.push(key.key().to_uppercase());
-                        this.record("shortcut", parts.join(" + "), cx);
-                        this.shortcut = parts;
-                        this.recording = false;
+        let recorder = shortcut_recorder(
+            button_from(button, "Edit shortcut"),
+            self.recording,
+            move |event, _, cx| {
+                view.update(cx, |this, cx| {
+                    match event {
+                        ShortcutEvent::Start => this.recording = true,
+                        ShortcutEvent::Cancel => this.recording = false,
+                        ShortcutEvent::Key(key) => {
+                            let m = key.modifiers();
+                            let mut parts: Vec<_> = [
+                                (m.control, "Ctrl"),
+                                (m.alt, "Alt"),
+                                (m.shift, "Shift"),
+                                (
+                                    m.platform,
+                                    if cfg!(target_os = "macos") {
+                                        "Cmd"
+                                    } else {
+                                        "Super"
+                                    },
+                                ),
+                            ]
+                            .into_iter()
+                            .filter(|(held, _)| *held)
+                            .map(|(_, name)| name.to_owned())
+                            .collect();
+                            parts.push(key.key().to_uppercase());
+                            this.record("shortcut", parts.join(" + "), cx);
+                            this.shortcut = parts;
+                            this.recording = false;
+                        }
                     }
-                }
-                cx.notify();
-            })
-            .ok();
-        });
+                    cx.notify();
+                })
+                .ok();
+            },
+        );
         card("Shortcut recorder", window, cx).child(line().child(recorder).child(note(
             "Click to edit · Esc to cancel",
             window,
