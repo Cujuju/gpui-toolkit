@@ -13,7 +13,7 @@ use cujuju_ui::{
     },
     hooks::FocusScrollExt,
     popover::{Placement, PopoverState, anchored_popover, popover_anchor},
-    slider::{SliderStyle, slider},
+    slider::{SliderDrag, SliderStyle, slider},
     theme::theme,
     tooltip::{TooltipPlacement, TooltipStyle, kv_tooltip, text_tooltip},
 };
@@ -68,6 +68,7 @@ struct Surfaces {
     keep_open: bool,
     grid: bool,
     zoom: f32,
+    preview_zoom: Option<f32>,
     /// The next failing deletion fails, and the one after that succeeds.
     fail: bool,
 }
@@ -99,6 +100,7 @@ impl Surfaces {
             keep_open: false,
             grid: true,
             zoom: DEFAULT_ZOOM,
+            preview_zoom: None,
             fail: true,
         }
     }
@@ -244,6 +246,7 @@ impl Surfaces {
             .danger()
             .into(),
         ])
+        .consume_outside_press()
         .with_style(ContextMenuStyle {
             panel: StyleRefinement::default().p(px(4.)).rounded(px(12.)),
             row: StyleRefinement::default()
@@ -427,10 +430,12 @@ impl Render for Surfaces {
         let anchor = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
         let measured = anchor.clone();
         let page = cx.weak_entity();
+        let preview = page.clone();
+        let shown_zoom = self.preview_zoom.unwrap_or(self.zoom);
         let zoom = slider(
             "preview-zoom",
             "Preview zoom",
-            self.zoom,
+            shown_zoom,
             50. ..=200.,
             move |zoom, _, cx| {
                 page.update(cx, |page, cx| {
@@ -441,8 +446,26 @@ impl Render for Surfaces {
             },
         )
         .step(5.)
-        .value_text(format!("{} percent", self.zoom))
+        .on_drag(move |event, _, cx| {
+            preview
+                .update(cx, |page, cx| {
+                    page.preview_zoom = match event {
+                        SliderDrag::Preview(value) => Some(value),
+                        SliderDrag::Commit(value) => {
+                            page.zoom = value;
+                            page.record("zoom", value, cx);
+                            None
+                        }
+                        SliderDrag::Cancel => None,
+                    };
+                    cx.notify();
+                })
+                .ok();
+        })
+        .value_text(format!("{shown_zoom} percent"))
         .with_style(SliderStyle {
+            inset_track: true,
+            focus_visible: Some(t.border.into()),
             height: px(24.),
             thumb_size: px(16.),
             ..Default::default()
@@ -524,7 +547,7 @@ impl Render for Surfaces {
                                 )),
                         )
                         .child(div().w(px(110.)).child(zoom))
-                        .child(format!("Zoom {}%", self.zoom))
+                        .child(format!("Zoom {shown_zoom}%"))
                         .child(
                             div()
                                 .id("grid-switch")

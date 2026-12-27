@@ -48,7 +48,8 @@ Create a focusable field with `cx.new(|cx| TextInput::new("", cx))` and observe
 the entity for changes. Check `is_composing()` before committing edits.
 Multiline inputs leave Cmd+Enter and Ctrl+Enter to the host. Use `input::INPUT_CONTEXT`
 for additional bindings. Set `TextInputStyle::row_height` on plain multiline fields to
-match the height available in the host.
+match the height available in the host. Use `.tab_stop(false)` for a directly focused
+editor that should stay out of the toolbar Tab order.
 
 Use `.with_style(...)` for per-control overrides. For example, give `SegStyle::active`
 a GPUI `StyleRefinement` with your fill, border and text colors. Unset fields retain the
@@ -56,6 +57,12 @@ control defaults. See the [pickers and segments](playground/src/controls.rs) and
 [menus, sliders, dialogs and tooltips](playground/src/surfaces.rs). Pass trigger bounds
 in window coordinates to `ContextMenu::open_anchored`. Use `MenuItem::hold_to_confirm`
 to require a continuous pointer, Enter or Space press.
+
+Use `.match_trigger_width()` for a select panel at least as wide as its anchor.
+Selects and context menus can `.consume_outside_press()` to protect a canvas below.
+For a mixed selection, pair `.mixed(true)` with `.value_text("Mixed")`. With
+`.on_drag(...)`, display previews temporarily, persist only `SliderDrag::Commit`,
+and discard the preview on `Cancel`. Keys still use the regular change listener.
 
 The [hooks](crates/cujuju-ui/src/hooks/mod.rs) use GPUI entity and frame lifetimes.
 Keep each Escape owner in its view and route keys from a shared focus ancestor.

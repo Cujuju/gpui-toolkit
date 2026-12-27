@@ -343,6 +343,9 @@ impl Controls {
                 });
             },
         )
+        .match_trigger_width()
+        .consume_outside_press()
+        .truncate_labels()
         .with_style(SelectStyle {
             trigger: StyleRefinement::default()
                 .h(px(32.))
@@ -429,6 +432,9 @@ impl Controls {
         let palette = theme(window, cx);
         let side = seg_group("side", "Side")
             .with_style(SegStyle {
+                hover: Some(StyleRefinement::default().bg(palette.border)),
+                focus_visible: Some(StyleRefinement::default().border_color(palette.accent)),
+                tooltip: Some(StyleRefinement::default().rounded(px(8.))),
                 active: StyleRefinement::default()
                     .bg(palette.accent)
                     .border_color(palette.accent)
