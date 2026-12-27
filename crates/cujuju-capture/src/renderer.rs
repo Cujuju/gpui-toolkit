@@ -33,7 +33,7 @@ mod direct3d {
         WindowBackgroundAppearance, get_gamma_correction_ratios,
     };
     use gpui_renderer_d3d11::{D3D11Renderer, D3D11Session, FontRenderingParams};
-    use std::sync::Arc;
+    use std::rc::Rc;
     use windows::{
         Win32::{
             Foundation::HWND,
@@ -119,7 +119,7 @@ mod direct3d {
         fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Result<()> {
             self.render_scene_to_image(scene, size).map(drop)
         }
-        fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+        fn sprite_atlas(&self) -> Rc<dyn PlatformAtlas> {
             self.renderer.sprite_atlas()
         }
     }
