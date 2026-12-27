@@ -78,8 +78,8 @@ pub(crate) fn hint(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyV
 }
 
 impl Render for Hint {
-    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let palette = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let palette = theme(window, cx);
         div()
             .max_w(px(TOOLTIP_MAX_WIDTH))
             .px_2()
@@ -242,8 +242,8 @@ impl SegButton {
 }
 
 impl RenderOnce for SegButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = theme(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let palette = theme(window, cx);
         let rtl = TextDirection::is_rtl(cx);
         let metrics = self.size.metrics();
         let place = self.place;

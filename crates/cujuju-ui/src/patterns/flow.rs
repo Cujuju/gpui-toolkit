@@ -9,8 +9,8 @@ struct DragBlock {
 }
 struct DragLabel(String);
 impl Render for DragLabel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         div()
             .p_2()
             .rounded_md()
@@ -69,19 +69,19 @@ impl PatternWorkshop {
         };
         let active = !d.pattern.parts.is_empty();
         let presets = row()
-            .child(hint("Try", cx))
+            .child(hint("Try", w, cx))
             .children(TEMPLATES.iter().enumerate().map(|(i, &title)| {
-                edit(title, d.demo == Some(i), cx, move |s| {
+                edit(title, d.demo == Some(i), w, cx, move |s| {
                     s.session.load(i);
                     s.reset_fields()
                 })
             }));
         let controls = row()
-            .child(edit_choice(choice, cx))
-            .child(action("Split words", NO_STATE, active, cx, |s, _, _| {
+            .child(edit_choice(choice, w, cx))
+            .child(action("Split words", NO_STATE, active, w, cx, |s, _, _| {
                 s.replace(split_words(&s.draft().pattern.parts), 0)
             }))
-            .child(action("Auto-detect", NO_STATE, active, cx, |s, _, _| {
+            .child(action("Auto-detect", NO_STATE, active, w, cx, |s, _, _| {
                 if let Some(Selection { parts, selected }) = detect(&s.draft().pattern.parts) {
                     s.replace(parts, selected)
                 } else {
@@ -93,6 +93,7 @@ impl PatternWorkshop {
             .child(presets)
             .child(hint(
                 "Example message · Highlight a word or phrase, then choose Make block.",
+                w,
                 cx,
             ))
             .child(slot(MESSAGE, input))
@@ -116,6 +117,7 @@ impl PatternWorkshop {
                         edit(
                             token,
                             d.panel == Panel::Links && d.selected.max(1) == i,
+                            w,
                             cx,
                             move |s| s.select(i, Panel::Links),
                         )
@@ -124,7 +126,7 @@ impl PatternWorkshop {
                         .flex_none(),
                     );
                 }
-                let t = theme(cx);
+                let t = theme(w, cx);
                 let color = tone(b, i, t);
                 let selected = d.selected == i;
                 let hovered = self.hover == Some(i);
@@ -152,7 +154,7 @@ impl PatternWorkshop {
                     .flex_none()
                     .max_w(px(TOKEN_WIDTH))
                     .child(
-                        edit(text.clone(), selected, cx, move |s| {
+                        edit(text.clone(), selected, w, cx, move |s| {
                             s.select(i, Panel::Block)
                         })
                         .when(hovered, |b| highlight(b, t))
@@ -182,7 +184,7 @@ impl PatternWorkshop {
                             .bg(color.opacity(if selected || hovered { 0.35 } else { 0.12 })),
                     )
                     .child(
-                        edit(source, selected, cx, move |s| s.select(i, Panel::Block))
+                        edit(source, selected, w, cx, move |s| s.select(i, Panel::Block))
                             .when(hovered, |b| highlight(b, t))
                             .id(("token", i))
                             .text_color(color),
@@ -196,21 +198,21 @@ impl PatternWorkshop {
             }
             let mut mirror = div()
                 .truncate()
-                .text_color(theme(cx).muted)
+                .text_color(theme(w, cx).muted)
                 .child("Select a link to change spacing or order.");
             if let Some(i) = self.hover
                 && let Some(b) = d.pattern.parts.get(i)
             {
                 mirror = div().truncate().child(marked(
                     &d.message,
-                    [(spans(&d.pattern.parts)[i].clone(), tone(b, i, theme(cx)))],
+                    [(spans(&d.pattern.parts)[i].clone(), tone(b, i, theme(w, cx)))],
                 ));
             }
             panel = panel.child(lane).child(mirror)
         }
         panel
     }
-    pub(super) fn regex(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn regex(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let re = self.results.re.as_ref();
         stack()
             .child(
@@ -222,6 +224,7 @@ impl PatternWorkshop {
                             "Full regex"
                         },
                         self.full,
+                        window,
                         cx,
                         |s| s.full = !s.full,
                     ))
@@ -229,6 +232,7 @@ impl PatternWorkshop {
                         "Copy regex",
                         NO_STATE,
                         re.is_some(),
+                        window,
                         cx,
                         |s, _, cx| {
                             if let Some(re) = &s.results.re {
@@ -241,19 +245,21 @@ impl PatternWorkshop {
             .when(self.full, |p| {
                 p.child(code(
                     re.map(ToString::to_string).unwrap_or_default(),
-                    theme(cx),
+                    theme(window, cx),
                 ))
             })
     }
 }
 fn edit_choice(
     choice: Option<Selection>,
+    window: &Window,
     cx: &mut Context<PatternWorkshop>,
 ) -> crate::hooks::Reveal<Stateful<Div>> {
     action(
         "Make block",
         NO_STATE,
         choice.is_some(),
+        window,
         cx,
         move |s, _, _| {
             if let Some(choice) = &choice {

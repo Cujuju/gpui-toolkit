@@ -30,6 +30,7 @@ impl PatternWorkshop {
                 edit(
                     format!("{f} · {title}"),
                     m.flags.contains(f),
+                    w,
                     cx,
                     move |s| s.toggle_flag(f),
                 )
@@ -39,9 +40,13 @@ impl PatternWorkshop {
         for f in m.flags.chars() {
             if !seen.contains(f) {
                 seen.push(f);
-                flags = flags.child(edit(format!("Remove flag {f}"), NO_STATE, cx, move |s| {
-                    s.toggle_flag(f)
-                }))
+                flags = flags.child(edit(
+                    format!("Remove flag {f}"),
+                    NO_STATE,
+                    w,
+                    cx,
+                    move |s| s.toggle_flag(f),
+                ))
             }
         }
         stack()
@@ -50,6 +55,7 @@ impl PatternWorkshop {
                 "Use guided version",
                 NO_STATE,
                 !self.draft().pattern.parts.is_empty(),
+                w,
                 cx,
                 |s, _, _| {
                     if let Err(e) = s.session.reload_guided() {
@@ -59,17 +65,18 @@ impl PatternWorkshop {
                     }
                 },
             )))
-            .child(hint(lesson(&m.body, pos), cx))
+            .child(hint(lesson(&m.body, pos), w, cx))
             .child(row().children(SNIPPETS.map(|(label, text)| {
                 action(
                     format!("{label} {text}"),
                     NO_STATE,
                     true,
+                    w,
                     cx,
                     move |s, w, cx| s.insert(BODY, text, w, cx),
                 )
             })))
-            .child(hint("JavaScript regex. Guided edits stay separate.", cx))
+            .child(hint("JavaScript regex. Guided edits stay separate.", w, cx))
     }
     fn toggle_flag(&mut self, flag: char) {
         self.session.change(|p| {

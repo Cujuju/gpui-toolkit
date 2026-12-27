@@ -43,7 +43,7 @@ impl TextInput {
                 });
                 let s = input.read(cx);
                 let style = window.text_style();
-                let palette = theme(cx);
+                let palette = theme(window, cx);
                 let cursor = s.editor.cursor();
                 // A host can be shorter than the rows asked for.
                 let rows = if rows > 1 {

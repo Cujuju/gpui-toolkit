@@ -214,7 +214,7 @@ impl Controls {
         })
     }
 
-    fn chip_card(&self, cx: &mut Context<Self>) -> Div {
+    fn chip_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let looks = [
             ("Hatch", ChipIndicator::Hatch),
             ("Glyph", ChipIndicator::Glyph),
@@ -314,12 +314,12 @@ impl Controls {
                 });
             })
         });
-        card("Chips and chip panels", cx)
+        card("Chips and chip panels", window, cx)
             .child(line().children(looks).child(disabled))
             .child(line().child(tags).child(symbols))
     }
 
-    fn value_card(&self, cx: &mut Context<Self>) -> Div {
+    fn value_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let view = cx.entity();
         let order_types = [
             ("market", "Market"),
@@ -389,7 +389,7 @@ impl Controls {
         let half = NumberSegment::new("half", "½", "Halve", |api, window, cx| {
             api.set_value(api.value / 2., window, cx);
         });
-        card("Pickers", cx)
+        card("Pickers", window, cx)
             .child(line().child(order_type).children(expiration))
             .child(
                 line()
@@ -412,7 +412,7 @@ impl Controls {
             )
     }
 
-    fn switch_card(&self, cx: &mut Context<Self>) -> Div {
+    fn switch_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let view = cx.entity();
         let side = seg_group("side", "Side").role(SegRole::Radio).options(
             &self.side,
@@ -434,7 +434,7 @@ impl Controls {
         let loading = pill_toggle("loading", "Loading", true, |_, _| {}).loading(true);
         let mixed = pill_toggle("mixed", "Mixed", false, |_, _| {}).indeterminate(true);
         let disabled = pill_toggle("off", "Disabled", false, |_, _| {}).disabled(true);
-        card("Segments and toggles", cx)
+        card("Segments and toggles", window, cx)
             .child(line().child(side))
             .child(
                 line()
@@ -450,12 +450,12 @@ impl Controls {
                     .child(loading)
                     .child(disabled)
                     .child(self.toggle("rtl", "Right to left", cx))
-                    .child(note("Right to left", cx)),
+                    .child(note("Right to left", window, cx)),
             )
     }
 
-    fn hold_card(&self, cx: &mut Context<Self>) -> Div {
-        let palette = theme(cx);
+    fn hold_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let palette = theme(window, cx);
         let shapes = [HoldShape::Circle, HoldShape::Rect, HoldShape::Bar];
         let labels = ["Hold", "Two stages", "Hover"];
         let buttons = (self.holds.iter().zip(shapes).zip(labels)).map(|((hold, shape), label)| {
@@ -464,7 +464,6 @@ impl Controls {
             div()
                 .id(label)
                 .debug_selector(move || label.into())
-                .relative()
                 .flex()
                 .items_center()
                 .gap_2()
@@ -474,18 +473,18 @@ impl Controls {
                 .border_1()
                 .border_color(palette.border)
                 .bg(palette.surface_2)
-                .child(HoldAction::sensor(hold))
+                .map(|button| HoldAction::target(hold, button))
                 .map(|button| match shape {
                     HoldShape::Circle => button.child(indicator.sized(16., 16.)),
                     _ => button.child(indicator.parent_border(1., HOLD_RADIUS)),
                 })
                 .child(label)
         });
-        card("Hold actions", cx).child(line().children(buttons))
+        card("Hold actions", window, cx).child(line().children(buttons))
     }
 
-    fn section_card(cx: &App) -> Div {
-        card("Collapsible sections", cx)
+    fn section_card(window: &Window, cx: &App) -> Div {
+        card("Collapsible sections", window, cx)
             .child(
                 collapsible("filters", "Filters", |_, _| {
                     div()
@@ -526,8 +525,8 @@ impl Controls {
         })
     }
 
-    fn list_card(&self, cx: &mut Context<Self>) -> Div {
-        let palette = theme(cx);
+    fn list_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let palette = theme(window, cx);
         let count = self.rows.len();
         let rows = self.rows.iter().enumerate().map(|(index, item)| {
             let [rename, delete, moved, toggled] = std::array::from_fn(|_| cx.entity());
@@ -639,11 +638,13 @@ impl Controls {
                 row
             }
         });
-        card("Editable lists", cx).child(rows).child(
-            line()
-                .child(lists)
-                .child(note("Saving the name \"fail\" is refused.", cx)),
-        )
+        card("Editable lists", window, cx)
+            .child(rows)
+            .child(line().child(lists).child(note(
+                "Saving the name \"fail\" is refused.",
+                window,
+                cx,
+            )))
     }
 }
 
@@ -651,12 +652,15 @@ fn line() -> Div {
     div().flex().flex_wrap().items_center().gap_3()
 }
 
-fn note(text: &'static str, cx: &App) -> Div {
-    div().text_xs().text_color(theme(cx).muted).child(text)
+fn note(text: &'static str, window: &Window, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .text_color(theme(window, cx).muted)
+        .child(text)
 }
 
-fn card(title: &'static str, cx: &App) -> Div {
-    let palette = theme(cx);
+fn card(title: &'static str, window: &Window, cx: &App) -> Div {
+    let palette = theme(window, cx);
     div()
         .flex()
         .flex_col()
@@ -677,12 +681,12 @@ fn card(title: &'static str, cx: &App) -> Div {
         )
 }
 
-fn heading(cx: &App) -> Stateful<Div> {
-    crate::heading("Controls").text_color(theme(cx).text)
+fn heading(window: &Window, cx: &App) -> Stateful<Div> {
+    crate::heading("Controls").text_color(theme(window, cx).text)
 }
 
 impl Render for Controls {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rtl = self.toggles.get("rtl").copied().unwrap_or_default();
         let direction = if rtl {
             TextDirection::RightToLeft
@@ -693,12 +697,12 @@ impl Render for Controls {
             cx.set_global(direction);
         }
         let cards: [AnyElement; 6] = [
-            self.chip_card(cx).into_any_element(),
-            self.value_card(cx).into_any_element(),
-            self.switch_card(cx).into_any_element(),
-            self.hold_card(cx).into_any_element(),
-            Self::section_card(cx).into_any_element(),
-            self.list_card(cx).into_any_element(),
+            self.chip_card(window, cx).into_any_element(),
+            self.value_card(window, cx).into_any_element(),
+            self.switch_card(window, cx).into_any_element(),
+            self.hold_card(window, cx).into_any_element(),
+            Self::section_card(window, cx).into_any_element(),
+            self.list_card(window, cx).into_any_element(),
         ];
         div()
             .id("controls-page")
@@ -710,7 +714,7 @@ impl Render for Controls {
             .flex()
             .flex_col()
             .gap_4()
-            .child(heading(cx))
+            .child(heading(window, cx))
             .child(div().flex().flex_wrap().gap_4().children(cards))
             .child(self.log.clone())
             .follow_focus(&self.scroll)

@@ -54,8 +54,8 @@ pub fn demo(window: &mut Window, cx: &mut App) -> AnyView {
 struct DeleteHint;
 
 impl Render for DeleteHint {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         div()
             .px_2()
             .py_1()
@@ -242,8 +242,8 @@ impl Surfaces {
         ])
     }
 
-    fn popover(&self, cx: &mut Context<Self>) -> Div {
-        let t = theme(cx);
+    fn popover(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t = theme(window, cx);
         let (placement, name) = PLACEMENTS[self.placement];
         let toggle = |state: &Entity<PopoverState>| {
             let state = state.clone();
@@ -313,8 +313,8 @@ impl Surfaces {
             )
     }
 
-    fn tooltips(&self, cx: &mut Context<Self>) -> Div {
-        let t = theme(cx);
+    fn tooltips(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t = theme(window, cx);
         let quote = [("Bid", "101.20"), ("Ask", "101.40"), ("Volume", "18,204")];
         let chip = |label: &'static str| {
             div()
@@ -352,8 +352,8 @@ impl Surfaces {
             )
     }
 
-    fn clipped(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn clipped(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let state = self.clipped.clone();
         let trigger = button("open-clipped", "Open from a clipped list", t, false)
             .on_click(move |_, window, cx| state.update(cx, |state, cx| state.toggle(window, cx)));
@@ -400,8 +400,8 @@ fn row(text: impl Into<SharedString>) -> Div {
 }
 
 impl Render for Surfaces {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let this = cx.entity().downgrade();
         let card = move |title: &'static str, help: &'static str| {
             div()
@@ -437,8 +437,8 @@ impl Render for Surfaces {
                         "Popovers",
                         "Escape or an outside press closes the front panel.",
                     )
-                    .child(self.popover(cx))
-                    .child(self.clipped(cx)),
+                    .child(self.popover(window, cx))
+                    .child(self.clipped(window, cx)),
                 )
                 .child(
                     card("Context menu", "Right-click the area, or use the button.").child(
@@ -498,7 +498,7 @@ impl Render for Surfaces {
                         "Tooltips",
                         "Hover, or move focus to the first one with Tab.",
                     )
-                    .child(self.tooltips(cx)),
+                    .child(self.tooltips(window, cx)),
                 );
         let right = div()
             .flex_none()
@@ -587,15 +587,15 @@ fn open_blur_window(cx: &mut App) {
 }
 
 impl Render for BlurWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let blurred = self.backdrop == GlassBackdrop::WindowBlur;
         let status = match (blurred, can_request_window_blur()) {
             (true, _) => "Blur is requested. If the desktop looks sharp, turn it off.",
             (false, true) => "Blur is off, so surfaces are solid.",
             (false, false) => "Blur is unavailable here, so surfaces are solid.",
         };
-        cujuju_ui::hooks::track_held_space(glass_panel(self.backdrop, cx))
+        cujuju_ui::hooks::track_held_space(glass_panel(self.backdrop, window, cx))
             .track_focus(&self.focus)
             .on_action(cx.listener(|_, _: &crate::Next, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &crate::Previous, window, cx| window.focus_prev(cx)))

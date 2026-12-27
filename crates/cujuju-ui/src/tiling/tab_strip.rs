@@ -357,7 +357,7 @@ fn build_strip(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let theme = theme(cx);
+    let theme = theme(window, cx);
     let workspace = tile.workspace.clone();
     let active_id = group.ids.get(group.active).cloned();
     let trailing = options.trailing.as_ref().map(|build| build(window, cx));

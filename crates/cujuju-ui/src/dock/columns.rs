@@ -24,7 +24,7 @@ impl Dock {
         for id in &partition.before {
             parts.push(self.column(id, partition.is_edge(id), window, cx));
         }
-        parts.push(self.rail(cx));
+        parts.push(self.rail(window, cx));
         for id in &partition.after {
             parts.push(self.column(id, partition.is_edge(id), window, cx));
         }
@@ -38,7 +38,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = theme(cx);
+        let theme = theme(window, cx);
         let leaf = self.state.is_leaf(id);
         let cards = self.cards();
         let left_rail = self.state.options.rail_side == RailSide::Left;
@@ -105,7 +105,7 @@ impl Dock {
         };
         self.dimmed(column, id)
             .child(bar)
-            .child(self.content(id, cx))
+            .child(self.content(id, window, cx))
             .child(self.track_outer(Spot::Panel(id.to_owned()), borders, cx))
             .into_any_element()
     }
@@ -116,7 +116,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let (theme, metrics) = (theme(cx), self.metrics());
+        let (theme, metrics) = (theme(window, cx), self.metrics());
         let selector = format!("title-{id}");
         let title = row(TextDirection::is_rtl(cx))
             .id(SharedString::from(selector.clone()))
@@ -136,7 +136,7 @@ impl Dock {
         // A pinned column has no rail button, so its title takes over focus and anchoring.
         let stands_in = !self.state.shows_rail_button(id);
         let title = if stands_in {
-            self.activate_with(title, id, Click::Collapse, Lane::Columns, cx)
+            self.activate_with(title, id, Click::Collapse, Lane::Columns, window, cx)
         } else {
             let (pressed, clicked) = (id.to_owned(), id.to_owned());
             title

@@ -61,8 +61,8 @@ struct Body {
 }
 
 impl Render for Body {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let clicks = format!("Clicked {} times", self.clicks);
         div()
             .flex()
@@ -227,8 +227,8 @@ impl DockDemo {
             .into_any_element()
     }
 
-    fn controls(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let t = theme(cx);
+    fn controls(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let t = theme(window, cx);
         let dock = self.dock.read(cx);
         let (options, look) = (dock.state().options.clone(), dock.look().clone());
         vec![
@@ -401,8 +401,8 @@ fn nested(window: &mut Window, cx: &mut App) -> Entity<Dock> {
 }
 
 impl Render for DockDemo {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let expand =
             button("expand-all", "Open all", t, false).on_click(cx.listener(|this, _, _, cx| {
                 this.dock.update(cx, |dock, cx| {
@@ -432,7 +432,7 @@ impl Render for DockDemo {
                     .flex()
                     .flex_wrap()
                     .gap_2()
-                    .children(self.controls(cx))
+                    .children(self.controls(window, cx))
                     .child(expand)
                     .child(collapse),
             )

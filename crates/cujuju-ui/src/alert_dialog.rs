@@ -598,7 +598,7 @@ impl Render for AlertDialog {
             return overlay_probe(|_, window, cx| mark_page(Page::Dialog, window, cx))
                 .into_any_element();
         }
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let options = &self.options;
         let pending = self.pending;
         let viewport = window.viewport_size();

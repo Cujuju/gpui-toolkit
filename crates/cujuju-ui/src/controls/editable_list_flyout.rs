@@ -412,11 +412,11 @@ impl EditableListFlyout {
         }
     }
 
-    fn footer(&self, create: &Entity<NameEdit>, cx: &mut App) -> AnyElement {
-        let palette = theme(cx);
+    fn footer(&self, create: &Entity<NameEdit>, window: &Window, cx: &mut App) -> AnyElement {
+        let palette = theme(window, cx);
         let field_label = (self.placeholder.clone()).unwrap_or_else(|| "New item name".into());
         let placeholder = (self.placeholder.clone()).unwrap_or_else(|| DEFAULT_PLACEHOLDER.into());
-        if let Some(field) = NameEdit::field(create, field_label, placeholder, cx) {
+        if let Some(field) = NameEdit::field(create, field_label, placeholder, window, cx) {
             return field
                 .debug_selector(|| "list-create-field".into())
                 .flex_none()
@@ -554,7 +554,7 @@ impl RenderOnce for EditableListFlyout {
         });
 
         let panel = open.then(|| {
-            let palette = theme(cx);
+            let palette = theme(window, cx);
             let (moved, scroll) = state.update(cx, |state, cx| {
                 create.update(cx, |create, _| create.set_shown());
                 (state.watch.moved(window, cx), state.scroll.clone())
@@ -598,7 +598,7 @@ impl RenderOnce for EditableListFlyout {
                 .py(px(PANEL_PADDING_Y))
                 .child(list)
                 .children(self.on_create.is_some().then(|| {
-                    let field = self.footer(&create, cx);
+                    let field = self.footer(&create, window, cx);
                     div().flex_none().child(field).child(footer)
                 }));
             let surface = glass_menu("surface")

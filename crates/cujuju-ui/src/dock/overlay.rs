@@ -33,14 +33,14 @@ impl Dock {
             move |bounds, window, cx| {
                 measure_contents(&dock, window, cx);
                 let mut layer = dock.update(cx, |this, cx| {
-                    let line = this.insertion(bounds, cx);
+                    let line = this.insertion(bounds, window, cx);
                     let splitters = this.splitters(bounds, window, cx);
                     div()
                         .relative()
                         .size_full()
                         .children(splitters)
                         .children(line)
-                        .children(this.collapse_veil(bounds, cx))
+                        .children(this.collapse_veil(bounds, window, cx))
                         .into_any_element()
                 });
                 let space = bounds.size.map(AvailableSpace::Definite);
@@ -55,14 +55,14 @@ impl Dock {
         .size_full()
     }
 
-    fn insertion(&self, dock: Bounds<Pixels>, cx: &App) -> Option<Div> {
+    fn insertion(&self, dock: Bounds<Pixels>, window: &Window, cx: &App) -> Option<Div> {
         let (lane, line) = self.insertion_line()?;
         let origin = line.origin - dock.origin;
         let half = INSERTION_LINE / 2.;
         let bar = div()
             .debug_selector(|| "dock-insertion".into())
             .absolute()
-            .bg(theme(cx).accent);
+            .bg(theme(window, cx).accent);
         Some(match lane {
             Lane::Activators => bar
                 .left(origin.x)
@@ -77,7 +77,7 @@ impl Dock {
         })
     }
 
-    fn collapse_veil(&self, dock: Bounds<Pixels>, cx: &App) -> Option<Div> {
+    fn collapse_veil(&self, dock: Bounds<Pixels>, window: &Window, cx: &App) -> Option<Div> {
         let id = self.state.collapse_candidate()?;
         let panel = self.spot(&Spot::Panel(id.to_owned()))?;
         let origin = panel.origin - dock.origin;
@@ -89,7 +89,7 @@ impl Dock {
                 .top(origin.y)
                 .w(panel.size.width)
                 .h(panel.size.height)
-                .bg(theme(cx).bg.opacity(COLLAPSE_VEIL)),
+                .bg(theme(window, cx).bg.opacity(COLLAPSE_VEIL)),
         )
     }
 
@@ -119,7 +119,7 @@ impl Dock {
     ) -> Option<Stateful<Div>> {
         let panel = self.spot(&Spot::Panel(id.to_owned()))?;
         let metrics = self.metrics();
-        let accent = self.accent(id, cx);
+        let accent = self.accent(id, window, cx);
         let focus = self
             .splitters
             .entry(id.to_owned())

@@ -19,7 +19,7 @@ const END_PADDING: f64 = 12.;
 
 fn message(key: &str, w: &mut Window, cx: &mut App) -> AnyElement {
     let n = key.parse::<usize>().unwrap();
-    let t = theme(cx);
+    let t = theme(w, cx);
     div()
         .px_3()
         .py_2()
@@ -156,8 +156,8 @@ impl Demo {
 }
 
 impl Render for Demo {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let help = "Scroll for history. Attachments expand after loading. Use ↑ ↓ to move and Shift+F10 for the row menu.";
         let append = button("append", "Append", t, false).on_click(cx.listener(|s, _, _, cx| {
             if s.range.end == s.live {

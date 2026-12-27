@@ -124,16 +124,16 @@ pub(crate) fn readable(color: Rgba, background: Hsla) -> Hsla {
         .unwrap_or(ink)
 }
 
-fn tint(knobs: MenuTintKnobs, cx: &App) -> Rgba {
-    let surface = theme(cx).surface;
+fn tint(knobs: MenuTintKnobs, window: &Window, cx: &App) -> Rgba {
+    let surface = theme(window, cx).surface;
     let [r, g, b] = knobs.tint([surface.r, surface.g, surface.b]);
     Rgba { r, g, b, a: 1. }
 }
 
-pub fn menu_palette(cx: &App) -> GlassMenuPalette {
+pub fn menu_palette(window: &Window, cx: &App) -> GlassMenuPalette {
     let style = GlassStyle::current(cx);
     let custom = style.overrides;
-    let tint = tint(style.knobs, cx);
+    let tint = tint(style.knobs, window, cx);
     let ink = ink_on(tint);
     GlassMenuPalette {
         text: custom.text.unwrap_or(ink.opacity(0.95)),
@@ -147,8 +147,8 @@ pub fn menu_palette(cx: &App) -> GlassMenuPalette {
 }
 
 /// Menu colors for plain surfaces, taken from the host theme.
-pub(crate) fn host_palette(cx: &App) -> GlassMenuPalette {
-    let host = theme(cx);
+pub(crate) fn host_palette(window: &Window, cx: &App) -> GlassMenuPalette {
+    let host = theme(window, cx);
     GlassMenuPalette {
         text: host.text.into(),
         text_secondary: host.muted.into(),
@@ -191,8 +191,8 @@ fn edge_light(offset: f32, color: Hsla) -> BoxShadow {
 }
 
 /// A container in the host surface color.
-pub fn glass_panel(backdrop: GlassBackdrop, cx: &App) -> Div {
-    let palette = theme(cx);
+pub fn glass_panel(backdrop: GlassBackdrop, window: &Window, cx: &App) -> Div {
+    let palette = theme(window, cx);
     let border: Hsla = palette.border.into();
     let surface: Hsla = palette.surface.into();
     let mut shadows = drop_shadows();
@@ -209,10 +209,10 @@ pub fn glass_panel(backdrop: GlassBackdrop, cx: &App) -> Div {
         .text_color(palette.text)
 }
 
-fn menu_surface(backdrop: GlassBackdrop, cx: &App) -> Div {
+fn menu_surface(backdrop: GlassBackdrop, window: &Window, cx: &App) -> Div {
     let style = GlassStyle::current(cx);
-    let palette = menu_palette(cx);
-    let tint: Hsla = tint(style.knobs, cx).into();
+    let palette = menu_palette(window, cx);
+    let tint: Hsla = tint(style.knobs, window, cx).into();
     let mut shadows = drop_shadows();
     shadows.push(edge_light(1., white().opacity(0.22)));
     shadows.push(edge_light(-1., black().opacity(0.14)));
@@ -369,9 +369,9 @@ fn close_button(on_close: OnClose, palette: GlassMenuPalette) -> impl IntoElemen
 }
 
 impl RenderOnce for GlassMenu {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (surface, palette) = if self.plain {
-            let host = theme(cx);
+            let host = theme(window, cx);
             let surface = div()
                 .rounded(px(MENU_RADIUS))
                 .border_1()
@@ -379,9 +379,12 @@ impl RenderOnce for GlassMenu {
                 .bg(host.surface)
                 .shadow(drop_shadows())
                 .text_color(host.text);
-            (surface, host_palette(cx))
+            (surface, host_palette(window, cx))
         } else {
-            (menu_surface(self.backdrop, cx), menu_palette(cx))
+            (
+                menu_surface(self.backdrop, window, cx),
+                menu_palette(window, cx),
+            )
         };
 
         let has_header =
@@ -432,8 +435,8 @@ impl RenderOnce for GlassMenu {
     }
 }
 
-fn preset_color(preset: MenuTintPreset, cx: &App) -> Hsla {
-    let palette = theme(cx);
+fn preset_color(preset: MenuTintPreset, window: &Window, cx: &App) -> Hsla {
+    let palette = theme(window, cx);
     match preset {
         MenuTintPreset::SmokedNavy => palette.accent,
         MenuTintPreset::Frost => palette.green,
@@ -482,8 +485,8 @@ const EDITABLE: [(TintKnob, &str, &str); 3] = [
 ];
 
 impl RenderOnce for MenuTintSection {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = theme(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let palette = theme(window, cx);
         let knobs = GlassStyle::current(cx).knobs;
         let active = knobs.preset();
         let on_change = self.on_change;
@@ -501,7 +504,7 @@ impl RenderOnce for MenuTintSection {
         let sliders = EDITABLE.map(|(knob, label, help)| {
             let ticks = MenuTintPreset::ticks(knob)
                 .into_iter()
-                .map(|(value, preset)| (value, preset_color(preset, cx)))
+                .map(|(value, preset)| (value, preset_color(preset, window, cx)))
                 .collect();
             let commit = commit.clone();
             let change = move |value: f32, window: &mut Window, cx: &mut App| {
@@ -554,14 +557,19 @@ impl RenderOnce for MenuTintSection {
                 .hover(move |style| style.bg(palette.surface_2))
                 .focus_visible(move |style| style.border_color(palette.text))
                 .cursor_pointer()
-                .child(div().size_2().rounded_full().bg(preset_color(preset, cx)))
+                .child(
+                    div()
+                        .size_2()
+                        .rounded_full()
+                        .bg(preset_color(preset, window, cx)),
+                )
                 .child(preset.name())
                 .on_click(move |_, window, cx| commit(preset.knobs(), window, cx))
                 .reveal_on_focus()
         });
 
-        let color: Hsla = tint(knobs, cx).into();
-        let text = menu_palette(cx).text;
+        let color: Hsla = tint(knobs, window, cx).into();
+        let text = menu_palette(window, cx).text;
         let sample = |name: &'static str, backdrop: Option<Hsla>| {
             let label = backdrop.map_or(text, |backdrop| {
                 ink_on(backdrop.blend(color.opacity(knobs.alpha / 100.)).to_rgb())

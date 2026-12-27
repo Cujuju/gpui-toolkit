@@ -1,7 +1,7 @@
 //! Panels in windows of their own. The view moves between windows and is never rebuilt.
 use super::view::{Dock, DockViewEvent};
 use crate::hooks::{drag_click_guard, track_held_space};
-use crate::theme::theme;
+use crate::theme::{follow_theme, theme};
 use crate::tiling::{length, number};
 use cujuju_workspace::dock::WindowGeometry;
 use gpui::{
@@ -56,8 +56,8 @@ impl DetachedPanel {
 }
 
 impl Render for DetachedPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = theme(window, cx);
         let selector = format!("detached-{}", self.id);
         let title = self
             .dock
@@ -161,7 +161,9 @@ impl Dock {
         };
         self.detached.insert(id.to_owned(), detached);
         let (dock, panel) = (cx.weak_entity(), id.to_owned());
+        let opener = window.window_handle().window_id();
         let opening = crate::open_window(cx, options, move |window, cx| {
+            follow_theme(window, opener, cx);
             window.set_window_title(&title);
             cx.new(|cx| {
                 let focus = cx.focus_handle();

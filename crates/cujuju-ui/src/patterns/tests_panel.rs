@@ -17,7 +17,7 @@ impl PatternWorkshop {
         marked(text, highlights)
     }
     pub(super) fn tests(&mut self, d: &Draft, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        let t = theme(cx);
+        let t = theme(w, cx);
         let examples = d.examples();
         let mut passed = 0;
         let mut rows = stack();
@@ -50,6 +50,7 @@ impl PatternWorkshop {
                         "Should skip"
                     },
                     NO_STATE,
+                    w,
                     cx,
                     move |s| s.session.edit_examples(|rows| rows[i].1 = !rows[i].1),
                 )
@@ -109,7 +110,7 @@ impl PatternWorkshop {
                             .child(label.to_owned()),
                     )
                     .child(
-                        edit("×", NO_STATE, cx, move |s| {
+                        edit("×", NO_STATE, w, cx, move |s| {
                             s.editing = None;
                             s.fields.remove(EXAMPLE);
                             s.session.edit_examples(|rows| {
@@ -137,7 +138,7 @@ impl PatternWorkshop {
                     ),
             )
             .child(rows)
-            .child(row().child(edit("Add example", NO_STATE, cx, |s| {
+            .child(row().child(edit("Add example", NO_STATE, w, cx, |s| {
                 let i = s.draft().examples().len();
                 s.session
                     .edit_examples(|rows| rows.push((String::new(), true)));

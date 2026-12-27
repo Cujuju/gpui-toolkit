@@ -118,12 +118,12 @@ impl PatternWorkshop {
             cx.emit(WorkshopEvent::Apply(Box::new(value)));
         }
     }
-    fn modes(&self, cx: &mut Context<Self>) -> Div {
+    fn modes(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let manual = self.draft().pattern.manual.is_some();
         row()
             .children(
                 [("Guided", false), ("Edit regex", true)].map(|(label, value)| {
-                    edit(label, manual == value, cx, move |s| {
+                    edit(label, manual == value, window, cx, move |s| {
                         s.session.set_manual(value);
                         s.reset_fields()
                     })
@@ -134,18 +134,19 @@ impl PatternWorkshop {
                 "Undo",
                 NO_STATE,
                 self.session.can_undo(),
+                window,
                 cx,
                 |s, _, _| {
                     s.session.undo();
                     s.reset_fields()
                 },
             ))
-            .child(edit("Reset", NO_STATE, cx, |s| {
+            .child(edit("Reset", NO_STATE, window, cx, |s| {
                 s.session.reset();
                 s.reset_fields()
             }))
     }
-    fn tabs(&self, cx: &mut Context<Self>) -> Div {
+    fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let d = self.draft();
         let s = &d.pattern;
         let message = [
@@ -191,15 +192,15 @@ impl PatternWorkshop {
                     } else {
                         format!("{label} · {n}")
                     };
-                    edit(title, d.panel == panel, cx, move |view| {
+                    edit(title, d.panel == panel, window, cx, move |view| {
                         view.select(view.draft().selected, panel)
                     })
                     .debug_selector(move || label.into())
                 }),
         )
     }
-    fn footer(&self, cx: &mut Context<Self>) -> Div {
-        let t = theme(cx);
+    fn footer(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t = theme(window, cx);
         let s = &self.draft().pattern;
         let enabled = self.results.prepared.is_ok() && self.blocked().is_none();
         row()
@@ -208,26 +209,28 @@ impl PatternWorkshop {
             .border_t_1()
             .border_color(t.border)
             .when(s.manual.is_none(), |r| {
-                r.child(edit("Match case", s.flags == "u", cx, |s| {
+                r.child(edit("Match case", s.flags == "u", window, cx, |s| {
                     s.session
                         .change(|p| p.flags = if p.flags == "u" { "iu" } else { "u" }.into())
                 }))
             })
             .child(div().flex_1())
-            .child(action("Cancel", NO_STATE, true, cx, |_, _, cx| {
+            .child(action("Cancel", NO_STATE, true, window, cx, |_, _, cx| {
                 cx.emit(WorkshopEvent::Cancel)
             }))
             .child(
-                action("Use pattern", NO_STATE, enabled, cx, |s, _, cx| s.apply(cx))
-                    .when(enabled, |b| b.bg(t.accent).text_color(t.bg)),
+                action("Use pattern", NO_STATE, enabled, window, cx, |s, _, cx| {
+                    s.apply(cx)
+                })
+                .when(enabled, |b| b.bg(t.accent).text_color(t.bg)),
             )
     }
 }
 impl Render for PatternWorkshop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+        let t = theme(w, cx);
         let d = self.draft().clone();
-        let mut editor = stack().child(self.modes(cx));
+        let mut editor = stack().child(self.modes(w, cx));
         if let Some(m) = &d.pattern.manual {
             editor = editor.child(self.manual(m, w, cx))
         } else {
@@ -251,8 +254,8 @@ impl Render for PatternWorkshop {
                 Panel::Filters => self.filters(&d.pattern, w, cx),
             };
             content = content
-                .child(self.regex(cx))
-                .child(self.tabs(cx))
+                .child(self.regex(w, cx))
+                .child(self.tabs(w, cx))
                 .child(inspector);
         }
         if let Err(error) = &self.results.prepared {
@@ -302,11 +305,11 @@ impl Render for PatternWorkshop {
                     .p_2()
                     .justify_between()
                     .child(title("Build a pattern"))
-                    .child(action("Close", NO_STATE, true, cx, |_, _, cx| {
+                    .child(action("Close", NO_STATE, true, w, cx, |_, _, cx| {
                         cx.emit(WorkshopEvent::Cancel)
                     })),
             )
             .child(content)
-            .child(self.footer(cx))
+            .child(self.footer(w, cx))
     }
 }

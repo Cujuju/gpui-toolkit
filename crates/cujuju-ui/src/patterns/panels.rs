@@ -10,6 +10,7 @@ impl PatternWorkshop {
             edit(
                 format!("{} → {}", pair[0].text, pair[1].text),
                 j + 1 == i,
+                w,
                 cx,
                 move |s| s.select(j + 1, Panel::Links),
             )
@@ -18,7 +19,7 @@ impl PatternWorkshop {
         let mut panel = stack()
             .child(row().child(title("Between blocks")).children(pairs))
             .child(row().children(Link::ALL.iter().map(|&l| {
-                edit(l.label(), l == link, cx, move |s| {
+                edit(l.label(), l == link, w, cx, move |s| {
                     s.session.patch(i, |p| p.link = Some(l))
                 })
             })));
@@ -39,10 +40,10 @@ impl PatternWorkshop {
         }
         panel.child(
             row()
-                .child(edit("Merge this pair", NO_STATE, cx, move |s| {
+                .child(edit("Merge this pair", NO_STATE, w, cx, move |s| {
                     s.join(i - 1)
                 }))
-                .child(hint(link.hint(), cx)),
+                .child(hint(link.hint(), w, cx)),
         )
     }
     pub(super) fn message(&mut self, s: &Workshop, w: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -60,12 +61,12 @@ impl PatternWorkshop {
                             ("Entire message", Scope::Full),
                         ]
                         .map(|(label, scope)| {
-                            edit(label, s.scope == scope, cx, move |v| {
+                            edit(label, s.scope == scope, w, cx, move |v| {
                                 v.session.change(|p| p.scope = scope)
                             })
                         }),
                     )
-                    .child(edit("Whole words only", s.whole, cx, |v| {
+                    .child(edit("Whole words only", s.whole, w, cx, |v| {
                         v.session.change(|p| p.whole = !p.whole)
                     })),
             )
@@ -80,7 +81,7 @@ impl PatternWorkshop {
             .child(row().child("Combine patterns").children(
                 [("Require all", Combine::All), ("Accept any", Combine::Any)].map(
                     |(label, combine)| {
-                        edit(label, s.combine == combine, cx, move |v| {
+                        edit(label, s.combine == combine, w, cx, move |v| {
                             v.session.change(|p| p.combine = combine)
                         })
                     },
@@ -89,7 +90,7 @@ impl PatternWorkshop {
             .child(self.field("Other patterns", &s.other, w, cx, |v, t| {
                 v.session.change(|p| p.other = t)
             }))
-            .child(hint(guidance, cx))
+            .child(hint(guidance, w, cx))
     }
     pub(super) fn captures(&mut self, d: &Draft, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let mut panel = stack();
@@ -100,7 +101,7 @@ impl PatternWorkshop {
             panel = panel
                 .child(row().child(title("Remember a value")).children(
                     s.parts.iter().enumerate().map(|(i, p)| {
-                        edit(p.text.clone(), i == d.selected, cx, move |s| {
+                        edit(p.text.clone(), i == d.selected, w, cx, move |s| {
                             s.select(i, Panel::Captures)
                         })
                         .id(("capture", i))
@@ -122,11 +123,12 @@ impl PatternWorkshop {
                 panel = panel.child(row().child(edit(
                     "Numbered capture",
                     part.anon == Some(true),
+                    w,
                     cx,
                     |s| s.patch(|p| p.anon = Some(p.anon != Some(true))),
                 )));
             } else {
-                panel = panel.child(row().child(edit("Remove name", NO_STATE, cx, |s| {
+                panel = panel.child(row().child(edit("Remove name", NO_STATE, w, cx, |s| {
                     s.patch(|p| p.cap = None);
                     s.fields.remove("Capture name");
                 })));
@@ -142,7 +144,7 @@ impl PatternWorkshop {
         panel = panel
             .child(row().children(keys.into_iter().map(|k| {
                 let token = format!("{{{k}}}");
-                action(token.clone(), NO_STATE, true, cx, move |s, w, cx| {
+                action(token.clone(), NO_STATE, true, w, cx, move |s, w, cx| {
                     s.insert(TEMPLATE, &token, w, cx)
                 })
             })))
@@ -155,12 +157,12 @@ impl PatternWorkshop {
                     .iter()
                     .find_map(|(t, _)| p.check(t).alert.filter(|a| !a.is_empty()))
             });
-            panel = panel.child(div().text_color(theme(cx).accent).child(format!(
+            panel = panel.child(div().text_color(theme(w, cx).accent).child(format!(
                 "Alert preview · {}",
                 preview.as_deref().unwrap_or("Add a matching test message.")
             )));
         }
-        panel.child(hint("A named group saves what it matches. Same as earlier reuses it. Insert a capture with braces.",cx))
+        panel.child(hint("A named group saves what it matches. Same as earlier reuses it. Insert a capture with braces.", w, cx))
     }
     pub(super) fn filters(&mut self, s: &Workshop, w: &mut Window, cx: &mut Context<Self>) -> Div {
         use Filter::*;
@@ -175,7 +177,7 @@ impl PatternWorkshop {
                     ("Similar meaning", Meaning),
                 ]
                 .map(|(label, f)| {
-                    edit(label, s.filter == f, cx, move |s| {
+                    edit(label, s.filter == f, w, cx, move |s| {
                         s.session.change(|p| p.filter = f)
                     })
                 }),
@@ -188,6 +190,7 @@ impl PatternWorkshop {
                     .child(edit(
                         "First value in message",
                         s.field.is_empty(),
+                        w,
                         cx,
                         |v| v.session.change(|p| p.field.clear()),
                     ))
@@ -197,7 +200,7 @@ impl PatternWorkshop {
                             .into_iter()
                             .enumerate()
                             .map(|(i, name)| {
-                                edit(name.clone(), s.field == name, cx, move |v| {
+                                edit(name.clone(), s.field == name, w, cx, move |v| {
                                     v.session.change(|p| p.field = name.clone())
                                 })
                                 .id(("field", i))
@@ -219,6 +222,7 @@ impl PatternWorkshop {
                 ))
                 .child(hint(
                     "The number must be strictly above or below the threshold.",
+                    w,
                     cx,
                 )),
             Date => panel
@@ -229,7 +233,11 @@ impl PatternWorkshop {
                     cx,
                     |s, v| s.session.change(|p| p.days = v.parse().ok()),
                 ))
-                .child(hint("Use an ISO date like 2026-12-16. Includes today.", cx)),
+                .child(hint(
+                    "Use an ISO date like 2026-12-16. Includes today.",
+                    w,
+                    cx,
+                )),
             Fuzzy => panel
                 .child(self.field("Target word", &s.term, w, cx, |s, v| {
                     s.session.change(|p| p.term = v)
@@ -240,7 +248,7 @@ impl PatternWorkshop {
                             .into_iter()
                             .enumerate()
                             .map(|(i, label)| {
-                                edit(label, s.distance == i + 1, cx, move |s| {
+                                edit(label, s.distance == i + 1, w, cx, move |s| {
                                     s.session.change(|p| p.distance = i + 1)
                                 })
                             }),
@@ -248,6 +256,7 @@ impl PatternWorkshop {
                 )
                 .child(hint(
                     "An edit adds, removes or replaces one character in a word.",
+                    w,
                     cx,
                 )),
             Meaning => panel
@@ -259,10 +268,11 @@ impl PatternWorkshop {
                         .meaning_hint
                         .clone()
                         .unwrap_or_else(|| "Your app checks meaning after a local match.".into()),
+                    w,
                     cx,
                 )),
             Off => panel,
         };
-        panel.child(hint("Copy regex leaves out filters and templates.", cx))
+        panel.child(hint("Copy regex leaves out filters and templates.", w, cx))
     }
 }

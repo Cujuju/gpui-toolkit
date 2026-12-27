@@ -216,8 +216,8 @@ impl Focusable for TextInput {
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme(window, cx);
         div()
             .id(("input", cx.entity_id()))
             .track_focus(&self.focus.clone().tab_stop(!self.disabled))

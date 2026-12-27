@@ -21,7 +21,7 @@ const PAN_FADE: Pixels = px(18.);
 
 impl Dock {
     /// Built at layout time, so the buttons that fit come from this frame's height.
-    pub(super) fn rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn rail(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let metrics = self.metrics();
         // With every panel pinned open, the rail has nothing to offer.
         let empty = self.state.options.has_rail_divider() && self.state.rail_ids().is_empty();
@@ -29,7 +29,7 @@ impl Dock {
             self.overflowed.clear();
             self.drop_rail();
         }
-        let theme = theme(cx);
+        let theme = theme(window, cx);
         let left = self.state.options.rail_side == RailSide::Left;
         let dock = cx.entity();
         div()
@@ -73,10 +73,10 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
-        let (theme, metrics) = (theme(cx), self.metrics());
+        let (theme, metrics) = (theme(window, cx), self.metrics());
         let surfaces = Surfaces::of(theme);
         let (open, flyout) = (self.state.is_open(id), self.state.is_flyout(id));
-        let accent = self.accent(id, cx);
+        let accent = self.accent(id, window, cx);
         let look = self
             .panels
             .get(id)
@@ -123,18 +123,23 @@ impl Dock {
             })
             .children(self.icon(id, window, cx))
             .child(label)
-            .children(self.count(id, cx))
-            .children(self.badge(id, cx))
+            .children(self.count(id, window, cx))
+            .children(self.badge(id, window, cx))
             .children(marker)
             .child(self.track_outer(Spot::Activator(id.to_owned()), Edges::all(px(1.)), cx));
-        let button = self.activate_with(button, id, Click::Toggle, Lane::Activators, cx);
+        let button = self.activate_with(button, id, Click::Toggle, Lane::Activators, window, cx);
         let button = self.hovering(button, id, cx);
         self.dimmed(self.with_menu(button, id, cx), id)
     }
 
     /// Stands in for the buttons that did not fit, including as the focus and flyout anchor.
-    fn more_button(&mut self, hidden: &[String], cx: &mut Context<Self>) -> Stateful<gpui::Div> {
-        let (theme, metrics) = (theme(cx), self.metrics());
+    fn more_button(
+        &mut self,
+        hidden: &[String],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let (theme, metrics) = (theme(window, cx), self.metrics());
         let label = SharedString::from(format!("{} more panels", hidden.len()));
         // A hidden panel that had focus keeps it here.
         let holder = self.roving.clone().filter(|id| hidden.contains(id));
@@ -234,8 +239,8 @@ impl Dock {
 }
 
 /// Fades the ends of a panned rail that have more buttons past them.
-fn pan_fades(this: &Dock, cx: &App) -> Vec<gpui::Div> {
-    let surface = Surfaces::of(theme(cx)).header;
+fn pan_fades(this: &Dock, window: &Window, cx: &App) -> Vec<gpui::Div> {
+    let surface = Surfaces::of(theme(window, cx)).header;
     let (at, furthest) = (
         this.rail_scroll.offset().y,
         -this.rail_scroll.max_offset().y,
@@ -356,7 +361,7 @@ fn build(
                 .relative()
                 .size_full()
                 .child(strip)
-                .children(pan_fades(this, cx))
+                .children(pan_fades(this, window, cx))
                 .into_any_element()
         });
     }
@@ -385,7 +390,7 @@ fn build(
         strip
             .children(buttons)
             .when(!hidden.is_empty(), |strip| {
-                strip.child(this.more_button(&hidden, cx))
+                strip.child(this.more_button(&hidden, window, cx))
             })
             .into_any_element()
     })

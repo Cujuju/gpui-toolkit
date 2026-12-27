@@ -42,8 +42,8 @@ struct PickList {
 }
 
 impl Render for PickList {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let step = self.step;
         let (rows, chosen) = self
             .demo
@@ -274,8 +274,8 @@ impl FilesDemo {
 }
 
 impl Render for FilesDemo {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         div()
             .flex()
             .flex_none()

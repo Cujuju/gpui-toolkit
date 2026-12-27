@@ -34,7 +34,7 @@ impl Dock {
 impl Render for Dock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare(window, cx);
-        let theme = theme(cx);
+        let theme = theme(window, cx);
         let horizontal = self.horizontal();
         let fill = self.state.options.mode == DockMode::Fill;
         let right = self.state.options.rail_side == RailSide::Right;

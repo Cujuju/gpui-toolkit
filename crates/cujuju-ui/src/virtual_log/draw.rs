@@ -10,7 +10,7 @@ impl VirtualLog {
     fn row(&self, key: String, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let active = self.active() == Some(&key);
         let menu = key.clone();
-        let t = theme(cx);
+        let t = theme(w, cx);
         div()
             .id(key.clone())
             .w_full()

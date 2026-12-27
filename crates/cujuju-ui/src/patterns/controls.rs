@@ -21,8 +21,8 @@ pub(super) fn title(text: impl Into<SharedString>) -> Div {
         .text_sm()
         .child(text.into())
 }
-pub(super) fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_color(theme(cx).muted).child(text.into())
+pub(super) fn hint(text: impl Into<SharedString>, window: &Window, cx: &App) -> Div {
+    div().text_color(theme(window, cx).muted).child(text.into())
 }
 pub(super) fn error_text(text: &str, t: Theme) -> Stateful<Div> {
     div()
@@ -97,11 +97,12 @@ pub(super) fn action(
     label: impl Into<SharedString>,
     pressed: impl Into<Option<bool>>,
     enabled: bool,
+    window: &Window,
     cx: &mut Context<PatternWorkshop>,
     apply: impl Fn(&mut PatternWorkshop, &mut Window, &mut Context<PatternWorkshop>) + 'static,
 ) -> Reveal<Stateful<Div>> {
     let label = label.into();
-    button(label.clone(), label, pressed, enabled, theme(cx)).when(enabled, |b| {
+    button(label.clone(), label, pressed, enabled, theme(window, cx)).when(enabled, |b| {
         b.on_click(cx.listener(move |s, _, w, cx| {
             s.notice.clear();
             apply(s, w, cx);
@@ -112,10 +113,11 @@ pub(super) fn action(
 pub(super) fn edit(
     label: impl Into<SharedString>,
     pressed: impl Into<Option<bool>>,
+    window: &Window,
     cx: &mut Context<PatternWorkshop>,
     apply: impl Fn(&mut PatternWorkshop) + 'static,
 ) -> Reveal<Stateful<Div>> {
-    action(label, pressed, true, cx, move |s, _, _| apply(s))
+    action(label, pressed, true, window, cx, move |s, _, _| apply(s))
 }
 
 pub(super) fn marked(
@@ -145,8 +147,8 @@ mod tests {
     struct Buttons;
 
     impl Render for Buttons {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let t = theme(cx);
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let t = theme(window, cx);
             div()
                 .child(button("Undo", "Undo", NO_STATE, false, t))
                 .child(button("Reset", "Reset", NO_STATE, true, t))

@@ -124,7 +124,7 @@ impl SelectFlyout {
 
 impl RenderOnce for SelectFlyout {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let rtl = TextDirection::is_rtl(cx);
         let is_selected = |option: &SelectOption| self.value.as_ref() == Some(&option.value);
         let rows: Rc<[ComboRow]> = self

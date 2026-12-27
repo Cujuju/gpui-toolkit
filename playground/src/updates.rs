@@ -285,8 +285,8 @@ impl Updates {
         }
     }
 
-    fn controls(&self, session: &Session, cx: &mut Context<Self>) -> Div {
-        let t = theme(cx);
+    fn controls(&self, session: &Session, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t = theme(window, cx);
         let channel = session.fixture.channel();
         let row = || div().flex().flex_wrap().gap_2().items_center();
         let label = move |text| div().w_24().text_color(t.muted).child(text);
@@ -339,8 +339,8 @@ impl Updates {
 }
 
 impl Render for Updates {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let card = div()
             .flex_none()
             .flex()
@@ -394,7 +394,7 @@ impl Render for Updates {
                         .bg(t.surface_2)
                         .child(div().h_full().w(done).rounded_full().bg(t.accent))
                 }))
-                .child(self.controls(session, cx))
+                .child(self.controls(session, window, cx))
                 .child(div().text_xs().text_color(t.muted).child(format!(
                     "Installed {}   ·   {} KB downloaded of a {} KB app",
                     feed::INSTALLED,

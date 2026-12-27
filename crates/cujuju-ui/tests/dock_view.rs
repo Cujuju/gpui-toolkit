@@ -808,6 +808,18 @@ fn a_detached_panel_keeps_its_view_and_redocks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_detached_panel_keeps_the_palette_of_its_dock(cx: &mut TestAppContext) {
+    use cujuju_ui::theme::{Theme, theme};
+    let (_host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    cx.update(|window, cx| Theme::light().apply_to(window, cx));
+    click("activator-a", cx);
+    click("detach-a", cx);
+    let window = other_window(cx).expect("the panel has a window");
+    let mut torn = VisualTestContext::from_window(window, cx);
+    assert_eq!(torn.update(|window, cx| theme(window, cx)), Theme::light());
+}
+
+#[gpui::test]
 fn closing_either_window_leaves_no_stray_panel(cx: &mut TestAppContext) {
     let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
     click("activator-a", cx);

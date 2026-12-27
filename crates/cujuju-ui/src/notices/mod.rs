@@ -6,7 +6,7 @@ mod native;
 mod surface;
 use crate::{
     hooks::Debounce,
-    theme::{Theme, theme},
+    theme::{Theme, app_theme, theme},
 };
 pub use cujuju_core::notices::*;
 use gpui::{
@@ -178,7 +178,7 @@ impl NoticeCenter {
                 content.kind
             );
         }
-        let duration = self.appearance.tone(key, theme(cx)).duration;
+        let duration = self.appearance.tone(key, app_theme(cx)).duration;
         let receipt = self
             .queue_mut(cx)
             .show(input, duration, now(cx), SystemTime::now());

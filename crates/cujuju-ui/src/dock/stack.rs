@@ -72,7 +72,7 @@ impl Dock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = theme(cx);
+        let theme = theme(window, cx);
         let leaf = self.state.is_leaf(id);
         let docked = self.state.is_open(id) && !self.state.is_flyout(id);
         let cards = self.cards();
@@ -117,7 +117,7 @@ impl Dock {
         };
         let opened = self.opened(id, window, cx).filter(|_| !fill);
         let content = docked.then(|| {
-            let content = self.content(id, cx);
+            let content = self.content(id, window, cx);
             let Some(opened) = opened else {
                 return content;
             };
@@ -146,7 +146,7 @@ impl Dock {
     }
 
     fn header(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (theme, metrics) = (theme(cx), self.metrics());
+        let (theme, metrics) = (theme(window, cx), self.metrics());
         let surfaces = Surfaces::of(theme);
         let open = self.state.is_open(id);
         let chevron = if open {
@@ -172,8 +172,9 @@ impl Dock {
             .rounded(RADIUS)
             .child(glyph(chevron, metrics.icon, theme.muted.into()))
             .children(self.heading(id, window, cx))
-            .children(self.badge(id, cx));
-        let activator = self.activate_with(activator, id, Click::Toggle, Lane::Activators, cx);
+            .children(self.badge(id, window, cx));
+        let activator =
+            self.activate_with(activator, id, Click::Toggle, Lane::Activators, window, cx);
         let name = SharedString::from(format!("header-{id}"));
         let header = row(TextDirection::is_rtl(cx))
             .id(name.clone())
@@ -200,7 +201,7 @@ impl Dock {
 
     /// A leaf has a title and a close button. Its host decides when it opens.
     pub(super) fn leaf_bar(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let (theme, metrics) = (theme(cx), self.metrics());
+        let (theme, metrics) = (theme(window, cx), self.metrics());
         let selector = format!("bar-{id}");
         row(TextDirection::is_rtl(cx))
             .debug_selector(move || selector)

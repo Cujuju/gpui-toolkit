@@ -69,14 +69,19 @@ impl Fixtures {
         cx.notify();
     }
 
-    fn trigger(&self, index: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn trigger(
+        &self,
+        index: usize,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let name = ANCHORS[index];
         let weak = cx.weak_entity();
         div()
             .relative()
             .child(
-                button(name, name, theme(cx), self.active == Some(index)).on_click(cx.listener(
-                    move |s, _, _, cx| {
+                button(name, name, theme(window, cx), self.active == Some(index)).on_click(
+                    cx.listener(move |s, _, _, cx| {
                         if s.active == Some(index) {
                             s.close("anchor", cx);
                             return;
@@ -85,8 +90,8 @@ impl Fixtures {
                         s.owner.open(None, false);
                         s.log.update(cx, |l, cx| l.record("opened", name, cx));
                         cx.notify();
-                    },
-                )),
+                    }),
+                ),
             )
             .child(measure(move |m, _, cx| {
                 weak.update(cx, |s, cx| {
@@ -132,8 +137,8 @@ impl DragTarget for Fixtures {
 }
 
 impl Render for Fixtures {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let owner = self.owner.clone();
         let weak = cx.weak_entity();
         let root =
@@ -167,7 +172,7 @@ impl Render for Fixtures {
                                 .bg(t.surface)
                                 .overflow_hidden()
                                 .p_2()
-                                .child(self.trigger(0, cx)),
+                                .child(self.trigger(0, window, cx)),
                         )
                         .child(
                             div()
@@ -179,7 +184,7 @@ impl Render for Fixtures {
                                 .track_scroll(&self.box_scroll)
                                 .p_2()
                                 .bg(t.surface)
-                                .child(self.trigger(1, cx))
+                                .child(self.trigger(1, window, cx))
                                 .children((1..=FILL_ROWS).map(|n| {
                                     div()
                                         .py_1()
@@ -199,7 +204,7 @@ impl Render for Fixtures {
                                 .whitespace_nowrap()
                                 .child("Narrow parent clips this text"),
                         )
-                        .child(div().ml_auto().child(self.trigger(2, cx))),
+                        .child(div().ml_auto().child(self.trigger(2, window, cx))),
                 )
                 .child(
                     div()
@@ -230,7 +235,7 @@ impl Render for Fixtures {
                         .flex_none()
                         .flex()
                         .justify_end()
-                        .child(self.trigger(3, cx)),
+                        .child(self.trigger(3, window, cx)),
                 )
                 .when_some(self.active.and_then(|i| self.anchors[i]), |root, m| {
                     let outside = cx.weak_entity();

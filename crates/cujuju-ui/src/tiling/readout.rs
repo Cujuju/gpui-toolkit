@@ -66,7 +66,7 @@ fn text_width(text: &str, size: Pixels, weight: FontWeight, window: &Window) -> 
 
 /// Share first, pixels second, with the traded pair lit. Positioned in workspace pixels.
 pub fn resize_readout(readout: &Readout, window: &Window, cx: &App) -> AnyElement {
-    let theme = theme(cx);
+    let theme = theme(window, cx);
     let handle = readout.handle;
     let row = handle.split.dir == SplitDir::Row;
     let lengths: Vec<f64> = handle

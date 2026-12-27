@@ -349,7 +349,7 @@ impl DatePicker {
 
 impl RenderOnce for DatePicker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let rtl = TextDirection::is_rtl(cx);
         let metrics = self.size.metrics();
         let today = self.today;
@@ -414,7 +414,7 @@ impl RenderOnce for DatePicker {
             .map(|(item, lines)| lines(&item, dte(&item)))
             .unwrap_or_default();
         let description = describe_entries(&lines);
-        let surface = theme(cx).surface.into();
+        let surface = theme(window, cx).surface.into();
         let legible = move |color| readable(color, surface).to_rgb();
         let ramp = self.ramp.unwrap_or_else(|| {
             let mut ramp = default_dte_ramp();

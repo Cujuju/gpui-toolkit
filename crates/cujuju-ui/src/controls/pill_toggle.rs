@@ -240,7 +240,7 @@ fn dot_left(position: f32, width: f32, dot: f32, inset: f32) -> f32 {
 
 impl RenderOnce for PillToggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let eye = self.appearance == ToggleAppearance::Eye;
         let mixed = self.indeterminate && !eye;
         let inactive = self.disabled || self.read_only || self.loading;

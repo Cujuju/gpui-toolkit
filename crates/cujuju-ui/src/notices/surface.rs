@@ -269,7 +269,7 @@ impl NoticeCenter {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let t = self.appearance.palette.unwrap_or_else(|| theme(cx));
+        let t = self.appearance.palette.unwrap_or_else(|| theme(w, cx));
         let mut ids = Vec::new();
         let weak = cx.weak_entity();
         let handle = w.window_handle();

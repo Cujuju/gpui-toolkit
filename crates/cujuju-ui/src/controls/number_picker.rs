@@ -1046,8 +1046,8 @@ impl NumberPicker {
         px(self.height.unwrap_or(self.size.metrics().height))
     }
 
-    fn cell(&self, seat: Seat, cx: &App) -> Div {
-        let palette = theme(cx);
+    fn cell(&self, seat: Seat, window: &Window, cx: &App) -> Div {
+        let palette = theme(window, cx);
         let font_size = self.font_size.unwrap_or(self.size.metrics().font_size);
         div()
             .flex()
@@ -1075,14 +1075,15 @@ impl NumberPicker {
         state: &Entity<NumberState>,
         seat: Seat,
         collapsed: bool,
+        window: &Window,
         cx: &App,
     ) -> AnyElement {
         let this = state.read(cx);
         let (value, spec) = (this.current(), self.props.spec);
         let (disabled, editable) = (self.props.disabled, self.props.editable);
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let cell = self
-            .cell(seat, cx)
+            .cell(seat, window, cx)
             .map(|cell| {
                 // A collapsed value hugs its digits, so it is never cut off.
                 if collapsed {
@@ -1220,15 +1221,16 @@ impl NumberPicker {
         seat: Seat,
         hold: Option<(Entity<NumberState>, StepDirection)>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let width = width
             .or(self.button_width)
             .unwrap_or(self.size.metrics().button_width);
         let shade = |opacity| palette.surface_2.blend(palette.text.opacity(opacity));
         let button = self
-            .cell(seat, cx)
+            .cell(seat, window, cx)
             .relative()
             .map(|button| {
                 if seat.vertical {
@@ -1269,7 +1271,7 @@ impl NumberPicker {
             .into_any_element()
     }
 
-    fn items(&self, state: &Entity<NumberState>, rtl: bool, cx: &App) -> Div {
+    fn items(&self, state: &Entity<NumberState>, rtl: bool, window: &Window, cx: &App) -> Div {
         let value = state.read(cx).current();
         let disabled = self.props.disabled;
         let vertical = self.layout.is_vertical();
@@ -1306,7 +1308,7 @@ impl NumberPicker {
             };
             let state = state.clone();
             match item {
-                Item::Part(Part::Value) => self.value_cell(&state, seat, false, cx),
+                Item::Part(Part::Value) => self.value_cell(&state, seat, false, window, cx),
                 Item::Part(Part::Step(direction)) => {
                     let (index, key) = match direction {
                         StepDirection::Down => (0, "dec"),
@@ -1324,6 +1326,7 @@ impl NumberPicker {
                         move |event, window, cx| {
                             NumberState::click_step(&state, direction, event, window, cx);
                         },
+                        window,
                         cx,
                     )
                 }
@@ -1344,6 +1347,7 @@ impl NumberPicker {
                             let state = state.clone();
                             on_select(&SegmentApi { value, state }, window, cx);
                         },
+                        window,
                         cx,
                     )
                 }
@@ -1460,7 +1464,7 @@ fn hold_listener(state: Entity<NumberState>, direction: StepDirection) -> impl I
 
 impl RenderOnce for NumberPicker {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = theme(cx);
+        let palette = theme(window, cx);
         let rtl = TextDirection::is_rtl(cx);
         self.props.controlled_open = self.open.is_some();
         let key = ElementId::from((self.id.clone(), "number"));
@@ -1536,12 +1540,12 @@ impl RenderOnce for NumberPicker {
         };
 
         let row = if !collapsible {
-            self.items(&state, rtl, cx).into_any_element()
+            self.items(&state, rtl, window, cx).into_any_element()
         } else if open {
             // This keeps the row's layout. The live control is in the pop-out, so it has no role.
             let commit = state.clone();
             let placeholder = self
-                .cell(Seat::ALONE, cx)
+                .cell(Seat::ALONE, window, cx)
                 .min_w(self.min_value_width())
                 .px(px(self.size.metrics().padding_x))
                 .opacity(OPEN_ANCHOR_OPACITY)
@@ -1558,14 +1562,14 @@ impl RenderOnce for NumberPicker {
                 .child(self.text(value));
             popover_anchor(&popover, placeholder).into_any_element()
         } else {
-            let cell = self.value_cell(&state, Seat::ALONE, true, cx);
+            let cell = self.value_cell(&state, Seat::ALONE, true, window, cx);
             popover_anchor(&popover, cell).into_any_element()
         };
         let panel = (collapsible && open).then(|| {
             let shadow = BoxShadow::new(px(0.), px(SHADOW_OFFSET), black().opacity(SHADOW_OPACITY))
                 .blur_radius(px(SHADOW_BLUR));
             let surface = self
-                .items(&state, rtl, cx)
+                .items(&state, rtl, window, cx)
                 .rounded_full()
                 .bg(palette.surface_2)
                 .shadow(vec![shadow])

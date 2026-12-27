@@ -77,8 +77,8 @@ impl Demo {
     }
 }
 impl Render for Demo {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(window, cx);
         let mut page = div()
             .size_full()
             .max_w(px(if self.narrow { NARROW } else { WIDE }))
