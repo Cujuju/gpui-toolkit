@@ -69,8 +69,7 @@ pub fn bind_input_keys(cx: &mut App) {
         KeyBinding::new(primary("cmd-v", "ctrl-v"), Paste, context),
         KeyBinding::new(primary("cmd-z", "ctrl-z"), Undo, context),
         KeyBinding::new(primary("cmd-shift-z", "ctrl-shift-z"), Redo, context),
-        #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-y", Redo, context),
+        KeyBinding::new(primary("cmd-y", "ctrl-y"), Redo, context),
     ]);
 }
 
@@ -257,7 +256,11 @@ impl Render for TextInput {
             .id(("input", cx.entity_id()))
             .track_focus(&self.focus.clone().tab_stop(!self.disabled))
             .key_context(INPUT_CONTEXT)
-            .role(Role::TextInput)
+            .role(if self.rows > 1 {
+                Role::MultilineTextInput
+            } else {
+                Role::TextInput
+            })
             .report_disabled(self.disabled)
             .when_some(self.label.clone(), |field, label| field.aria_label(label))
             .when(self.rows > 1, |field| {

@@ -110,5 +110,10 @@ fn opt_in_lines_keep_breaks_and_report_each_utf16_rectangle(cx: &mut TestAppCont
     field.read_with(cx, |s, _| assert_eq!(s.selection_utf16(), 2..4));
     cx.simulate_keystrokes("enter");
     cx.simulate_input("new");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z cmd-y"
+    } else {
+        "ctrl-z ctrl-y"
+    });
     field.read_with(cx, |s, _| assert_eq!(s.text(), "🪐\nnew"));
 }
