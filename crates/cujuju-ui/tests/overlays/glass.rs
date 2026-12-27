@@ -243,3 +243,57 @@ fn slider_uses_thumb_travel_and_stops_a_drag_when_disabled(cx: &mut TestAppConte
     cx.press("end");
     assert_eq!(value.get(), 25.);
 }
+
+#[gpui::test]
+fn mixed_slider_previews_commit_once_or_cancel(cx: &mut TestAppContext) {
+    use cujuju_ui::slider::{SliderDrag::*, SliderStyle};
+    use std::cell::Cell;
+    let ((events, disabled), _, cx) = host(
+        cx,
+        |_, _| (Rc::new(RefCell::new(Vec::new())), Rc::new(Cell::new(false))),
+        |(events, disabled), _, _| {
+            let key = events.clone();
+            let drag = events.clone();
+            place(100., 100., 110., 32.).child(
+                slider("width", "Width", 0., 0. ..=96.25, move |value, _, _| {
+                    key.borrow_mut().push(Commit(value))
+                })
+                .mixed(true)
+                .value_text("Mixed")
+                .disabled(disabled.get())
+                .with_style(SliderStyle {
+                    height: px(32.),
+                    thumb_size: px(14.),
+                    inset_track: true,
+                    ..Default::default()
+                })
+                .on_drag(move |event, w, _| {
+                    drag.borrow_mut().push(event);
+                    w.refresh();
+                }),
+            )
+        },
+    );
+    let tree = cx.accessible();
+    assert!(tree.contains("Mixed"), "{tree}");
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_down(at(107., 110.), left, Modifiers::none());
+    cx.simulate_mouse_move(at(155., 110.), left, Modifiers::none());
+    cx.simulate_mouse_up(at(203., 110.), left, Modifiers::none());
+    assert_eq!(events.take(), [Preview(0.), Preview(48.), Commit(96.25)]);
+    cx.press("home");
+    assert_eq!(events.take(), [Commit(0.)]);
+    for reason in ["escape", "capture", "disabled"] {
+        cx.simulate_mouse_down(at(155., 110.), left, Modifiers::none());
+        match reason {
+            "escape" => cx.press("escape"),
+            "capture" => cx.update(|w, _| w.release_pointer()),
+            _ => {
+                disabled.set(true);
+                cx.redraw();
+            }
+        }
+        cx.simulate_mouse_up(at(203., 110.), left, Modifiers::none());
+        assert_eq!(events.take(), [Preview(48.), Cancel], "{reason}");
+    }
+}
