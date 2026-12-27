@@ -356,7 +356,7 @@ impl RenderOnce for PillToggle {
             .role(if mixed { Role::CheckBox } else { Role::Switch })
             .aria_label(self.label)
             .aria_toggled(toggled)
-            .aria_disabled(self.disabled)
+            .report_disabled(self.disabled)
             .map(|toggle| if eye { toggle.rounded_sm() } else { toggle.rounded_full().bg(track) })
             .map(|toggle| {
                 if self.disabled {

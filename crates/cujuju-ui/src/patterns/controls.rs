@@ -70,7 +70,7 @@ pub(super) fn button(
         .role(Role::Button)
         .aria_label(label.clone())
         .when_some(pressed, |b, pressed| b.aria_toggled(pressed.into()))
-        .aria_disabled(!enabled)
+        .report_disabled(!enabled)
         .min_w_0()
         .max_w_full()
         .rounded_md()

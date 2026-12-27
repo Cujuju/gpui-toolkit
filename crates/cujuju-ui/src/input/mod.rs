@@ -223,7 +223,7 @@ impl Render for TextInput {
             .track_focus(&self.focus.clone().tab_stop(!self.disabled))
             .key_context(INPUT_CONTEXT)
             .role(Role::TextInput)
-            .aria_disabled(self.disabled)
+            .report_disabled(self.disabled)
             .when_some(self.label.clone(), |field, label| field.aria_label(label))
             .when(self.rows > 1, |field| {
                 field.on_key_down(cx.listener(Self::line_key))

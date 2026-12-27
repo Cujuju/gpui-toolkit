@@ -29,11 +29,10 @@ pub(crate) fn renderer() -> gpui::Result<Option<Box<dyn PlatformHeadlessRenderer
 #[cfg(windows)]
 mod direct3d {
     use gpui::{
-        DevicePixels, PlatformAtlas, PlatformHeadlessRenderer, Result, Scene, Size,
+        BgraImage, DevicePixels, PlatformAtlas, PlatformHeadlessRenderer, Result, Scene, Size,
         WindowBackgroundAppearance, get_gamma_correction_ratios,
     };
     use gpui_renderer_d3d11::{D3D11Renderer, D3D11Session, FontRenderingParams};
-    use image::RgbaImage;
     use std::sync::Arc;
     use windows::{
         Win32::{
@@ -112,7 +111,7 @@ mod direct3d {
             &mut self,
             scene: &Scene,
             size: Size<DevicePixels>,
-        ) -> Result<RgbaImage> {
+        ) -> Result<BgraImage> {
             self.renderer.resize(size);
             self.renderer
                 .render_to_image(scene, WindowBackgroundAppearance::Opaque)

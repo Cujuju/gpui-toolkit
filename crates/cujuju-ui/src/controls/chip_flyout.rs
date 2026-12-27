@@ -552,7 +552,7 @@ impl ChipFlyout {
             .role(Role::Button)
             .aria_label(name)
             .aria_expanded(open)
-            .aria_disabled(self.disabled)
+            .report_disabled(self.disabled)
             .flex_none()
             .items_center()
             .gap(px(TRIGGER_GAP))

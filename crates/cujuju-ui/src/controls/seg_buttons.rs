@@ -296,7 +296,7 @@ impl RenderOnce for SegButton {
             })
             .aria_label(name)
             .aria_toggled(active.into())
-            .aria_disabled(disabled)
+            .report_disabled(disabled)
             .flex()
             .flex_none()
             .flex_col()

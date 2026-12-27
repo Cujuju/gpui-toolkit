@@ -21,15 +21,17 @@ use cujuju_core::number::{
 };
 use gpui::{
     AccessibleAction, AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
-    FocusHandle, Focusable, FontFeatures, FontWeight, HitboxBehavior, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, ScrollEvent,
-    SharedString, Subscription, Task, TouchDragEvent, TouchPhase, Window, black, canvas, div,
-    prelude::*, px,
+    FocusHandle, Focusable, FontFeatureTag, FontFeatures, FontWeight, HitboxBehavior, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role,
+    ScrollEvent, SharedString, Subscription, Task, TouchDragEvent, TouchPhase, Window, black,
+    canvas, div, prelude::*, px,
 };
-use std::{rc::Rc, sync::Arc, time::Duration};
+use std::{rc::Rc, time::Duration};
 
 const REPEAT_DELAY: Duration = Duration::from_millis(400);
 const REPEAT_INTERVAL: Duration = Duration::from_millis(60);
+/// Digits of equal width, so the value does not shift as it changes.
+const TABULAR_FIGURES: FontFeatureTag = FontFeatureTag::expect_valid(*b"tnum");
 const DISABLED_OPACITY: f32 = 0.3;
 const OPEN_ANCHOR_OPACITY: f32 = 0.45;
 const BORDER: f32 = 1.;
@@ -1059,7 +1061,7 @@ impl NumberPicker {
             .text_color(palette.text)
             .text_size(px(font_size))
             .font_weight(FontWeight::BOLD)
-            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+            .font_features(FontFeatures::new([(TABULAR_FIGURES, 1)]))
             .whitespace_nowrap()
             .map(|cell| seat.shape(cell))
     }
@@ -1097,7 +1099,7 @@ impl NumberPicker {
             .aria_min_numeric_value(spec.min)
             .aria_max_numeric_value(spec.max)
             .aria_value(self.text(value))
-            .aria_disabled(disabled);
+            .report_disabled(disabled);
         if this.editing && editable && !disabled && !collapsed {
             let (keys, home, end) = (state.clone(), state.clone(), state.clone());
             let focus = this.input.focus_handle(cx);
@@ -1239,7 +1241,7 @@ impl NumberPicker {
             .debug_selector(move || format!("number-{key}"))
             .role(Role::Button)
             .aria_label(label)
-            .aria_disabled(disabled)
+            .report_disabled(disabled)
             .child(icon);
         if disabled {
             // Only the symbol fades. A fading background would show what is behind a pop-out.

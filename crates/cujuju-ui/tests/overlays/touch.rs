@@ -18,8 +18,7 @@ pub(crate) fn touch(phase: TouchPhase, position: Point<Pixels>, cx: &mut VisualT
         id: TouchId(1),
         phase,
         position,
-        force: None,
-        predicted_position: None,
+        ..Default::default()
     });
     cx.run_until_parked();
 }

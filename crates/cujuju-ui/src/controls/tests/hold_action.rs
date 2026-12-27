@@ -203,8 +203,7 @@ fn a_second_pointer_neither_restarts_nor_ends_a_hold(cx: &mut TestAppContext) {
             id: TouchId(2),
             phase,
             position: at,
-            force: None,
-            predicted_position: None,
+            ..Default::default()
         });
     }
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
@@ -245,8 +244,8 @@ fn a_key_press_does_not_hide_where_the_mouse_was_released(cx: &mut TestAppContex
     cx.simulate_keystrokes("a");
     cx.simulate_mouse_up(at, LEFT, Modifiers::none());
     frame(cx, STEP * 5);
-    // GPUI itself makes no click of such a release.
-    assert_eq!(log.take(), ["cancel"]);
+    // An early release is a click, as without the key.
+    assert_eq!(log.take(), ["cancel", "click"]);
 }
 
 #[gpui::test]

@@ -911,7 +911,7 @@ fn row_base(
         .gap_2()
         .px(px(ROW_PADDING_X))
         .py(px(ROW_PADDING_Y))
-        .aria_disabled(disabled)
+        .report_disabled(disabled)
         .map(|row| {
             if disabled {
                 row.opacity(DISABLED_OPACITY)

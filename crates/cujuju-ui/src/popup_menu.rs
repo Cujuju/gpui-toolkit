@@ -192,7 +192,7 @@ impl Render for PopupMenu {
                     None => item.label.clone(),
                 })
                 .when_some(item.checked, |row, on| row.aria_toggled(on.into()))
-                .aria_disabled(!enabled)
+                .report_disabled(!enabled)
                 .flex()
                 .items_center()
                 .gap_2()

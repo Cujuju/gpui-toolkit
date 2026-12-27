@@ -106,8 +106,7 @@ fn touch_cancel_is_terminal(cx: &mut gpui::TestAppContext) {
             id: TouchId(1),
             phase,
             position: p + point(px(dx), px(0.)),
-            force: None,
-            predicted_position: None,
+            ..Default::default()
         });
     }
     cx.run_until_parked();
@@ -181,8 +180,7 @@ fn overlay_blocks_touch_drag(cx: &mut gpui::TestAppContext) {
         id: TouchId(1),
         phase: TouchPhase::Started,
         position,
-        force: None,
-        predicted_position: None,
+        ..Default::default()
     });
     v.read_with(cx, |s, cx| assert!(!s.0.read(cx).drag.active()));
 }

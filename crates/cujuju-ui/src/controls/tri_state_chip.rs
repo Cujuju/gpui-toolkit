@@ -341,7 +341,7 @@ impl RenderOnce for TriStateChip {
             .role(Role::Button)
             .aria_label(name)
             .aria_toggled(selected.into())
-            .aria_disabled(self.disabled)
+            .report_disabled(self.disabled)
             .when(selected, |chip| chip.bg(color.opacity(TINT)))
             .children(decoration)
             .children(self.overlay)
