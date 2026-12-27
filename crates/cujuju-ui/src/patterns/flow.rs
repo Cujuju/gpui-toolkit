@@ -126,7 +126,8 @@ impl PatternWorkshop {
                 }
                 let t = theme(cx);
                 let color = tone(b, i, t);
-                let selected = d.selected == i || self.hover == Some(i);
+                let selected = d.selected == i;
+                let hovered = self.hover == Some(i);
                 let caption = if let Some(name) = b.name() {
                     format!("{} · {name}", b.kind.label())
                 } else if b.repeat == Some(Repeat::Optional) {
@@ -154,6 +155,7 @@ impl PatternWorkshop {
                         edit(text.clone(), selected, cx, move |s| {
                             s.select(i, Panel::Block)
                         })
+                        .when(hovered, |b| highlight(b, t))
                         .id(("piece", i))
                         .debug_selector(move || format!("piece-{i}"))
                         .flex()
@@ -177,10 +179,11 @@ impl PatternWorkshop {
                         div()
                             .h(px(BRIDGE_WIDTH))
                             .w_full()
-                            .bg(color.opacity(if selected { 0.35 } else { 0.12 })),
+                            .bg(color.opacity(if selected || hovered { 0.35 } else { 0.12 })),
                     )
                     .child(
                         edit(source, selected, cx, move |s| s.select(i, Panel::Block))
+                            .when(hovered, |b| highlight(b, t))
                             .id(("token", i))
                             .text_color(color),
                     )

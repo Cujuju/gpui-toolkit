@@ -340,33 +340,47 @@ fn page_switch_remounts_and_appearance_refreshes_live_views(cx: &mut gpui::TestA
     assert!(cx.debug_bounds("query").is_some());
 }
 
-/// Windows offers no action for a button that reports itself as selected.
-#[gpui::test]
-fn assistive_technology_can_name_and_use_every_page(cx: &mut gpui::TestAppContext) {
+/// Checks what is on screen: controls have names, and no button reports itself as selected, since
+/// Windows offers no action for one. Returns each node's accessible properties.
+#[cfg(test)]
+fn check_accessible(place: &str, cx: &mut gpui::VisualTestContext) -> Vec<serde_json::Value> {
     const NAMED: [&str; 5] = ["Button", "Heading", "TextInput", "CheckBox", "Tab"];
-    cx.update(bind_keys);
-    let (shell, cx) = cx.add_window_view(Playground::new);
     cx.simulate_accessibility_activation();
-    for page in PAGES {
-        shell.update_in(cx, |shell, window, cx| shell.open(page, window, cx));
-        cx.run_until_parked();
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        let tree = cx
-            .update(|window, _| window.debug_a11y_tree_json())
-            .unwrap();
-        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
-        let mut buttons = 0;
-        for node in tree["nodes"].as_object().unwrap().values() {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    let nodes = tree["nodes"].as_object().unwrap().values();
+    nodes
+        .map(|node| {
             let aria = &node["aria"];
             let role = aria["role"].as_str().unwrap();
             let named = aria["label"].as_str().is_some_and(|name| !name.is_empty());
-            assert!(named || !NAMED.contains(&role), "{}: {node}", page.id);
-            if role == "Button" {
-                assert!(aria["selected"].is_null(), "{}: {node}", page.id);
-                buttons += 1;
-            }
-        }
-        assert!(buttons >= PAGES.len(), "{} drew no navigation", page.id);
+            assert!(named || !NAMED.contains(&role), "{place}: {node}");
+            assert!(
+                role != "Button" || aria["selected"].is_null(),
+                "{place}: {node}"
+            );
+            aria.clone()
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn assistive_technology_can_name_and_use_every_page(cx: &mut gpui::TestAppContext) {
+    cx.update(bind_keys);
+    let (shell, cx) = cx.add_window_view(Playground::new);
+    for page in PAGES {
+        shell.update_in(cx, |shell, window, cx| shell.open(page, window, cx));
+        cx.run_until_parked();
+        let nodes = check_accessible(page.id, cx);
+        let buttons = nodes.iter().filter(|aria| aria["role"] == "Button");
+        assert!(
+            buttons.count() >= PAGES.len(),
+            "{} drew no navigation",
+            page.id
+        );
     }
 }

@@ -45,6 +45,14 @@ pub(super) fn code(text: String, t: Theme) -> impl IntoElement {
 /// The state of a button that only acts.
 pub(super) const NO_STATE: Option<bool> = None;
 
+/// The look of a pressed button, which others can borrow without its state.
+pub(super) fn highlight(button: Stateful<Div>, t: Theme) -> Stateful<Div> {
+    button
+        .border_color(t.accent)
+        .bg(t.surface_2)
+        .text_color(t.accent)
+}
+
 /// `pressed` is the state of a button that has one.
 pub(super) fn button(
     id: impl Into<SharedString>,
@@ -54,7 +62,6 @@ pub(super) fn button(
     t: Theme,
 ) -> Stateful<Div> {
     let pressed = pressed.into();
-    let active = pressed == Some(true);
     let id = id.into();
     let label = label.into();
     div()
@@ -68,9 +75,10 @@ pub(super) fn button(
         .max_w_full()
         .rounded_md()
         .border_1()
-        .border_color(if active { t.accent } else { t.border })
-        .bg(if active { t.surface_2 } else { t.surface })
-        .text_color(if active { t.accent } else { t.text })
+        .border_color(t.border)
+        .bg(t.surface)
+        .text_color(t.text)
+        .when(pressed == Some(true), |b| highlight(b, t))
         .px_2()
         .py_1()
         .text_xs()
