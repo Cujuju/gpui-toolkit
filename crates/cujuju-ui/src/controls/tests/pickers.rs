@@ -1149,3 +1149,27 @@ fn styled_select_measures_the_trigger_and_each_option(cx: &mut TestAppContext) {
     );
     assert_eq!(cx.debug_bounds("option-long").unwrap().size.height, px(40.));
 }
+
+#[gpui::test]
+fn custom_face_keeps_select_interactions(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, (), |_, _, _| {
+        select_flyout(
+            "size",
+            "Size",
+            Some("s".into()),
+            [SelectOption::new("s", "Small")],
+            |_, _, _| {},
+        )
+        .trigger(|label, open| {
+            div()
+                .debug_selector(move || format!("{label}-{open}"))
+                .child("Choose")
+        })
+        .into_any_element()
+    });
+    click(cx, "Small-false");
+    assert!(is_open(cx, "option-s"));
+    assert!(cx.debug_bounds("Small-true").is_some());
+    press(cx, "escape");
+    assert!(cx.debug_bounds("Small-false").is_some());
+}

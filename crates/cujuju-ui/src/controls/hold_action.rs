@@ -732,6 +732,29 @@ mod tests {
     const QUARTER_PROGRESS: f32 = 0.25;
 
     #[test]
+    fn square_corner_starts_along_the_top_edge() {
+        let bounds = Bounds::new(
+            point(px(0.), px(0.)),
+            size(px(INDICATOR_SIZE), px(INDICATOR_SIZE)),
+        );
+        let path = hold_indicator(QUARTER_PROGRESS, gpui::white())
+            .shape(HoldShape::Rect)
+            .parent_border(0., 0.)
+            .stroke_width(2.)
+            .start_at_corner()
+            .placement(StrokePlacement::Center, 0.)
+            .path(bounds)
+            .expect("rectangle path");
+        let painted = PaintedPath::new(path, 1., ContentMask { bounds }, gpui::white().into());
+        let mut paints = Vec::new();
+        painted.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
+        assert_eq!(paints.len(), 1);
+        let stroke = paints[0].bounds;
+        assert!(stroke.size.width > stroke.size.height);
+        assert!(stroke.bottom() < bounds.scale(1.).center().y);
+    }
+
+    #[test]
     fn start_angle_rotates_circle_arc_to_matching_quadrant() {
         let bounds = Bounds::new(
             point(px(0.), px(0.)),

@@ -6,6 +6,7 @@ use cujuju_ui::{
         ContextMenu, ContextMenuOptions, ContextMenuStyle, MenuButton, MenuEntry, MenuItem,
         MenuSlider, Submenu,
     },
+    controls::{HoldShape, StrokePlacement, hold_indicator, pill_indicator},
     glass::{
         GlassBackdrop, GlassStyle, MenuTintKnobs, can_request_window_blur, glass_menu, glass_panel,
         menu_tint_section, set_window_blur,
@@ -112,9 +113,12 @@ impl Surfaces {
         self.fail = failing;
         let closed = this.clone();
         let options = AlertDialogOptions::new("Delete this layout?")
+            .dismiss_on_backdrop(true)
             .with_style(AlertDialogStyle {
                 panel: StyleRefinement::default().rounded(px(12.)).p(px(20.)),
                 title: StyleRefinement::default().text_center(),
+                confirm_hover: StyleRefinement::default().opacity(0.85),
+                cancel_hover: StyleRefinement::default().opacity(0.85),
                 ..Default::default()
             })
             .description("The saved layout is removed from this device. You cannot undo this.")
@@ -224,6 +228,14 @@ impl Surfaces {
             MenuEntry::Divider,
             item("Hold to clear guides")
                 .hold_to_confirm(CLEAR_HOLD)
+                .hold_indicator(|progress| {
+                    hold_indicator(progress, gpui::rgb(0xff6e6e))
+                        .shape(HoldShape::Rect)
+                        .parent_border(0., 0.)
+                        .stroke_width(2.)
+                        .start_at_corner()
+                        .placement(StrokePlacement::Center, 0.)
+                })
                 .into(),
             MenuItem::new("Delete…", move |window, cx| {
                 this.update(cx, |this, cx| this.confirm(false, window, cx))
@@ -512,11 +524,35 @@ impl Render for Surfaces {
                                 )),
                         )
                         .child(div().w(px(110.)).child(zoom))
-                        .child(format!(
-                            "Zoom {}%, grid {}",
-                            self.zoom,
-                            if self.grid { "on" } else { "off" }
-                        )),
+                        .child(format!("Zoom {}%", self.zoom))
+                        .child(
+                            div()
+                                .id("grid-switch")
+                                .role(gpui::Role::Switch)
+                                .aria_label("Grid")
+                                .aria_toggled(self.grid.into())
+                                .tab_index(0)
+                                .focus_visible(move |s| s.bg(t.surface_2))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child("Grid")
+                                .child(
+                                    pill_indicator("grid-indicator", self.grid)
+                                        .animate_track()
+                                        .shadow(vec![
+                                            gpui::BoxShadow::new(px(0.), px(0.), t.border.into())
+                                                .spread_radius(px(1.))
+                                                .inset(),
+                                        ]),
+                                )
+                                .on_click(cx.listener(|page, _, _, cx| {
+                                    page.grid = !page.grid;
+                                    page.record("grid", page.grid, cx);
+                                    cx.notify();
+                                })),
+                        ),
                 ),
             )
             .child(
