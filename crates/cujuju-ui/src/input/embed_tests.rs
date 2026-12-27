@@ -6,13 +6,19 @@ use gpui::{
 
 struct Host {
     height: Pixels,
+    enter_keys: usize,
     input: Entity<TextInput>,
     other: FocusHandle,
 }
 
 impl Render for Host {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .on_key_down(cx.listener(|host, event: &gpui::KeyDownEvent, _, _| {
+                if event.keystroke.key == "enter" {
+                    host.enter_keys += 1;
+                }
+            }))
             .p(px(10.))
             .child(
                 div()
@@ -33,6 +39,7 @@ fn host(
 ) -> (Entity<TextInput>, FocusHandle, &mut VisualTestContext) {
     cx.update(bind_input_keys);
     let (host, cx) = cx.add_window_view(|_, cx| Host {
+        enter_keys: 0,
         height: px(18.),
         input: cx.new(|cx| build(TextInput::new("12", cx))),
         other: cx.focus_handle().tab_stop(true),
@@ -156,6 +163,7 @@ fn a_disabled_input_blocks_edits_until_it_is_enabled(cx: &mut TestAppContext) {
 fn several_lines_take_a_placeholder_and_can_be_disabled(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     let (host, cx) = cx.add_window_view(|_, cx| Host {
+        enter_keys: 0,
         height: px(18.),
         input: cx.new(|cx| {
             TextInput::multiline("", 3, cx)
@@ -176,6 +184,8 @@ fn several_lines_take_a_placeholder_and_can_be_disabled(cx: &mut TestAppContext)
     cx.simulate_input("ab");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("cd");
+    cx.simulate_keystrokes("cmd-enter ctrl-enter");
+    host.read_with(cx, |host, _| assert_eq!(host.enter_keys, 2));
     assert_eq!(text(&input, cx), "ab\ncd");
     // The host has room for one line, so that is the line with the caret.
     let field = input.read_with(cx, |input, _| {
@@ -200,6 +210,7 @@ fn several_lines_take_a_placeholder_and_can_be_disabled(cx: &mut TestAppContext)
 fn plain_rows_fit_and_hit_the_same_two_lines(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     let (host, cx) = cx.add_window_view(|_, cx| Host {
+        enter_keys: 0,
         height: px(36.),
         input: cx.new(|cx| {
             TextInput::multiline("ab\ncd", 3, cx)

@@ -63,6 +63,12 @@ impl Default for SliderStyle {
     }
 }
 
+impl SliderStyle {
+    fn thumb_width(&self, bounds: Bounds<Pixels>) -> f32 {
+        f32::from(self.thumb_size.clamp(px(0.), bounds.size.width.max(px(0.))))
+    }
+}
+
 /// A controlled slider. The owner stores the proposed value and requests a render.
 #[derive(IntoElement)]
 pub struct Slider {
@@ -159,7 +165,7 @@ impl Change {
     }
 
     fn to_pointer(&self, x: Pixels, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let thumb = f32::from(self.style.thumb_size.min(bounds.size.width));
+        let thumb = self.style.thumb_width(bounds);
         let travel = f32::from(bounds.size.width) - thumb;
         let fraction = (f32::from(x - bounds.left()) - thumb / 2.) / travel.max(1.);
         let (min, max) = (*self.range.start(), *self.range.end());
@@ -295,7 +301,7 @@ fn paint_slider(
         },
         move |bounds, _, window, _| {
             let center = bounds.center().y;
-            let thumb = f32::from(style.thumb_size.min(bounds.size.width));
+            let thumb = style.thumb_width(bounds);
             let thickness = f32::from(style.track_height);
             let at = |fraction: f32| {
                 bounds.left() + px(thumb / 2.) + (bounds.size.width - px(thumb)) * fraction

@@ -506,3 +506,33 @@ fn a_dialog_covers_an_applications_own_segment_hint(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("custom-hint").is_none());
 }
+
+#[gpui::test]
+fn segment_styles_follow_the_active_state(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, false, |active, _, _| {
+        div()
+            .debug_selector(|| "styled-segment".into())
+            .child(
+                seg_group("tools", "Tools")
+                    .with_style(SegStyle {
+                        active: gpui::StyleRefinement::default().h(px(34.)),
+                        inactive: gpui::StyleRefinement::default().h(px(24.)),
+                    })
+                    .buttons([seg_button("pen", "Pen").active(*active)]),
+            )
+            .into_any_element()
+    });
+    assert_eq!(
+        cx.debug_bounds("styled-segment").unwrap().size.height,
+        px(24.)
+    );
+    view.update(cx, |view, cx| {
+        view.state = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.debug_bounds("styled-segment").unwrap().size.height,
+        px(34.)
+    );
+}

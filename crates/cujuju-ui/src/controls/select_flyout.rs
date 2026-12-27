@@ -72,7 +72,10 @@ impl SelectOption {
 
 #[derive(Clone, Default)]
 pub struct SelectStyle {
+    /// The focusable wrapper controls how much room the select takes in a flex layout.
+    pub root: gpui::StyleRefinement,
     pub trigger: gpui::StyleRefinement,
+    pub hover: gpui::StyleRefinement,
     pub chevron: gpui::StyleRefinement,
     pub panel: gpui::StyleRefinement,
     pub list: gpui::StyleRefinement,
@@ -83,6 +86,7 @@ pub struct SelectStyle {
 
 #[derive(IntoElement)]
 pub struct SelectFlyout {
+    underlay: Option<AnyElement>,
     placement: Placement,
     style: Option<Rc<SelectStyle>>,
     id: ElementId,
@@ -108,6 +112,7 @@ pub fn select_flyout(
         value,
         options: options.into_iter().collect(),
         placeholder: "Select…".into(),
+        underlay: None,
         placement: Placement::BelowStart,
         style: None,
         title: None,
@@ -117,10 +122,19 @@ pub fn select_flyout(
 }
 
 impl SelectFlyout {
+    /// An absolutely positioned decoration beneath the trigger contents.
+    #[must_use]
+    pub fn trigger_underlay(mut self, decoration: impl IntoElement) -> Self {
+        self.underlay = Some(decoration.into_any_element());
+        self
+    }
+
+    #[must_use]
     pub fn placement(mut self, placement: Placement) -> Self {
         self.placement = placement;
         self
     }
+
     #[must_use]
     pub fn with_style(mut self, style: SelectStyle) -> Self {
         self.style = Some(Rc::new(style));
@@ -215,6 +229,13 @@ impl RenderOnce for SelectFlyout {
                     .text_size(px(FONT_SIZE))
                     .text_color(if known { palette.text } else { palette.muted })
                     .host_style(self.style.as_ref().map(|s| &s.trigger))
+                    .when_some(
+                        self.style.clone().filter(|_| !self.disabled),
+                        |face, style| face.hover(move |hover| hover.host_style(Some(&style.hover))),
+                    )
+                    .when_some(self.underlay, |face, underlay| {
+                        face.relative().child(underlay)
+                    })
                     .children(selected_icon.map(|icon| icon()))
                     .child(div().flex_1().min_w_0().truncate().child(text))
                     .child(
@@ -269,6 +290,7 @@ impl RenderOnce for SelectFlyout {
                     .collect(),
             },
         )
+        .host_style(self.style.as_ref().map(|s| &s.root))
         .when_some(self.title, |root, title| {
             root.aria_description(title.clone()).tooltip(hint(title))
         })

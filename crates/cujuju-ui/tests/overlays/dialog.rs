@@ -540,3 +540,20 @@ fn the_buttons_stay_in_view_below_a_long_description(cx: &mut TestAppContext) {
     cx.press("tab enter");
     assert_eq!(taken(&log), ["confirmed"]);
 }
+
+#[gpui::test]
+fn styled_dialog_respects_the_host_width_limit_and_button_sizes(cx: &mut TestAppContext) {
+    use cujuju_ui::alert_dialog::AlertDialogStyle;
+    let (dialog, _, cx) = page(cx);
+    open(
+        &dialog,
+        delete().with_style(AlertDialogStyle {
+            panel: gpui::StyleRefinement::default().max_w(px(240.)),
+            confirm: gpui::StyleRefinement::default().h(px(38.)),
+            ..Default::default()
+        }),
+        cx,
+    );
+    assert_eq!(cx.bounds("alert-dialog").size.width, px(240.));
+    assert_eq!(cx.bounds(CONFIRM).size.height, px(38.));
+}

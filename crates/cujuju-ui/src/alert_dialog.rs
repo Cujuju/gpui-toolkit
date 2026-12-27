@@ -773,6 +773,7 @@ impl Render for AlertDialog {
                 panel.aria_description(text)
             })
             .w(px(WIDTH).min(viewport.width - px(WINDOW_MARGIN * 2.)))
+            .max_w((viewport.width - px(WINDOW_MARGIN * 2.)).max(px(0.)))
             .max_h(viewport.height - px(WINDOW_MARGIN * 2.))
             .overflow_hidden()
             .flex()
@@ -787,7 +788,6 @@ impl Render for AlertDialog {
             .text_sm()
             .text_color(palette.text)
             .host_style(options.style.as_ref().map(|s| &s.panel))
-            .max_w((viewport.width - px(WINDOW_MARGIN * 2.)).max(px(0.)))
             .child(text)
             .child(actions);
 

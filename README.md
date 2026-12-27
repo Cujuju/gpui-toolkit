@@ -46,6 +46,16 @@ unnecessary for the macOS build. Linux builds enable Wayland and X11.
 Register [input key bindings](crates/cujuju-ui/src/input/mod.rs) once at startup.
 Create a focusable field with `cx.new(|cx| TextInput::new("", cx))` and observe
 the entity for changes. Check `is_composing()` before committing edits.
+Multiline inputs leave Cmd+Enter and Ctrl+Enter to the host. Use `input::INPUT_CONTEXT`
+for additional bindings. Set `TextInputStyle::row_height` on plain multiline fields to
+match the height available in the host.
+
+Use `.with_style(...)` for per-control overrides. For example, give `SegStyle::active`
+a GPUI `StyleRefinement` with your fill, border and text colors. Unset fields retain the
+control defaults. See the [pickers and segments](playground/src/controls.rs) and
+[menus, sliders, dialogs and tooltips](playground/src/surfaces.rs). Pass trigger bounds
+in window coordinates to `ContextMenu::open_anchored`. Use `MenuItem::hold_to_confirm`
+to require a continuous pointer, Enter or Space press.
 
 The [hooks](crates/cujuju-ui/src/hooks/mod.rs) use GPUI entity and frame lifetimes.
 Keep each Escape owner in its view and route keys from a shared focus ancestor.
@@ -79,6 +89,7 @@ pointer, Enter and Space can hold it.
 
 ### GPUI version
 
+`cujuju-ui` leaves GPUI default features off. Enable the features your app needs directly.
 The workspace patches GPUI to a revision newer than the 0.3.0 release. Cargo ignores the patches of
 a dependency, so an app must copy the `[patch.crates-io]` entries of [Cargo.toml](Cargo.toml).
 

@@ -355,6 +355,8 @@ pub struct ContextMenuStyle {
     pub row: gpui::StyleRefinement,
     pub hover: gpui::StyleRefinement,
     pub checked: gpui::StyleRefinement,
+    pub danger: gpui::StyleRefinement,
+    pub shortcut: gpui::StyleRefinement,
     pub icon: gpui::StyleRefinement,
 }
 
@@ -1069,8 +1071,7 @@ impl ContextMenu {
         let hold = self.levels[level].holds.entry(row).or_insert_with(|| {
             let action = item.on_click.clone();
             let keep = item.keep_open;
-            let redraw = menu.clone();
-            cx.new(|cx| {
+            let hold = cx.new(|cx| {
                 HoldAction::new(HoldConfig::new(duration), window, cx, move |window, cx| {
                     let Some(menu) = menu.upgrade() else { return };
                     let state = menu.read(cx);
@@ -1082,10 +1083,9 @@ impl ContextMenu {
                         Self::activate(&menu, &action, keep, window, cx);
                     }
                 })
-                .on_progress(move |_, _, cx| {
-                    redraw.update(cx, |_, cx| cx.notify()).ok();
-                })
-            })
+            });
+            cx.observe(&hold, |_, _, cx| cx.notify()).detach();
+            hold
         });
         Some(hold.clone())
     }
@@ -1137,7 +1137,10 @@ impl ContextMenu {
                     .when(checked == Some(true), |item| {
                         item.host_style(style.as_ref().map(|s| &s.checked))
                     })
-                    .when(item.danger, |item| item.text_color(danger))
+                    .when(item.danger, |item| {
+                        item.text_color(danger)
+                            .host_style(style.as_ref().map(|s| &s.danger))
+                    })
                     .when(!item.disabled, |item| {
                         item.when_some(focus, |item, focus| item.track_focus(&focus))
                             .map(|item| {
@@ -1174,6 +1177,7 @@ impl ContextMenu {
                             .flex_none()
                             .text_xs()
                             .text_color(palette.text_muted)
+                            .host_style(style.as_ref().map(|s| &s.shortcut))
                             .child(keys)
                     }))
                     .children(checked.map(|checked| {
