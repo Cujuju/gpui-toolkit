@@ -517,6 +517,7 @@ fn segment_styles_follow_the_active_state(cx: &mut TestAppContext) {
                     .with_style(SegStyle {
                         active: gpui::StyleRefinement::default().h(px(34.)),
                         inactive: gpui::StyleRefinement::default().h(px(24.)),
+                        ..Default::default()
                     })
                     .buttons([seg_button("pen", "Pen").active(*active)]),
             )

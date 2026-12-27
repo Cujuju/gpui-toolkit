@@ -151,6 +151,13 @@ impl TextInput {
         self
     }
 
+    /// Keep direct focus and editing available when skipping this field during Tab traversal.
+    #[must_use]
+    pub fn tab_stop(mut self, enabled: bool) -> Self {
+        self.focus = self.focus.tab_stop(enabled);
+        self
+    }
+
     /// Shown while the input is empty.
     #[must_use]
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
@@ -259,7 +266,11 @@ impl Render for TextInput {
         let palette = theme(window, cx);
         div()
             .id(("input", cx.entity_id()))
-            .track_focus(&self.focus.clone().tab_stop(!self.disabled))
+            .track_focus(&if self.disabled {
+                self.focus.clone().tab_stop(false)
+            } else {
+                self.focus.clone()
+            })
             .key_context(INPUT_CONTEXT)
             .role(if self.rows > 1 {
                 Role::MultilineTextInput

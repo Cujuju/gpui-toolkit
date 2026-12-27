@@ -343,3 +343,36 @@ fn a_new_field_keeps_focus_when_a_popover_is_hidden_with_it(cx: &mut TestAppCont
         );
     }
 }
+
+#[gpui::test]
+fn tab_skips_directly_focusable_editors(cx: &mut TestAppContext) {
+    use cujuju_ui::input::TextInput;
+    use gpui::Focusable;
+    let ((before, editor, after), _, cx) = host(
+        cx,
+        |_, cx| {
+            (
+                cx.focus_handle().tab_stop(true),
+                cx.new(|cx| TextInput::multiline("", 2, cx).tab_stop(false)),
+                cx.focus_handle().tab_stop(true),
+            )
+        },
+        |(before, editor, after), _, _| {
+            div()
+                .child(div().id("before").track_focus(before))
+                .child(editor.clone())
+                .child(div().id("after").track_focus(after))
+        },
+    );
+    cx.update(|w, cx| {
+        w.focus(&before, cx);
+        w.focus_next(cx);
+    });
+    assert!(cx.has_focus(&after));
+    let field = cx.update(|w, cx| {
+        let field = editor.read(cx).focus_handle(cx);
+        w.focus(&field, cx);
+        field
+    });
+    assert!(cx.has_focus(&field));
+}
