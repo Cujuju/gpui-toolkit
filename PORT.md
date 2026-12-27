@@ -143,7 +143,7 @@ GPUI 0.3.0 X11 repeats report `is_held: false`: without reactivation a spent Spa
 while a repeat after deactivation and reactivation re-arms panning and lets release click the
 focused control. Hosts draw peeking content from the tile's `peek` box. GPUI accessibility tree
 tests in [dock_view.rs](crates/cujuju-ui/tests/dock_view.rs) verify via
-`Window::debug_a11y_tree_json()` stable AccessKit IDs, spoken labels, `TabList`, `Tab` (`selected`
+`Window::debug_a11y_tree_json()` stable AccessKit IDs, accessible labels, `TabList`, `Tab` (`selected`
 without `expanded`), `TabPanel` and `Region` nodes, column title buttons, overflowed and removed
 panels, floated flyout dialogs, and detached window regions. The rail `TabList` also sets AccessKit
 `multiselectable` via `A11ySubtreeBuilder::parent_node()` whenever multiple rail tabs can be
@@ -160,7 +160,7 @@ desktop runs are in the [parity audit](docs/parity-audit.md).
 
 - [x] `tri-state-chip` — cycle, maintain disjoint ordered groups and preserve snapshots. [Model and tests](crates/cujuju-core/src/selection.rs)
 - [x] `tri-state-chip` — controlled glyph variant, click and keyboard activation. [Control](crates/cujuju-ui/src/controls/tri_state_chip.rs) and [interaction tests](playground/src/filters.rs)
-- [x] `tri-state-chip` — disabled state, custom cycle, label and glyph overrides, accessible announcements and remaining indicators. [Control tests](crates/cujuju-ui/src/controls/tests/simple.rs) and [live variants](playground/src/controls.rs)
+- [x] `tri-state-chip` — disabled state, custom cycle, label and glyph overrides, accessible state labels and remaining indicators. [Control tests](crates/cujuju-ui/src/controls/tests/simple.rs) and [live variants](playground/src/controls.rs)
 - [x] `chip-flyout` — multi and tri-state selection, active chips, stable group ordering, tabs, async search and focus return. [Model](crates/cujuju-core/src/chips.rs), [control](crates/cujuju-ui/src/controls/chip_flyout.rs), [tests](crates/cujuju-ui/src/controls/tests/chips.rs) and [option tests](crates/cujuju-ui/src/controls/tests/options.rs)
 - [x] `select-flyout` — list navigation, typeahead, scrolling, disabled options, selection and focus return. [List model](crates/cujuju-core/src/list.rs), [control](crates/cujuju-ui/src/controls/select_flyout.rs) and [tests](crates/cujuju-ui/src/controls/tests/pickers.rs)
 - [x] `editable-list-row` — activate, rename, commit on blur, retry failure, busy handling, confirmation, reorder, leading controls, button hints and menu keys. [Edit model](crates/cujuju-core/src/edit.rs), [control](crates/cujuju-ui/src/controls/editable_list_row.rs), [tests](crates/cujuju-ui/src/controls/tests/editable.rs) and [option tests](crates/cujuju-ui/src/controls/tests/options.rs)
