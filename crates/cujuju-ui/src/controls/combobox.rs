@@ -136,6 +136,9 @@ pub(crate) struct ComboSpec {
     pub placement: Placement,
     pub match_trigger_width: bool,
     pub consume_outside_press: bool,
+    pub occlude_backdrop: bool,
+    pub anchor_insets: gpui::Edges<gpui::Pixels>,
+    pub independent_hover: bool,
     /// Set for a pop-out, which opens this far away on the side that has room.
     pub popout_gap: Option<Pixels>,
     /// Set when the owner decides whether the list is open.
@@ -503,8 +506,10 @@ pub(crate) fn combobox(
                     row.aria_description(title.clone()).tooltip(hint(title))
                 })
                 .when(*enabled, |row| {
-                    row.cursor_pointer().on_mouse_move(move |_, _, cx| {
-                        hover.activate(Some(index), false, cx);
+                    row.cursor_pointer().when(!spec.independent_hover, |row| {
+                        row.on_mouse_move(move |_, _, cx| {
+                            hover.activate(Some(index), false, cx);
+                        })
                     })
                 })
                 .on_click(move |_, window, cx| {
@@ -535,6 +540,8 @@ pub(crate) fn combobox(
             .child(content);
         anchored_popover(&popover, place.around(surface))
             .placement(spec.placement)
+            .anchor_insets(spec.anchor_insets)
+            .occlude_backdrop(spec.occlude_backdrop)
             .when(spec.match_trigger_width, |panel| panel.match_anchor_width())
             .when_some(spec.popout_gap, pop_out)
             .role(Role::ListBox)

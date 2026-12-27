@@ -376,6 +376,7 @@ pub struct ContextMenuOptions {
     min_width: Pixels,
     solid: bool,
     consume_outside_press: bool,
+    occlude_backdrop: bool,
     on_close: Option<Action>,
 }
 
@@ -384,6 +385,13 @@ impl ContextMenuOptions {
     pub fn consume_outside_press(mut self) -> Self {
         self.consume_outside_press = true;
         self
+    }
+
+    /// Block pointer hover behind the open menu and consume its dismissal press.
+    #[must_use]
+    pub fn occlude_backdrop(mut self) -> Self {
+        self.occlude_backdrop = true;
+        self.consume_outside_press()
     }
 
     #[must_use]
@@ -400,6 +408,7 @@ impl ContextMenuOptions {
             min_width: px(MIN_WIDTH),
             solid: false,
             consume_outside_press: false,
+            occlude_backdrop: false,
             on_close: None,
         }
     }
@@ -1483,6 +1492,7 @@ impl ContextMenu {
             return level_panel.into_any_element();
         }
         level_panel
+            .occlude_backdrop(self.options.occlude_backdrop)
             .on_outside_press(move |event, window, cx| {
                 pressed
                     .update(cx, |menu, cx| {

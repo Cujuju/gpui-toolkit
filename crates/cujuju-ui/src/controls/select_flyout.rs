@@ -87,6 +87,8 @@ pub struct SelectStyle {
     pub panel: gpui::StyleRefinement,
     pub list: gpui::StyleRefinement,
     pub row: gpui::StyleRefinement,
+    /// When set, pointer hover leaves the keyboard-active row unchanged.
+    pub row_hover: Option<gpui::StyleRefinement>,
     pub active: gpui::StyleRefinement,
     pub selected: gpui::StyleRefinement,
 }
@@ -95,7 +97,9 @@ pub struct SelectStyle {
 pub struct SelectFlyout {
     on_open_change: Option<On<bool>>,
     match_trigger_width: bool,
+    anchor_insets: gpui::Edges<gpui::Pixels>,
     consume_outside_press: bool,
+    occlude_backdrop: bool,
     truncate_labels: bool,
     trigger: Option<Box<dyn FnOnce(SharedString, bool) -> AnyElement>>,
     placement: Placement,
@@ -126,7 +130,9 @@ pub fn select_flyout(
         trigger: None,
         on_open_change: None,
         match_trigger_width: false,
+        anchor_insets: Default::default(),
         consume_outside_press: false,
+        occlude_backdrop: false,
         truncate_labels: false,
         placement: Placement::BelowStart,
         style: None,
@@ -137,6 +143,13 @@ pub fn select_flyout(
 }
 
 impl SelectFlyout {
+    /// Measure placement and minimum width inside the trigger's border.
+    #[must_use]
+    pub fn anchor_insets(mut self, insets: gpui::Edges<gpui::Pixels>) -> Self {
+        self.anchor_insets = insets;
+        self
+    }
+
     /// Keep the list at least as wide as the trigger, within the window.
     pub fn match_trigger_width(mut self) -> Self {
         self.match_trigger_width = true;
@@ -147,6 +160,13 @@ impl SelectFlyout {
     pub fn consume_outside_press(mut self) -> Self {
         self.consume_outside_press = true;
         self
+    }
+
+    /// Block pointer hover behind the open menu and consume its dismissal press.
+    #[must_use]
+    pub fn occlude_backdrop(mut self) -> Self {
+        self.occlude_backdrop = true;
+        self.consume_outside_press()
     }
 
     /// Ellipsize labels inside constrained rows. Accessibility and search keep the full label.
@@ -246,6 +266,9 @@ impl RenderOnce for SelectFlyout {
             on_open_change: self.on_open_change,
             match_trigger_width: self.match_trigger_width,
             consume_outside_press: self.consume_outside_press,
+            occlude_backdrop: self.occlude_backdrop,
+            anchor_insets: self.anchor_insets,
+            independent_hover: self.style.as_ref().is_some_and(|s| s.row_hover.is_some()),
             on_commit: Rc::new(move |index, window, cx| on_change(&values[index], window, cx)),
         };
         let options = self.options;
@@ -337,6 +360,16 @@ impl RenderOnce for SelectFlyout {
                                     .text_color(palette.accent)
                                     .host_style(self.style.as_ref().map(|s| &s.selected))
                             })
+                            .when_some(
+                                self.style
+                                    .as_ref()
+                                    .and_then(|s| s.row_hover.as_ref())
+                                    .filter(|_| state.enabled),
+                                |row, hover| {
+                                    let hover = hover.clone();
+                                    row.hover(move |s| s.host_style(Some(&hover)))
+                                },
+                            )
                             .when(!state.enabled, |row| {
                                 row.opacity(disabled_opacity).cursor_not_allowed()
                             })

@@ -394,6 +394,9 @@ impl RenderOnce for DatePicker {
         let spec = ComboSpec {
             match_trigger_width: false,
             consume_outside_press: false,
+            occlude_backdrop: false,
+            anchor_insets: Default::default(),
+            independent_hover: false,
             id: self.id,
             label: self.label,
             value: text.clone(),

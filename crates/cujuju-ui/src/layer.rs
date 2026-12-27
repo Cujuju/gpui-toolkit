@@ -686,6 +686,7 @@ pub(crate) struct Floating {
     /// Held while queued.
     pending: Option<Rc<()>>,
     presses: bool,
+    occlude_backdrop: bool,
     part: usize,
     content: Option<AnyElement>,
     place: Option<Place>,
@@ -704,6 +705,7 @@ pub(crate) fn floating(
         round: 0,
         pending: None,
         presses: !layer.record.is_hint(),
+        occlude_backdrop: false,
         part: 0,
         content: Some(content.into_any_element()),
         place: Some(Box::new(place)),
@@ -713,6 +715,11 @@ pub(crate) fn floating(
 }
 
 impl Floating {
+    pub fn occlude_backdrop(mut self, occlude: bool) -> Self {
+        self.occlude_backdrop = occlude;
+        self
+    }
+
     /// Orders the panels of a surface that has several, such as a menu and its submenus.
     pub fn part(mut self, part: usize) -> Self {
         self.part = part;
@@ -880,6 +887,7 @@ impl Element for FloatingElement {
                 round,
                 pending: None,
                 presses: this.presses,
+                occlude_backdrop: this.occlude_backdrop,
                 part: this.part,
                 content: Some(content),
                 place: Some(place),
@@ -903,6 +911,13 @@ impl Element for FloatingElement {
         if let Some(origin) = place(measured, window, cx) {
             if this.part == 0 {
                 this.layer.mark_drawn(window, cx);
+                // Insert before panel hitboxes so the menu and its descendants still receive input.
+                if this.occlude_backdrop {
+                    window.insert_hitbox(
+                        Bounds::new(Default::default(), window.viewport_size()),
+                        HitboxBehavior::BlockMouse,
+                    );
+                }
             }
             let bounds = Bounds::new(origin, measured);
             if this.presses {
