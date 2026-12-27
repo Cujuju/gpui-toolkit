@@ -10,11 +10,13 @@ use cujuju_core::{
 use cujuju_ui::{
     TriState, TriStateSelection,
     controls::{
-        ChipIndicator, ChipTab, CollapsibleVariant, EditableItem, Expiration, ExpirationState,
-        HoldAction, HoldShape, NumberLayout, NumberSegment, PickerSize, PressEffect, SegRole,
-        SegStyle, SelectOption, SelectStyle, TextDirection, ToggleAppearance, chip_flyout,
-        collapsible, date_picker, editable_list_flyout, editable_list_row, hold_indicator,
-        number_picker, pill_toggle, seg_button, seg_group, select_flyout, tri_state_chip,
+        CheckboxStyle, ChipIndicator, ChipTab, CollapsibleVariant, EditableItem, Expiration,
+        ExpirationState, HoldAction, HoldShape, NumberLayout, NumberSegment, PickerSize,
+        PressEffect, SegRole, SegStyle, SelectOption, SelectStyle, ShortcutEvent, SwatchStyle,
+        TextDirection, ToggleAppearance, button, checkbox, chip_flyout, collapsible, color_swatch,
+        date_picker, editable_list_flyout, editable_list_row, hold_indicator, keycap,
+        number_picker, pill_toggle, seg_button, seg_group, select_flyout, shortcut_recorder,
+        tri_state_chip,
     },
     hooks::FocusScrollExt,
     theme::theme,
@@ -76,6 +78,10 @@ struct Controls {
     holds: [Entity<HoldAction>; 3],
     rows: Vec<EditableItem>,
     checked: bool,
+    recording: bool,
+    shortcut: Vec<String>,
+    highlight: bool,
+    color: &'static str,
     lists: Vec<EditableItem>,
     active_list: SharedString,
     lists_open: bool,
@@ -143,6 +149,10 @@ impl Controls {
                 .map(|name| EditableItem::new(name, name))
                 .into(),
             checked: true,
+            recording: false,
+            shortcut: vec!["Ctrl".into(), "H".into()],
+            highlight: true,
+            color: "Blue",
             lists: ["Watchlist", "Earnings", "Swing", "Archive"]
                 .map(|name| EditableItem::new(name, name))
                 .into(),
@@ -438,6 +448,131 @@ impl Controls {
                             .show_range(),
                     ),
             )
+    }
+
+    fn shortcut_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t = theme(window, cx);
+        let button = button("shortcut", "Edit shortcut")
+            .into_div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded_md()
+            .p_2()
+            .border_1()
+            .border_color(t.border)
+            .focus_visible(move |s| s.border_color(t.accent))
+            .aria_description(if self.recording {
+                "Press keys".to_owned()
+            } else {
+                self.shortcut.join(" + ")
+            })
+            .when(self.recording, |button| {
+                button.bg(t.surface_2).child("Press keys…")
+            })
+            .when(!self.recording, |button| {
+                button.children(self.shortcut.iter().map(|s| {
+                    keycap(s.clone()).with_style(StyleRefinement::default().rounded(px(4.)))
+                }))
+            });
+        let view = cx.weak_entity();
+        let recorder = shortcut_recorder(button, self.recording, move |event, _, cx| {
+            view.update(cx, |this, cx| {
+                match event {
+                    ShortcutEvent::Start => this.recording = true,
+                    ShortcutEvent::Cancel => this.recording = false,
+                    ShortcutEvent::Key(key) => {
+                        let m = key.modifiers();
+                        let mut parts: Vec<_> = [
+                            (m.control, "Ctrl"),
+                            (m.alt, "Alt"),
+                            (m.shift, "Shift"),
+                            (
+                                m.platform,
+                                if cfg!(target_os = "macos") {
+                                    "Cmd"
+                                } else {
+                                    "Super"
+                                },
+                            ),
+                        ]
+                        .into_iter()
+                        .filter(|(held, _)| *held)
+                        .map(|(_, name)| name.to_owned())
+                        .collect();
+                        parts.push(key.key().to_uppercase());
+                        this.record("shortcut", parts.join(" + "), cx);
+                        this.shortcut = parts;
+                        this.recording = false;
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        card("Shortcut recorder", window, cx).child(line().child(recorder).child(note(
+            "Click to edit · Esc to cancel",
+            window,
+            cx,
+        )))
+    }
+
+    fn swatch_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t = theme(window, cx);
+        let swatches = [
+            ("Blue", Some(t.accent)),
+            ("Green", Some(t.green)),
+            ("Red", Some(t.red)),
+            ("No fill", None),
+        ];
+        let choices = seg_group("ink", "Ink color")
+            .role(SegRole::Radio)
+            .buttons(swatches.map(|(name, color)| {
+                let active = self.color == name;
+                let view = cx.weak_entity();
+                seg_button(name, name)
+                    .active(active)
+                    .height(36.)
+                    .padding_x(5.)
+                    .content(
+                        color_swatch(color.map(Into::into), active).with_style(SwatchStyle {
+                            selected: StyleRefinement::default().border_color(t.text),
+                            ..Default::default()
+                        }),
+                    )
+                    .on_click(move |_, cx| {
+                        view.update(cx, |this, cx| {
+                            this.color = name;
+                            this.record("color", name, cx);
+                        })
+                        .ok();
+                    })
+            }));
+        let view = cx.weak_entity();
+        let check = checkbox(
+            "highlight",
+            "Highlight",
+            self.highlight,
+            move |checked, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.highlight = checked;
+                    this.record("highlight", checked, cx);
+                })
+                .ok();
+            },
+        )
+        .with_style(CheckboxStyle {
+            base: StyleRefinement::default()
+                .gap_2()
+                .text_sm()
+                .rounded_sm()
+                .p_1(),
+            hover: StyleRefinement::default().bg(t.surface_2),
+            ..Default::default()
+        })
+        .into_div(window, cx)
+        .child("Highlight");
+        card("Color swatches", window, cx).child(line().child(choices).child(check))
     }
 
     fn switch_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -737,13 +872,15 @@ impl Render for Controls {
         if cx.try_global::<TextDirection>() != Some(&direction) {
             cx.set_global(direction);
         }
-        let cards: [AnyElement; 6] = [
+        let cards: [AnyElement; 8] = [
             self.chip_card(window, cx).into_any_element(),
             self.value_card(window, cx).into_any_element(),
             self.switch_card(window, cx).into_any_element(),
             self.hold_card(window, cx).into_any_element(),
             Self::section_card(window, cx).into_any_element(),
             self.list_card(window, cx).into_any_element(),
+            self.shortcut_card(window, cx).into_any_element(),
+            self.swatch_card(window, cx).into_any_element(),
         ];
         div()
             .id("controls-page")

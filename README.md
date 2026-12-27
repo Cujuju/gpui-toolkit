@@ -106,6 +106,17 @@ with host text or icons. Attach the callback before `into_div()` to respect the 
 Set each hover or focus style in one place. When tracking an explicit GPUI focus handle, set
 `tab_stop(true)` on the handle to include it in keyboard navigation.
 
+Pass a named button to [`shortcut_recorder`](crates/cujuju-ui/src/controls/shortcut.rs).
+Set recording on Start, validate each mapped Key, and end recording on acceptance or Cancel.
+Use `focus_scope` for a row with a Clear button. The host supplies key labels, system shortcut
+registration, and cleanup on unmount. Tab stays available to the host.
+
+Use [`checkbox`](crates/cujuju-ui/src/controls/checkbox.rs) for an independent toggle.
+Call `into_div(window, cx)` to append a caption or tooltip. Place a
+[`color_swatch`](crates/cujuju-ui/src/controls/color_swatch.rs) inside a named radio segment
+so the segment owns focus and keyboard navigation. Put [`title_bar::drag_area`](crates/cujuju-ui/src/title_bar.rs)
+beside custom caption buttons. See the Controls page and the Surfaces blur window.
+
 Mount [`modal`](crates/cujuju-ui/src/modal.rs) while the dialog is open. Keep the frame scope
 stable and track the last enabled tab stop on its final control. Remove the modal to restore
 focus. The [Shortcuts example](playground/src/surfaces.rs) combines a custom dialog with
