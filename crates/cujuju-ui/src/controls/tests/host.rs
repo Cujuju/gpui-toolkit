@@ -215,3 +215,68 @@ fn width_dependent_scrollbar_layout_settles(cx: &mut TestAppContext) {
     frame(cx, Duration::ZERO);
     assert_eq!(cx.debug_bounds("viewport").unwrap().size.width, px(200.));
 }
+
+#[gpui::test]
+fn modal_restores_focus_on_removal_with_a_retained_middle_control(cx: &mut TestAppContext) {
+    let handles = cx.update(|cx| {
+        [
+            cx.focus_handle().tab_stop(true),
+            cx.focus_handle(),
+            cx.focus_handle().tab_stop(true),
+        ]
+    });
+    let (view, cx) = open(
+        cx,
+        (handles, false),
+        |([opener, scope, last], open), _, _| {
+            div()
+                .child(div().id("opener").track_focus(opener).child("Launch"))
+                .when(*open, |page| {
+                    page.child(modal(
+                        "dialog",
+                        "Settings",
+                        div()
+                            .id("frame")
+                            .size(px(200.))
+                            .child(button("first", "First").into_div().child("First"))
+                            .child(button("middle", "Middle").into_div().child("Middle"))
+                            .child(
+                                button("last", "Last")
+                                    .into_div()
+                                    .track_focus(last)
+                                    .child("Last"),
+                            ),
+                        scope,
+                        last,
+                        |_, _| {},
+                    ))
+                })
+                .into_any_element()
+        },
+    );
+    focus_next(cx);
+    view.update(cx, |view, cx| {
+        view.state.1 = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    frame(cx, Duration::ZERO);
+    let held = cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let previous = window.focused(cx).unwrap();
+            window.focus(&view.state.0[1], cx);
+            window.focus_next(cx);
+            window.focus_next(cx);
+            let held = window.focused(cx).unwrap();
+            assert!(view.state.0[1].contains_focused(window, cx));
+            assert_ne!(held, previous);
+            assert_ne!(held, view.state.0[2]);
+            view.state.1 = false;
+            cx.notify();
+            held
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|window, cx| view.read(cx).state.0[0].is_focused(window)));
+    drop(held);
+}
