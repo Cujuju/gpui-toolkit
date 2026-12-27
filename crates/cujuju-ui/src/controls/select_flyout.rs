@@ -93,6 +93,8 @@ pub struct SelectStyle {
     pub selected: gpui::StyleRefinement,
 }
 
+type TriggerBuilder = Box<dyn FnOnce(SharedString, bool, bool) -> AnyElement>;
+
 #[derive(IntoElement)]
 pub struct SelectFlyout {
     on_open_change: Option<On<bool>>,
@@ -103,7 +105,7 @@ pub struct SelectFlyout {
     round_offset: bool,
     scroll_panel: bool,
     truncate_labels: bool,
-    trigger: Option<Box<dyn FnOnce(SharedString, bool, bool) -> AnyElement>>,
+    trigger: Option<TriggerBuilder>,
     placement: Placement,
     style: Option<Rc<SelectStyle>>,
     id: ElementId,
