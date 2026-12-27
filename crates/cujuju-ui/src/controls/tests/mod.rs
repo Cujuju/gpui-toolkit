@@ -8,6 +8,7 @@ mod focus;
 mod hidden;
 mod hold_action;
 mod hold_keys;
+mod host;
 mod number;
 mod options;
 mod pickers;

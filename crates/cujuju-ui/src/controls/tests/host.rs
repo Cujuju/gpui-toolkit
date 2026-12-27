@@ -1,0 +1,156 @@
+use super::*;
+use crate::{
+    controls::{ScrollbarStyle, VerticalScrollbar, button, button_from},
+    modal::{ModalStyle, modal},
+};
+use gpui::{FocusHandle, ScrollHandle, StyleRefinement, point};
+
+#[gpui::test]
+fn scrollbar_measures_overflow_pages_and_drags_outside(cx: &mut TestAppContext) {
+    let scroll = ScrollHandle::new();
+    let (view, cx) = open(cx, (scroll.clone(), true), |(scroll, long), _, _| {
+        let style = ScrollbarStyle {
+            width: px(20.),
+            step: px(30.),
+            ..Default::default()
+        };
+        VerticalScrollbar::new(scroll)
+            .with_style(style)
+            .wrap(
+                "frame",
+                div().size(px(200.)),
+                div()
+                    .id("body")
+                    .size_full()
+                    .child(div().h(px(if *long { 800. } else { 50. })))
+                    .debug_selector(|| "body".into()),
+            )
+            .into_any_element()
+    });
+    frame(cx, Duration::ZERO);
+    let bar = cx.debug_bounds("vertical-bar").unwrap();
+    assert_eq!(bar.size.width, px(20.));
+    assert_eq!(cx.debug_bounds("body").unwrap().size.width, px(180.));
+    let x = bar.center().x;
+    cx.simulate_click(point(x, bar.bottom() - px(5.)), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(scroll.offset().y, -px(30.));
+    cx.simulate_click(bar.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(scroll.offset().y, -px(230.));
+    let thumb = center(cx, "vertical-thumb");
+    cx.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::none());
+    let outside = bar.bottom_right() + point(px(70.), px(70.));
+    cx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(scroll.offset().y, -scroll.max_offset().y);
+    cx.simulate_mouse_move(thumb, None, Modifiers::none());
+    cx.simulate_mouse_move(thumb, MouseButton::Left, Modifiers::none());
+    assert_eq!(scroll.offset().y, -scroll.max_offset().y);
+    cx.simulate_mouse_up(thumb, MouseButton::Left, Modifiers::none());
+    view.update(cx, |v, cx| {
+        v.state.1 = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    frame(cx, Duration::ZERO);
+    assert!(cx.debug_bounds("vertical-bar").is_none());
+    assert_eq!(cx.debug_bounds("body").unwrap().size.width, px(200.));
+}
+
+struct Page {
+    open: bool,
+    trigger: FocusHandle,
+    scope: FocusHandle,
+    first: FocusHandle,
+    last: FocusHandle,
+}
+
+#[gpui::test]
+fn modal_cycles_dismisses_and_restores_the_host_trigger(cx: &mut TestAppContext) {
+    let page = cx.update(|cx| Page {
+        open: false,
+        trigger: cx.focus_handle().tab_stop(true),
+        scope: cx.focus_handle(),
+        first: cx.focus_handle().tab_stop(true),
+        last: cx.focus_handle().tab_stop(true),
+    });
+    let (view, cx) = open(cx, page, |page, _, cx| {
+        let owner = cx.weak_entity();
+        let trigger = button_from(div().id("trigger").child("Show"), "Show")
+            .on_click(cx.listener(|v, _, _, cx| {
+                v.state.open = true;
+                cx.notify();
+            }))
+            .into_div()
+            .track_focus(&page.trigger);
+        div()
+            .child(trigger)
+            .when(page.open, |root| {
+                let panel = div()
+                    .id("panel")
+                    .debug_selector(|| "panel".into())
+                    .child(
+                        button("a", "A")
+                            .into_div()
+                            .track_focus(&page.first)
+                            .child("A"),
+                    )
+                    .child(
+                        button("b", "B")
+                            .into_div()
+                            .track_focus(&page.last)
+                            .child("B"),
+                    );
+                root.child(
+                    modal(
+                        "example",
+                        "Devices",
+                        panel,
+                        &page.scope,
+                        &page.last,
+                        move |_, cx| {
+                            owner
+                                .update(cx, |v, cx| {
+                                    v.state.open = false;
+                                    cx.notify();
+                                })
+                                .unwrap();
+                        },
+                    )
+                    .with_style(ModalStyle {
+                        frame: StyleRefinement::default().size(px(200.)),
+                        ..Default::default()
+                    }),
+                )
+            })
+            .into_any_element()
+    });
+    let focused = |cx: &mut VisualTestContext, get: fn(&Page) -> &FocusHandle| {
+        cx.update(|window, cx| get(&view.read(cx).state).is_focused(window))
+    };
+    focus_next(cx);
+    assert!(focused(cx, |p| &p.trigger));
+    press(cx, "enter");
+    frame(cx, Duration::ZERO);
+    assert!(a11y_tree(cx).contains("Devices"));
+    assert!(focused(cx, |p| &p.first));
+    press(cx, "shift-tab");
+    assert!(focused(cx, |p| &p.last));
+    press(cx, "tab");
+    assert!(focused(cx, |p| &p.first));
+    press(cx, "tab");
+    assert!(focused(cx, |p| &p.last));
+    click(cx, "panel");
+    assert!(cx.debug_bounds("panel").is_some());
+    press(cx, "escape");
+    assert!(cx.debug_bounds("panel").is_none());
+    assert!(focused(cx, |p| &p.trigger));
+    press(cx, "enter");
+    frame(cx, Duration::ZERO);
+    let outside = center(cx, "Show");
+    cx.simulate_click(outside, Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel").is_none());
+    assert!(focused(cx, |p| &p.trigger));
+}

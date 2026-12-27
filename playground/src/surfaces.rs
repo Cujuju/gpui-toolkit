@@ -6,12 +6,16 @@ use cujuju_ui::{
         ContextMenu, ContextMenuOptions, ContextMenuStyle, MenuButton, MenuEntry, MenuItem,
         MenuSlider, Submenu,
     },
-    controls::{HoldShape, StrokePlacement, hold_indicator, pill_indicator},
+    controls::{
+        ButtonStyle, HoldShape, ScrollbarStyle, StrokePlacement, VerticalScrollbar,
+        button as host_button, hold_indicator, pill_indicator,
+    },
     glass::{
         GlassBackdrop, GlassStyle, MenuTintKnobs, can_request_window_blur, glass_menu, glass_panel,
         menu_tint_section, set_window_blur,
     },
     hooks::FocusScrollExt,
+    modal::{ModalStyle, modal},
     popover::{Placement, PopoverState, anchored_popover, popover_anchor},
     slider::{SliderDrag, SliderStyle, slider},
     theme::theme,
@@ -62,6 +66,10 @@ struct Surfaces {
     nested: Entity<PopoverState>,
     clipped: Entity<PopoverState>,
     dialog: Entity<AlertDialog>,
+    shortcuts: bool,
+    shortcuts_focus: FocusHandle,
+    shortcuts_done: FocusHandle,
+    shortcuts_scroll: ScrollHandle,
     menu: Entity<ContextMenu>,
     log: Entity<EventLog>,
     placement: usize,
@@ -93,6 +101,10 @@ impl Surfaces {
             outer: cx.new(|cx| PopoverState::new(window, cx)),
             nested: cx.new(|cx| PopoverState::new(window, cx)),
             clipped: cx.new(|cx| PopoverState::new(window, cx)),
+            shortcuts: false,
+            shortcuts_focus: cx.focus_handle(),
+            shortcuts_done: cx.focus_handle().tab_stop(true),
+            shortcuts_scroll: ScrollHandle::new(),
             dialog: cx.new(|cx| AlertDialog::new(window, cx)),
             menu: cx.new(|cx| ContextMenu::new(window, cx)),
             log: cx.new(|_| EventLog::default()),
@@ -331,6 +343,85 @@ impl Surfaces {
                         cx.notify();
                     })),
             )
+    }
+
+    fn shortcuts(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = theme(window, cx);
+        let close = cx.weak_entity();
+        let keys = [
+            ("Move focus", "Tab"),
+            ("Move back", "Shift + Tab"),
+            ("Activate", "Enter"),
+            ("Toggle", "Space"),
+            ("Dismiss", "Escape"),
+            ("Next option", "↓"),
+            ("Previous option", "↑"),
+            ("First option", "Home"),
+            ("Last option", "End"),
+            ("Open submenu", "→"),
+            ("Close submenu", "←"),
+        ];
+        let list = VerticalScrollbar::new(&self.shortcuts_scroll)
+            .with_style(ScrollbarStyle {
+                thumb: StyleRefinement::default().bg(t.accent),
+                ..Default::default()
+            })
+            .wrap(
+                "keys",
+                div().h(px(PANEL_HEIGHT)),
+                div()
+                    .id("bindings")
+                    .size_full()
+                    .children(keys.into_iter().map(|(action, key)| {
+                        div()
+                            .flex()
+                            .justify_between()
+                            .p_2()
+                            .text_sm()
+                            .child(action)
+                            .child(div().text_color(t.muted).child(key))
+                    })),
+            );
+        let frame = div()
+            .id("shortcut-frame")
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .child("Keyboard shortcuts")
+            .child(list)
+            .child(
+                button("done", "Done", t, true)
+                    .track_focus(&self.shortcuts_done)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.shortcuts = false;
+                        cx.notify();
+                    })),
+            );
+        modal(
+            "shortcut-modal",
+            "Keyboard shortcuts",
+            frame,
+            &self.shortcuts_focus,
+            &self.shortcuts_done,
+            move |_, cx| {
+                close
+                    .update(cx, |this, cx| {
+                        this.shortcuts = false;
+                        cx.notify();
+                    })
+                    .ok();
+            },
+        )
+        .with_style(ModalStyle {
+            frame: StyleRefinement::default()
+                .w(px(TINT_WIDTH))
+                .rounded_lg()
+                .shadow_lg()
+                .bg(t.surface)
+                .text_color(t.text),
+            ..Default::default()
+        })
     }
 
     fn tooltips(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -585,8 +676,8 @@ impl Render for Surfaces {
             )
             .child(
                 card(
-                    "Confirmation",
-                    "Focus starts on Cancel. Work takes 1.5 seconds.",
+                    "Dialogs",
+                    "Delete asks for confirmation. Shortcuts opens a scrollable dialog.",
                 )
                 .child(
                     div()
@@ -607,7 +698,33 @@ impl Render for Surfaces {
                         )
                         .child(button("delete-fails", "Fail once", t, false).on_click(
                             cx.listener(|this, _, window, cx| this.confirm(true, window, cx)),
-                        )),
+                        ))
+                        .child(
+                            host_button("shortcuts", "Shortcuts")
+                                .with_style(ButtonStyle {
+                                    base: StyleRefinement::default()
+                                        .rounded_md()
+                                        .py_1()
+                                        .px_2()
+                                        .border_1()
+                                        .border_color(t.border)
+                                        .bg(t.surface_2)
+                                        .text_color(t.text)
+                                        .text_xs(),
+                                    hover: StyleRefinement::default().bg(t.border),
+                                    focus_visible: StyleRefinement::default()
+                                        .border_color(t.accent)
+                                        .underline(),
+                                    ..Default::default()
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.shortcuts = true;
+                                    this.shortcuts_scroll.set_offset(Point::default());
+                                    cx.notify();
+                                }))
+                                .into_div()
+                                .child("Shortcuts"),
+                        ),
                 ),
             )
             .child(
@@ -664,6 +781,9 @@ impl Render for Surfaces {
             )
             .child(self.menu.clone())
             .child(self.dialog.clone())
+            .when(self.shortcuts, |page| {
+                page.child(self.shortcuts(window, cx))
+            })
     }
 }
 
