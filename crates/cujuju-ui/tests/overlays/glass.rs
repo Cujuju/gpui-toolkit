@@ -321,3 +321,53 @@ fn default_slider_snaps_pointer_and_end_to_the_same_step(cx: &mut TestAppContext
     cx.press("end");
     assert_eq!(events.take(), [96., 96.]);
 }
+
+#[gpui::test]
+fn slider_preview_owns_keys_across_focus_moves_and_rejects_locked_presses(cx: &mut TestAppContext) {
+    use cujuju_ui::slider::SliderDrag::*;
+    use std::cell::Cell;
+    let ((events, locked, other, keys), _, cx) = host(
+        cx,
+        |_, cx| {
+            (
+                Rc::new(RefCell::new(Vec::new())),
+                Rc::new(Cell::new(false)),
+                cx.focus_handle(),
+                Log::default(),
+            )
+        },
+        |(events, locked, other, keys), _, _| {
+            let drag = events.clone();
+            let keys = keys.clone();
+            place(100., 100., 112., 32.)
+                .on_key_down(move |event, _, _| note(&keys, &event.keystroke.key))
+                .child(
+                    slider("width", "Width", 0., 0. ..=100., |_, _, _| unreachable!())
+                        .can_start_drag(!locked.get())
+                        .on_drag(move |event, _, _| drag.borrow_mut().push(event)),
+                )
+                .child(div().track_focus(other))
+        },
+    );
+    let left = gpui::MouseButton::Left;
+    let down = at(156., 108.);
+    let end = at(205., 108.);
+    cx.simulate_mouse_down(down, left, Modifiers::none());
+    cx.press("right");
+    cx.move_focus(&other);
+    cx.press("up home end escape");
+    assert!(taken(&keys).is_empty());
+    cx.simulate_mouse_move(end, left, Modifiers::none());
+    cx.simulate_mouse_up(end, left, Modifiers::none());
+    assert_eq!(events.take(), [Preview(50.), Cancel]);
+    cx.press("right");
+    assert_eq!(taken(&keys), ["right"]);
+    locked.set(true);
+    cx.redraw();
+    cx.simulate_mouse_down(down, left, Modifiers::none());
+    locked.set(false);
+    cx.redraw();
+    cx.simulate_mouse_move(end, left, Modifiers::none());
+    cx.simulate_mouse_up(end, left, Modifiers::none());
+    assert!(events.take().is_empty());
+}
