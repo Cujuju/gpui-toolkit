@@ -1,5 +1,6 @@
 //! Controls for choosing, editing and disclosing values.
 
+mod button;
 mod chip_flyout;
 mod collapsible;
 mod combobox;
@@ -19,6 +20,7 @@ mod support;
 mod tests;
 mod tri_state_chip;
 
+pub use button::*;
 pub use chip_flyout::*;
 pub use collapsible::*;
 pub use cujuju_core::hold::{HoldConfig, StrokePlacement};

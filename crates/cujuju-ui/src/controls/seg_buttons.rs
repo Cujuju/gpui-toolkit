@@ -141,6 +141,13 @@ pub fn seg_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> S
 }
 
 impl SegButton {
+    /// Role of a standalone segment. A containing group supplies its own role and navigation.
+    #[must_use]
+    pub fn role(mut self, role: SegRole) -> Self {
+        self.place.role = role;
+        self
+    }
+
     /// A local style takes precedence over the group style.
     #[must_use]
     pub fn with_style(mut self, style: SegStyle) -> Self {
@@ -290,6 +297,7 @@ impl RenderOnce for SegButton {
             } else {
                 Role::Button
             })
+            .debug_selector(|| self.title.as_ref().unwrap_or(&name).to_string())
             .aria_label(name)
             .when_some(self.shortcut, |button, keys| button.aria_keyshortcuts(keys))
             .aria_toggled(active.into())

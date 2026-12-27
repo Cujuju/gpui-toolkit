@@ -250,6 +250,7 @@ impl RenderOnce for Slider {
             .report_disabled(self.disabled)
             .when_some(self.value_text, |element, text| element.aria_value(text))
             .role(Role::Slider)
+            .debug_selector(|| self.label.to_string())
             .aria_label(self.label)
             .aria_orientation(Orientation::Horizontal)
             .when(!self.mixed, |el| el.aria_numeric_value(value.into()))
