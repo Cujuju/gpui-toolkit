@@ -9,6 +9,7 @@ pub(super) struct SliderState {
     pub hitbox: Option<HitboxId>,
     // Keep the listener that began this edit across controlled re-renders.
     pub listener: Option<OnDrag>,
+    keys: Option<gpui::Subscription>,
     _lost: [gpui::Subscription; 2],
 }
 
@@ -26,6 +27,7 @@ impl SliderState {
             bounds: Bounds::default(),
             hitbox: None,
             listener: None,
+            keys: None,
             _lost: on_gesture_lost(window, cx, |state, w, cx| {
                 Self::cancel(state, DragReason::Blur, w, cx)
             }),
@@ -35,6 +37,7 @@ impl SliderState {
     pub fn finish(&mut self, reason: DragReason, window: &mut Window) -> Option<OnDrag> {
         self.drag.finish(reason)?;
         self.drag.release_capture(window);
+        self.keys = None;
         self.listener.take()
     }
 
@@ -53,7 +56,34 @@ impl SliderState {
         cx: &mut App,
     ) {
         Self::cancel(state, DragReason::LostRelease, window, cx);
+        // A preview can outlive focus on the slider, for example after Tab.
+        let keys = listener.as_ref().map(|_| {
+            let source = window.window_handle();
+            let weak = state.downgrade();
+            cx.intercept_keystrokes(move |event, window, cx| {
+                if source != window.window_handle() || window.default_prevented() {
+                    return;
+                }
+                let key = event.keystroke.key.as_str();
+                if !matches!(
+                    key,
+                    "escape" | "up" | "down" | "left" | "right" | "home" | "end"
+                ) {
+                    return;
+                }
+                let Some(state) = weak.upgrade() else { return };
+                if state.read(cx).listener.is_none() {
+                    return;
+                }
+                cx.stop_propagation();
+                window.prevent_default();
+                if key == "escape" {
+                    Self::cancel(&state, DragReason::Escape, window, cx);
+                }
+            })
+        });
         state.update(cx, |s, _| {
+            s.keys = keys;
             s.drag.press(true);
             s.listener = listener;
             if let Some(id) = s.hitbox {

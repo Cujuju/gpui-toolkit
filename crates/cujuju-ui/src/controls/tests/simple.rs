@@ -588,3 +588,59 @@ fn standalone_segments_accept_host_styles(cx: &mut TestAppContext) {
     });
     assert_eq!(cx.debug_bounds("tool-height").unwrap().size.height, px(36.));
 }
+
+#[gpui::test]
+fn buttons_keep_host_children_and_gate_activation(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx, Events::default(), |log, _, _| {
+        let target = |label: &'static str, disabled| {
+            let log = log.clone();
+            button_from(div().id(label).tab_index(0).hover(|s| s.underline()), label)
+                .disabled(disabled)
+                .with_style(ButtonStyle {
+                    base: gpui::StyleRefinement::default().h(px(32.)),
+                    ..Default::default()
+                })
+                .on_click(move |_, _, _| log.push(label.into()))
+                .into_div()
+                .child("Icon")
+        };
+        div()
+            .child(target("Disabled", true))
+            .child(target("Enabled", false))
+            .into_any_element()
+    });
+    let log = view.read_with(cx, |v, _| v.state.clone());
+    assert_eq!(cx.debug_bounds("Enabled").unwrap().size.height, px(32.));
+    click(cx, "Disabled");
+    focus_next(cx);
+    press(cx, "enter");
+    press(cx, "space");
+    click(cx, "Enabled");
+    assert_eq!(log.take(), ["Enabled", "Enabled", "Enabled"]);
+}
+
+#[gpui::test]
+fn standalone_radio_and_slider_expose_host_selectors(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, (), |_, _, _| {
+        div()
+            .w(px(200.))
+            .child(
+                seg_button("rect", "Rectangle")
+                    .title("Rectangle (R)")
+                    .role(SegRole::Radio)
+                    .active(true),
+            )
+            .child(crate::slider::slider(
+                "width",
+                "Line width",
+                1.,
+                0. ..=4.,
+                |_, _, _| {},
+            ))
+            .into_any_element()
+    });
+    assert!(cx.debug_bounds("Rectangle (R)").is_some());
+    assert!(cx.debug_bounds("Line width").is_some());
+    let tree = a11y_tree(cx);
+    assert!(tree.to_lowercase().contains("radio"), "{tree}");
+}

@@ -1,5 +1,6 @@
 //! Controls for choosing, editing and disclosing values.
 
+mod button;
 mod chip_flyout;
 mod collapsible;
 mod combobox;
@@ -12,6 +13,7 @@ mod number_picker;
 mod panel_focus;
 mod pill_toggle;
 pub(crate) mod presence;
+mod scrollbar;
 mod seg_buttons;
 mod select_flyout;
 mod support;
@@ -19,6 +21,7 @@ mod support;
 mod tests;
 mod tri_state_chip;
 
+pub use button::*;
 pub use chip_flyout::*;
 pub use collapsible::*;
 pub use cujuju_core::hold::{HoldConfig, StrokePlacement};
@@ -28,6 +31,7 @@ pub use editable_list_row::*;
 pub use hold_action::*;
 pub use number_picker::*;
 pub use pill_toggle::*;
+pub use scrollbar::*;
 pub use seg_buttons::*;
 pub use select_flyout::*;
 pub(crate) use support::{DISABLED_OPACITY, row};

@@ -73,6 +73,7 @@ impl SliderStyle {
 pub struct Slider {
     style: SliderStyle,
     disabled: bool,
+    can_start_drag: bool,
     mixed: bool,
     exact_max: bool,
     on_drag: Option<OnDrag>,
@@ -99,6 +100,7 @@ pub fn slider(
         id: id.into(),
         style: SliderStyle::default(),
         disabled: false,
+        can_start_drag: true,
         mixed: false,
         exact_max: false,
         on_drag: None,
@@ -134,6 +136,14 @@ impl Slider {
         self.style = style;
         self
     }
+    /// Allow new pointer edits. Changing this during a drag leaves that edit intact.
+    /// Focus, keyboard editing, accessibility actions and styling are unchanged.
+    #[must_use]
+    pub fn can_start_drag(mut self, allowed: bool) -> Self {
+        self.can_start_drag = allowed;
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -250,6 +260,7 @@ impl RenderOnce for Slider {
             .report_disabled(self.disabled)
             .when_some(self.value_text, |element, text| element.aria_value(text))
             .role(Role::Slider)
+            .debug_selector(|| self.label.to_string())
             .aria_label(self.label)
             .aria_orientation(Orientation::Horizontal)
             .when(!self.mixed, |el| el.aria_numeric_value(value.into()))
@@ -278,11 +289,6 @@ impl RenderOnce for Slider {
                         let state = state.clone();
                         move |event: &KeyDownEvent, window, cx| {
                             if state.read(cx).listener.is_some() {
-                                if event.keystroke.key == "escape" {
-                                    cx.stop_propagation();
-                                    window.prevent_default();
-                                    SliderState::cancel(&state, DragReason::Escape, window, cx);
-                                }
                                 return;
                             }
                             if event.keystroke.modifiers.modified() {
@@ -307,6 +313,9 @@ impl RenderOnce for Slider {
                             window.focus(&focus, cx);
                             window.prevent_default();
                             cx.stop_propagation();
+                            if !self.can_start_drag {
+                                return;
+                            }
                             SliderState::start(
                                 &state,
                                 self.on_drag.clone(),

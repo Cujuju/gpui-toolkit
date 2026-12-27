@@ -629,8 +629,15 @@ pub(crate) fn watch_release<T: Overlay>(cx: &mut Context<T>) -> Subscription {
             return;
         }
         layer.update_window(cx, |window, cx| {
-            // The surface has left the page, so its scope no longer counts as containing focus.
-            if scopes.iter().any(|scope| scope.is_focused(window)) {
+            // On unmount the old focus tree is gone. A retained child may have taken
+            // focus since the last paint. Closing removes this record before a visibility retry.
+            let stranded = layer.record.kind == LayerKind::Modal
+                && !layer.is_beneath_modal(cx)
+                && layer.record.holds_focus.get()
+                && window
+                    .focused(cx)
+                    .is_some_and(|focus| layer.record.stranded(&focus, window));
+            if stranded || scopes.iter().any(|scope| scope.is_focused(window)) {
                 window.blur(cx);
             }
             layer.close(window, cx);
