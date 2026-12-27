@@ -67,3 +67,14 @@ fn path_columns_open_and_close_with_the_choice(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("panel-files").is_none());
     assert!(cx.debug_bounds("panel-detail").is_none());
 }
+
+#[gpui::test]
+fn open_panels_are_named_for_assistive_technology(cx: &mut TestAppContext) {
+    let (_, cx) = open("section-dock", cx);
+    click("activator-search", cx);
+    let nodes = crate::check_accessible("dock", cx);
+    let note = |aria: &serde_json::Value| aria["role"] == "TextInput" && aria["label"] == "Note";
+    assert!(nodes.iter().any(note), "{nodes:?}");
+    click("section-files", cx);
+    crate::check_accessible("path columns", cx);
+}
