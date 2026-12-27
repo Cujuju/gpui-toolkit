@@ -17,10 +17,10 @@ pub fn supports_overlay(cx: &App) -> bool {
 pub(super) struct Windows {
     slots: HashMap<Panel, Slot>,
     heights: HashMap<Panel, Pixels>,
-    skip_probe: HashSet<Panel>,
+    /// A hidden probe of the closed cards is scheduled.
+    probing: bool,
     pub lost: bool,
     warm: bool,
-    probing: bool,
     top: bool,
     display: Option<DisplayId>,
 }
@@ -48,19 +48,18 @@ impl Windows {
         let height = height.max(px(0.)).ceil();
         matches!(panel, Panel::Card(_)) && self.heights.insert(panel, height) != Some(height)
     }
-    pub fn measure_empty(&mut self, panel: Panel) -> bool {
-        let changed = self.measure(panel, px(0.));
-        if changed {
-            self.skip_probe.insert(panel);
+    /// Notes whether a card rendered anything. Returns true if its space must close.
+    pub fn rendered(&mut self, panel: Panel, empty: bool) -> bool {
+        if empty {
+            return self.measure(panel, px(0.));
         }
-        changed
+        if self.is_empty(panel) {
+            self.heights.remove(&panel);
+        }
+        false
     }
-    fn empty_candidates(&self, panels: &[Panel], skip: &HashSet<Panel>) -> Vec<Panel> {
-        panels
-            .iter()
-            .copied()
-            .filter(|p| !skip.contains(p) && self.heights.get(p).is_some_and(|h| *h <= px(0.)))
-            .collect()
+    fn is_empty(&self, panel: Panel) -> bool {
+        self.heights.get(&panel).is_some_and(|h| *h <= px(0.))
     }
     fn matches(&self, panel: Panel, token: &Rc<()>) -> bool {
         self.slots
@@ -102,7 +101,7 @@ impl Render for Probe {
                             return false;
                         };
                         active.contains(panel)
-                            && windows.heights.get(panel).is_some_and(|h| *h <= px(0.))
+                            && windows.is_empty(*panel)
                             && s.queue
                                 .items()
                                 .iter()
@@ -121,7 +120,7 @@ impl Render for Probe {
                             for panel in restored {
                                 windows.heights.remove(&panel);
                             }
-                            s.refresh(cx);
+                            s.update_own(cx);
                         }
                     })
                     .ok();
@@ -145,15 +144,18 @@ impl Render for Popup {
                 if !s.owns(handle, true) {
                     return div().into_any_element();
                 }
-                if panel == Panel::Stack {
+                let content = if panel == Panel::Stack {
                     let top = s.native.as_ref().unwrap().top;
-                    return s.stack(top, w, cx).size_full().into_any_element();
-                }
+                    Some(s.stack(top, w, cx).size_full().into_any_element())
+                } else {
+                    s.panel(panel, w, cx)
+                };
                 div()
                     .size_full()
                     .flex()
                     .flex_col()
-                    .children(s.panel(panel, w, cx))
+                    .child(s.presence(true, cx))
+                    .children(content)
                     .into_any_element()
             })
             .unwrap_or_else(|_| div().into_any_element())
@@ -176,15 +178,18 @@ impl NoticeCenter {
         } else if let Some(w) = self.native.take() {
             w.close(cx);
         }
-        self.queue.pause(false, now(cx));
         self.refresh(cx);
         true
     }
     pub fn warm(&mut self, cx: &mut Context<Self>) {
         if let Some(w) = &mut self.native {
             w.warm = true;
-            w.lost = false;
+            let recovered = std::mem::take(&mut w.lost);
             self.sync_windows(cx);
+            if recovered {
+                // Notifications while the windows were lost checked nothing.
+                self.probe_empty(cx);
+            }
         }
     }
     pub(super) fn owns(&self, handle: AnyWindowHandle, native: bool) -> bool {
@@ -205,7 +210,7 @@ impl NoticeCenter {
     fn lost(&mut self, cx: &mut Context<Self>) {
         if let Some(w) = &mut self.native {
             w.lost = true;
-            self.queue.gone(now(cx));
+            self.queue_mut(cx).gone(now(cx));
             self.refresh(cx);
         }
     }
@@ -319,22 +324,14 @@ impl NoticeCenter {
         }
     }
 
+    /// Checks closed cards again after a notification. A stack that is about to close still counts
+    /// as open here, so the deferred part looks for one.
     pub(super) fn probe_empty(&mut self, cx: &mut Context<Self>) {
-        let active = self.panels(false);
         let card_dim = self.dimensions(Panel::Card(0));
         let Some(windows) = self.native.as_mut() else {
             return;
         };
-        let skip = std::mem::take(&mut windows.skip_probe);
-        if windows.lost
-            || windows.probing
-            || windows.slots.contains_key(&Panel::Stack)
-            || self.queue.config().delivery == Delivery::System
-        {
-            return;
-        }
-        let candidates = windows.empty_candidates(&active, &skip);
-        if candidates.is_empty() {
+        if windows.probing || !windows.heights.keys().any(|p| windows.is_empty(*p)) {
             return;
         }
         windows.probing = true;
@@ -354,12 +351,9 @@ impl NoticeCenter {
                     {
                         return Vec::new();
                     }
-                    candidates
+                    active
                         .into_iter()
-                        .filter(|p| {
-                            active.contains(p)
-                                && windows.heights.get(p).is_some_and(|h| *h <= px(0.))
-                        })
+                        .filter(|p| windows.is_empty(*p))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -433,7 +427,9 @@ fn spawn_popup(
         }
         cx.new(|cx| {
             if let Some(center) = owner.upgrade() {
+                let repaint = center.read(cx).repaint.clone();
                 cx.observe(&center, |_, _, cx| cx.notify()).detach();
+                cx.observe(&repaint, |_, _, cx| cx.notify()).detach();
             }
             Popup { owner, panel }
         })

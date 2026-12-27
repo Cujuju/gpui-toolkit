@@ -307,3 +307,24 @@ fn select_through_final_newline_makes_block(cx: &mut TestAppContext) {
     click(cx, "Make block");
     assert!(cx.debug_bounds("Add word or phrase").is_some());
 }
+
+#[gpui::test]
+fn pointing_at_a_block_does_not_report_it_as_pressed(cx: &mut TestAppContext) {
+    cx.update(crate::bind_keys);
+    let (_, cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked();
+    click(cx, "piece-0");
+    let pressed = |cx: &mut VisualTestContext| {
+        let nodes = crate::check_accessible("blocks", cx).into_iter();
+        let pressed = nodes.filter(|aria| aria["toggled"] == "True");
+        pressed
+            .map(|aria| aria["label"].clone())
+            .collect::<Vec<_>>()
+    };
+    let before = pressed(cx);
+    assert!(!before.is_empty());
+    let other = cx.debug_bounds("piece-1").unwrap().center();
+    cx.simulate_mouse_move(other, None, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(pressed(cx), before);
+}

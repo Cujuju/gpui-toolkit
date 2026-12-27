@@ -1,4 +1,5 @@
 use super::*;
+use crate::a11y::A11yDisabledExt;
 use gpui::{HighlightStyle, Rgba};
 use std::ops::Range;
 
@@ -41,13 +42,26 @@ pub(super) fn code(text: String, t: Theme) -> impl IntoElement {
         .child(text)
 }
 
+/// The state of a button that only acts.
+pub(super) const NO_STATE: Option<bool> = None;
+
+/// The look of a pressed button, which others can borrow without its state.
+pub(super) fn highlight(button: Stateful<Div>, t: Theme) -> Stateful<Div> {
+    button
+        .border_color(t.accent)
+        .bg(t.surface_2)
+        .text_color(t.accent)
+}
+
+/// `pressed` is the state of a button that has one.
 pub(super) fn button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
-    active: bool,
+    pressed: impl Into<Option<bool>>,
     enabled: bool,
     t: Theme,
 ) -> Stateful<Div> {
+    let pressed = pressed.into();
     let id = id.into();
     let label = label.into();
     div()
@@ -55,14 +69,16 @@ pub(super) fn button(
         .debug_selector(move || id.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
-        .aria_selected(active)
+        .when_some(pressed, |b, pressed| b.aria_toggled(pressed.into()))
+        .aria_disabled(!enabled)
         .min_w_0()
         .max_w_full()
         .rounded_md()
         .border_1()
-        .border_color(if active { t.accent } else { t.border })
-        .bg(if active { t.surface_2 } else { t.surface })
-        .text_color(if active { t.accent } else { t.text })
+        .border_color(t.border)
+        .bg(t.surface)
+        .text_color(t.text)
+        .when(pressed == Some(true), |b| highlight(b, t))
         .px_2()
         .py_1()
         .text_xs()
@@ -78,13 +94,13 @@ pub(super) fn button(
 }
 pub(super) fn action(
     label: impl Into<SharedString>,
-    active: bool,
+    pressed: impl Into<Option<bool>>,
     enabled: bool,
     cx: &mut Context<PatternWorkshop>,
     apply: impl Fn(&mut PatternWorkshop, &mut Window, &mut Context<PatternWorkshop>) + 'static,
 ) -> Stateful<Div> {
     let label = label.into();
-    button(label.clone(), label, active, enabled, theme(cx)).when(enabled, |b| {
+    button(label.clone(), label, pressed, enabled, theme(cx)).when(enabled, |b| {
         b.on_click(cx.listener(move |s, _, w, cx| {
             s.notice.clear();
             apply(s, w, cx);
@@ -94,11 +110,11 @@ pub(super) fn action(
 }
 pub(super) fn edit(
     label: impl Into<SharedString>,
-    active: bool,
+    pressed: impl Into<Option<bool>>,
     cx: &mut Context<PatternWorkshop>,
     apply: impl Fn(&mut PatternWorkshop) + 'static,
 ) -> Stateful<Div> {
-    action(label, active, true, cx, move |s, _, _| apply(s))
+    action(label, pressed, true, cx, move |s, _, _| apply(s))
 }
 
 pub(super) fn marked(
@@ -117,4 +133,49 @@ pub(super) fn marked(
         ))
     });
     StyledText::new(text.to_owned()).with_highlights(highlights)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::a11y::test_probe::capture;
+    use gpui::{Role, TestAppContext, Toggled};
+
+    struct Buttons;
+
+    impl Render for Buttons {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let t = theme(cx);
+            div()
+                .child(button("Undo", "Undo", NO_STATE, false, t))
+                .child(button("Reset", "Reset", NO_STATE, true, t))
+                .child(button("Guided", "Guided", true, true, t))
+                .child(button("Manual", "Manual", false, true, t))
+        }
+    }
+
+    #[gpui::test]
+    fn buttons_report_only_the_states_they_have(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Buttons);
+        let (tree, nodes) = capture(cx);
+        for (label, disabled, toggled) in [
+            ("Undo", true, None),
+            ("Reset", false, None),
+            ("Guided", false, Some(Toggled::True)),
+            ("Manual", false, Some(Toggled::False)),
+        ] {
+            let node = nodes
+                .iter()
+                .find(|node| node.label.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("{label}: {tree}"));
+            assert_eq!(node.role, Role::Button);
+            assert_eq!(
+                (node.disabled, node.toggled),
+                (disabled, toggled),
+                "{label}"
+            );
+        }
+        // Windows offers no action for a button that reports itself as selected.
+        assert!(!tree.contains("\"selected\""), "{tree}");
+    }
 }

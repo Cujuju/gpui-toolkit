@@ -1,6 +1,9 @@
 use super::*;
 use crate::hooks::floating_bounds;
-use gpui::{Div, Pixels, Size, canvas, div, px, size};
+use gpui::{
+    AnyWindowHandle, Div, Entity, Hitbox, HitboxBehavior, MouseExitEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Size, Subscription, WeakEntity, WindowId, canvas, div, px, size,
+};
 
 pub(super) const GAP: f32 = 8.;
 pub(super) const INSET: f32 = 12.;
@@ -18,7 +21,210 @@ pub(super) enum Panel {
     Warm,
 }
 
+/// A panel, its window and whether that window is a native popup.
+pub(super) type Hover = (Panel, AnyWindowHandle, bool);
+
+/// A window that paints the center.
+pub(super) struct Mount {
+    /// Held by the painted listeners, so GPUI releases it once a frame leaves the center out.
+    painted: WeakEntity<()>,
+    pointer: Pointer,
+    _visible: Subscription,
+}
+
+/// Whether the pointer is in a window. GPUI keeps its last position after it leaves, so a later
+/// frame would hover the panel again.
+#[derive(Default)]
+pub(super) struct Pointer {
+    pub inside: bool,
+    /// Windows and Linux report the window under the pointer. X11 also does so without a move.
+    /// Trust its loss only after a report.
+    reported: bool,
+}
+
+impl Pointer {
+    pub fn enter(&mut self, hovered: bool) {
+        self.inside = true;
+        self.reported |= hovered;
+    }
+
+    pub fn over(&mut self, hovered: bool) -> bool {
+        if hovered {
+            self.enter(true);
+        }
+        self.inside && (hovered || !self.reported)
+    }
+}
+
+/// On macOS GPUI reports window activation instead, which popups never have.
+fn window_hovered(w: &Window) -> bool {
+    !cfg!(target_os = "macos") && w.is_window_hovered()
+}
+
 impl NoticeCenter {
+    pub(super) fn shows(&self, &(panel, handle, native): &Hover) -> bool {
+        self.owns(handle, native) && self.panels(false).contains(&panel)
+    }
+
+    fn hover(&mut self, hover: Hover, over: bool, cx: &mut Context<Self>) {
+        let changed = if over && self.shows(&hover) {
+            self.hovered.insert(hover)
+        } else {
+            self.hovered.remove(&hover)
+        };
+        if changed {
+            self.update_own(cx);
+        }
+    }
+
+    fn leave(&mut self, window: WindowId, cx: &mut Context<Self>) {
+        if let Some(m) = self.mounts.get_mut(&window) {
+            m.pointer.inside = false;
+        }
+        let before = self.hovered.len();
+        self.hovered.retain(|(_, w, _)| w.window_id() != window);
+        if self.hovered.len() != before {
+            self.update_own(cx);
+        }
+    }
+
+    /// Forgets the window once its painted listeners go. An inline center then waits for a
+    /// move or hover report. A new popup trusts the pointer position it starts with.
+    fn mount(&mut self, native: bool, w: &mut Window, cx: &mut Context<Self>) -> Entity<()> {
+        let id = w.window_handle().window_id();
+        if let Some(painted) = self.mounts.get(&id).and_then(|m| m.painted.upgrade()) {
+            return painted;
+        }
+        let painted = cx.new(|_| ());
+        let entity = painted.entity_id();
+        cx.observe_release(&painted, move |s, _, cx| {
+            if s.mounts
+                .get(&id)
+                .is_some_and(|m| m.painted.entity_id() == entity)
+            {
+                s.mounts.remove(&id);
+                s.leave(id, cx);
+            }
+        })
+        .detach();
+        // A popup can be painted before it is shown, so read the pointer again then.
+        let visible = cx.observe_window_visibility(w, move |s, _, w, cx| {
+            if w.is_visible() {
+                s.repaint(cx);
+            } else {
+                s.leave(id, cx);
+            }
+        });
+        let mount = Mount {
+            _visible: visible,
+            painted: painted.downgrade(),
+            pointer: Pointer {
+                inside: native,
+                ..Default::default()
+            },
+        };
+        self.mounts.insert(id, mount);
+        painted
+    }
+
+    fn pointer_over(&mut self, w: &Window, cx: &App) -> bool {
+        if cx.has_active_drag() || !w.is_visible() {
+            return false;
+        }
+        self.mounts
+            .get_mut(&w.window_handle().window_id())
+            .is_some_and(|m| m.pointer.over(window_hovered(w)))
+    }
+
+    /// Follows the pointer into and out of the window, even while no notice is shown. Goes before
+    /// the panels, which read the result.
+    pub(super) fn presence(
+        &self,
+        native: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let weak = cx.weak_entity();
+        canvas(
+            |_, _, _| (),
+            move |_, _, w, cx| {
+                let id = w.window_handle().window_id();
+                let Ok(painted) = weak.update(cx, |s, cx| s.mount(native, w, cx)) else {
+                    return;
+                };
+                let center = weak.clone();
+                let dropped = weak.clone();
+                w.on_mouse_event(move |_: &MouseMoveEvent, phase, w, cx| {
+                    let _painted = &painted;
+                    if phase.capture() {
+                        center
+                            .update(cx, |s, cx| {
+                                let Some(m) = s.mounts.get_mut(&id) else {
+                                    return;
+                                };
+                                // GPUI does not say where a dragged file leaves the window.
+                                if cx.has_active_drag() {
+                                    m.pointer.inside = false;
+                                } else {
+                                    m.pointer.enter(window_hovered(w));
+                                }
+                            })
+                            .ok();
+                    }
+                });
+                // The drag ends after this event, and the next frame reads the hit test.
+                w.on_mouse_event(move |_: &MouseUpEvent, phase, w, cx| {
+                    if phase.capture() && cx.has_active_drag() {
+                        dropped
+                            .update(cx, |s, _| {
+                                if let Some(m) = s.mounts.get_mut(&id) {
+                                    m.pointer.enter(window_hovered(w));
+                                }
+                            })
+                            .ok();
+                    }
+                });
+                w.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                    if phase.capture() {
+                        weak.update(cx, |s, cx| {
+                            s.leave(id, cx);
+                        })
+                        .ok();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// Reads the hit test instead of `on_hover`, which misses the pointer leaving the window.
+    fn track_hover(
+        &self,
+        panel: Panel,
+        hitbox: Hitbox,
+        native: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = w.window_handle();
+        let hover = (panel, handle, native);
+        let weak = cx.weak_entity();
+        let read = move |w: &mut Window, cx: &mut App| {
+            weak.update(cx, |s, cx| {
+                let over = s.pointer_over(w, cx) && hitbox.is_hovered_at(w.mouse_position(), w);
+                s.hover(hover, over, cx);
+            })
+            .ok();
+        };
+        // The hit test covers this panel only once the frame is drawn.
+        w.defer(cx, read.clone());
+        w.on_mouse_event(move |_: &MouseMoveEvent, phase, w, cx| {
+            if phase.capture() {
+                read(w, cx);
+            }
+        });
+    }
+
     pub(super) fn panels(&self, top: bool) -> Vec<Panel> {
         let config = self.queue.config();
         let items = self.queue.items();
@@ -58,7 +264,7 @@ impl NoticeCenter {
     }
 
     pub(super) fn panel(
-        &self,
+        &mut self,
         panel: Panel,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -88,25 +294,24 @@ impl NoticeCenter {
                 if !item.delivered() {
                     ids.push(id);
                 }
-                match self.card(item, t, w, cx) {
-                    Some(card) => card,
-                    None => {
-                        if native {
-                            w.defer(cx, move |_, cx| {
-                                weak.update(cx, |s, cx| {
-                                    if s.owns(handle, true)
-                                        && let Some(windows) = &mut s.native
-                                        && windows.measure_empty(panel)
-                                    {
-                                        s.refresh(cx);
-                                    }
-                                })
-                                .ok();
-                            });
-                        }
-                        return None;
-                    }
-                }
+                let card = self.card(item, t, w, cx);
+                let closes = self.owns(handle, true)
+                    && (self.native.as_mut()).is_some_and(|w| w.rendered(panel, card.is_none()));
+                let Some(card) = card else {
+                    // Without a panel nothing reports that the pointer left it.
+                    w.defer(cx, move |_, cx| {
+                        weak.update(cx, |s, cx| {
+                            if s.hovered.remove(&(panel, handle, native)) {
+                                s.update_own(cx);
+                            } else if closes {
+                                s.sync_windows(cx);
+                            }
+                        })
+                        .ok();
+                    });
+                    return None;
+                };
+                card
             }
             Panel::Console => {
                 ids.extend(
@@ -128,62 +333,59 @@ impl NoticeCenter {
             }
             _ => return None,
         };
-        Some(
-            div()
-                .id(format!("panel-{panel:?}"))
-                .flex_none()
-                .w_full()
-                .relative()
-                .child(child)
-                .on_hover(cx.listener(move |s, over: &bool, _, cx| {
-                    if s.owns(handle, native) {
-                        if *over {
-                            s.hovered = Some((panel, handle, native));
-                        } else if s.hovered == Some((panel, handle, native)) {
-                            s.hovered = None;
-                        } else {
+        let root = div()
+            .id(format!("panel-{panel:?}"))
+            .flex_none()
+            .w_full()
+            .relative()
+            .child(child)
+            .child(
+                canvas(
+                    |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds, hitbox, w, cx| {
+                        weak.update(cx, |s, cx| {
+                            s.track_hover(panel, hitbox, native, w, cx);
+                            // Nothing else reports a preference change while a transition runs.
+                            if s.reduce_motion != cx.reduce_motion() {
+                                let weak = cx.weak_entity();
+                                cx.defer(move |cx| {
+                                    weak.update(cx, |s, cx| s.refresh(cx)).ok();
+                                });
+                            }
+                        })
+                        .ok();
+                        if bounds.size.height <= px(0.)
+                            || bounds.size.width <= px(0.)
+                            || (!native && ids.is_empty())
+                        {
                             return;
                         }
-                        s.queue.pause(*over, now(cx));
-                        s.refresh(cx);
-                    }
-                }))
-                .when(native || !ids.is_empty(), |root| {
-                    root.child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, w, cx| {
-                                if bounds.size.height <= px(0.) || bounds.size.width <= px(0.) {
+                        w.defer(cx, move |_, cx| {
+                            weak.update(cx, |s, cx| {
+                                if !s.owns(handle, native) {
                                     return;
                                 }
-                                w.defer(cx, move |_, cx| {
-                                    weak.update(cx, |s, cx| {
-                                        if !s.owns(handle, native) {
-                                            return;
-                                        }
-                                        if let Some(windows) = &mut s.native
-                                            && windows.measure(panel, bounds.size.height)
-                                        {
-                                            s.refresh(cx);
-                                            return;
-                                        }
-                                        if !ids.is_empty() {
-                                            for id in ids {
-                                                s.queue.painted(id, now(cx));
-                                            }
-                                            s.refresh(cx);
-                                        }
-                                    })
-                                    .ok();
-                                });
-                            },
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
-                })
-                .into_any_element(),
-        )
+                                if let Some(windows) = &mut s.native
+                                    && windows.measure(panel, bounds.size.height)
+                                {
+                                    s.update_own(cx);
+                                    return;
+                                }
+                                if !ids.is_empty() {
+                                    for id in ids {
+                                        s.queue_mut(cx).painted(id, now(cx));
+                                    }
+                                    s.refresh(cx);
+                                }
+                            })
+                            .ok();
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            );
+        Some(root.into_any_element())
     }
 
     pub(super) fn stack(
@@ -220,13 +422,15 @@ impl Render for NoticeCenter {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let config = self.queue.config();
         let p = config.placement(false, false);
+        // Absolute, so the center never takes a place in the host's layout.
+        let root = div().absolute().child(self.presence(false, cx));
         let Some(panel) = self
             .panels(p.top)
             .first()
             .copied()
             .filter(|_| self.native.is_none())
         else {
-            return div().into_any_element();
+            return root.into_any_element();
         };
         let bounds = floating_bounds(w, cx);
         let gap = if panel == Panel::Top {
@@ -257,6 +461,7 @@ impl Render for NoticeCenter {
             .position(gpui::point(left, y))
             .snap_to_window()
             .child(stack);
-        gpui::deferred(layer).with_priority(1).into_any_element()
+        root.child(gpui::deferred(layer).with_priority(1))
+            .into_any_element()
     }
 }

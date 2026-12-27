@@ -707,7 +707,7 @@ fn leaves_ask_their_host_and_breadcrumbs_cut_the_path(cx: &mut TestAppContext) {
         cx.debug_bounds("crumb-ui").is_none(),
         "a long path hides its middle"
     );
-    click("crumb-hidden", cx);
+    click("crumbs-hidden", cx);
     assert!(cx.debug_bounds("crumb-ui").is_some());
     // Focus moved to the first revealed crumb, and stops at the ends.
     press("left left right enter", cx);

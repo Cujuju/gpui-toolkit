@@ -107,8 +107,9 @@ impl Record {
         self.is_hidden() && !handled
     }
 
-    /// Ends the claim of touches that began on it.
+    /// It is hidden or has moved to another window. Ends the claim of touches that began on it.
     pub(super) fn leave_screen(&self) {
+        self.drawn.set(false);
         self.absences.set(self.absences.get() + 1);
     }
 
@@ -120,7 +121,6 @@ impl Record {
 
     fn hide(&self) {
         self.set_stage(Stage::Hidden);
-        self.drawn.set(false);
         self.leave_screen();
         self.bounds.borrow_mut().clear();
         self.owner.borrow().set_bounds(Vec::new());
@@ -301,7 +301,11 @@ impl Layer {
         let inside = focused.is_some_and(|focus| self.record.holds(&focus, window));
         self.record.holds_focus.set(inside);
         *self.record.last_focus.borrow_mut() = window.focused(cx).map(|focus| focus.downgrade());
-        self.record.drawn.set(true);
+        let appeared = !self.record.drawn.replace(true);
+        if appeared && self.record.kind == LayerKind::Panel {
+            // An older tooltip learns only now that this panel has superseded it.
+            window.defer(cx, |window, _| window.refresh());
+        }
         self.record.placement.suspended.set(false);
         // The owner of the target may itself be hidden.
         if records(window, cx)

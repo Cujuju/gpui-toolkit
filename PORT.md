@@ -23,13 +23,13 @@ Escape cancellation and a separate subsequent click. The [dark tokens](crates/cu
 follow the pinned shell. Light is a native companion palette. GPUI supplies touch identity
 and keyboard dispatch. Lost capture is detected on the next pointer event. The clipboard
 and IME range tests use GPUI's test platform. Physical IME candidate windows and the
-Windows and Linux runs remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
+Windows and Linux runs are covered in the [parity audit](docs/parity-audit.md).
 
 ## [2. Surfaces and overlays](https://github.com/Cujuju/gpui-toolkit/issues/3)
 
 - [x] `glass`: panel and menu palettes, host overrides, readable ink on light and dark tints, five presets, tint sliders and saved values. [Surfaces](crates/cujuju-ui/src/glass.rs), [tint model and tests](crates/cujuju-core/src/glass.rs) and [GPUI tests](crates/cujuju-ui/tests/overlays/glass.rs)
 - [x] `glass`: platform check, request for window blur, and opaque surfaces where GPUI cannot ask for it. [Surfaces](crates/cujuju-ui/src/glass.rs), [tests](crates/cujuju-ui/tests/overlays/glass.rs) and [live toggle](playground/src/surfaces.rs)
-- [ ] `glass`: confirm by eye that the desktop is blurred behind a window on Windows and macOS, in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
+- [ ] `glass`: confirm by eye that the desktop is blurred behind a window on Windows, in [#41](https://github.com/Cujuju/gpui-toolkit/issues/41). [macOS passed](docs/parity-audit.md#evidence-matrix).
 - [x] `glass-menu`: title, long title, header actions, close control, plain surface, pinned content, footer and scrolling body. [Menu shell](crates/cujuju-ui/src/glass.rs) and [tests](crates/cujuju-ui/tests/overlays/glass.rs)
 - [x] `anchored-popover`: eight placements, centering, side anchors, clamping, reserved edges and anchor exclusion. [Popover](crates/cujuju-ui/src/popover.rs), [placement tests](crates/cujuju-core/src/overlay/placement.rs) and [GPUI tests](crates/cujuju-ui/tests/overlays/popover.rs)
 - [x] `anchored-popover`: nested ownership, Escape in opening order, children closing with their parent, dismissal veto, focus return, one shown callback per opening, and hiding while the anchor is clipped or removed. [Popover](crates/cujuju-ui/src/popover.rs), [layers](crates/cujuju-ui/src/layer.rs) and [tests](crates/cujuju-ui/tests/overlays/popover.rs)
@@ -89,7 +89,7 @@ A tooltip trigger takes keyboard focus only with `.focusable()`, because GPUI do
 whether its content already has a tab stop. For the same reason the rows are described on the
 trigger group, not the control inside it. Hosts add `describe_entries` to the control's own
 `aria_description`. Both gaps are tracked in [#58](https://github.com/Cujuju/gpui-toolkit/issues/58),
-and what screen readers say is checked in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
+and no screen reader has been run yet.
 
 Call `track_activation_keys` while the app starts, and wrap each window's root in
 `track_held_space`, so that dialogs also see Enter and Space released on the page. The
@@ -143,7 +143,7 @@ GPUI 0.3.0 X11 repeats report `is_held: false`: without reactivation a spent Spa
 while a repeat after deactivation and reactivation re-arms panning and lets release click the
 focused control. Hosts draw peeking content from the tile's `peek` box. GPUI accessibility tree
 tests in [dock_view.rs](crates/cujuju-ui/tests/dock_view.rs) verify via
-`Window::debug_a11y_tree_json()` stable AccessKit IDs, spoken labels, `TabList`, `Tab` (`selected`
+`Window::debug_a11y_tree_json()` stable AccessKit IDs, accessible labels, `TabList`, `Tab` (`selected`
 without `expanded`), `TabPanel` and `Region` nodes, column title buttons, overflowed and removed
 panels, floated flyout dialogs, and detached window regions. The rail `TabList` also sets AccessKit
 `multiselectable` via `A11ySubtreeBuilder::parent_node()` whenever multiple rail tabs can be
@@ -153,14 +153,14 @@ relations from rail tabs to real panel nodes remain blocked by GPUI 0.3.0
 (`GlobalElementId::accesskit_node_id` and `A11ySubtreeBuilder::parent_id` are private,
 `StatefulInteractiveElement` has no `aria_controls`, rail prepaint precedes trailing columns and
 deferred flyouts, and `repair_tree_update` does not prune dangling `controls` targets) and stay
-tracked in [#19](https://github.com/Cujuju/gpui-toolkit/issues/19). Full macOS and Linux desktop
-runs remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
+tracked in [#19](https://github.com/Cujuju/gpui-toolkit/issues/19). The macOS and Linux
+desktop runs are in the [parity audit](docs/parity-audit.md).
 
 ## [4. Controls and flyouts](https://github.com/Cujuju/gpui-toolkit/issues/5)
 
 - [x] `tri-state-chip` — cycle, maintain disjoint ordered groups and preserve snapshots. [Model and tests](crates/cujuju-core/src/selection.rs)
 - [x] `tri-state-chip` — controlled glyph variant, click and keyboard activation. [Control](crates/cujuju-ui/src/controls/tri_state_chip.rs) and [interaction tests](playground/src/filters.rs)
-- [x] `tri-state-chip` — disabled state, custom cycle, label and glyph overrides, accessible announcements and remaining indicators. [Control tests](crates/cujuju-ui/src/controls/tests/simple.rs) and [live variants](playground/src/controls.rs)
+- [x] `tri-state-chip` — disabled state, custom cycle, label and glyph overrides, accessible state labels and remaining indicators. [Control tests](crates/cujuju-ui/src/controls/tests/simple.rs) and [live variants](playground/src/controls.rs)
 - [x] `chip-flyout` — multi and tri-state selection, active chips, stable group ordering, tabs, async search and focus return. [Model](crates/cujuju-core/src/chips.rs), [control](crates/cujuju-ui/src/controls/chip_flyout.rs), [tests](crates/cujuju-ui/src/controls/tests/chips.rs) and [option tests](crates/cujuju-ui/src/controls/tests/options.rs)
 - [x] `select-flyout` — list navigation, typeahead, scrolling, disabled options, selection and focus return. [List model](crates/cujuju-core/src/list.rs), [control](crates/cujuju-ui/src/controls/select_flyout.rs) and [tests](crates/cujuju-ui/src/controls/tests/pickers.rs)
 - [x] `editable-list-row` — activate, rename, commit on blur, retry failure, busy handling, confirmation, reorder, leading controls, button hints and menu keys. [Edit model](crates/cujuju-core/src/edit.rs), [control](crates/cujuju-ui/src/controls/editable_list_row.rs), [tests](crates/cujuju-ui/src/controls/tests/editable.rs) and [option tests](crates/cujuju-ui/src/controls/tests/options.rs)
@@ -180,13 +180,13 @@ whether pending or already visible, and returned on the next hover.
 On macOS the workspace tests, demo interactions through GPUI's test platform and captures of the
 whole page passed. Nobody has clicked through the page there, since the display was locked.
 Tests check which assistive actions each control offers, but GPUI has no way to send one.
-Physical keyboards, screen readers and the macOS and Windows runs remain in
-[phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
+The later macOS and Windows runs, and the physical keyboard and screen reader checks still missing,
+are in the [parity audit](docs/parity-audit.md).
 
 Differences from the SolidJS packages:
 
-- GPUI has no accessible disabled, read-only, busy, popup or live-region properties. Those states are visible and block input but are not announced.
-- GPUI has no layout direction. Hosts set `TextDirection` and the controls mirror themselves.
+- Read-only, busy, popup and live-region states are visible, but the controls do not report them to assistive technology. Disabled controls are reported as disabled.
+- GPUI has no layout direction. Hosts set `TextDirection` and the controls mirror themselves. Dock headers and breadcrumbs follow it too, while rails and columns keep their side.
 - Hatching always runs at 45 degrees. Colors change at once instead of fading.
 - Hosts supply today's date and store open sections themselves.
 - An open chip panel follows its trigger when the page scrolls or resizes. It closes once the trigger is out of view.
@@ -225,8 +225,8 @@ GPUI delivers scroll deltas including momentum. A fling can exhaust the finite r
 before a slow page arrives. Popups follow painted rectangles, with a single scrolling
 window for stacks taller than the work area. The host handles system delivery via
 `Event::System`. The demo logs that request. Wayland and unknown Linux backends
-use inline or host delivery. Physical touch, multiple displays, Windows and X11
-remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
+use inline or host delivery. The Windows and X11 runs, and the
+missing touch and multiple display checks, are in the [parity audit](docs/parity-audit.md).
 
 ## [6. Pattern matching](https://github.com/Cujuju/gpui-toolkit/issues/7)
 
@@ -241,7 +241,7 @@ narrow layout, block and regex lanes, fixed footer, alert preview, saved match a
 The native flow pairs blocks with syntax in scrollable columns. The host supplies meaning checks
 and alert delivery. Matching is synchronous as upstream, so use trusted expressions and bounded input.
 Native strings replace isolated surrogate halves for display. Raw groups preserve their code units.
-Other platforms and physical IME testing remain in [phase 8](https://github.com/Cujuju/gpui-toolkit/issues/9).
+Other platforms, and the physical IME checks still missing, are in the [parity audit](docs/parity-audit.md).
 
 ## [7. Desktop infrastructure](https://github.com/Cujuju/gpui-toolkit/issues/8)
 
@@ -299,8 +299,12 @@ for arbitrary `.old.*` backups, and preserves existing targets, newer installati
 On Debian (x86_64, FUSE 3), disposable 2.2 MB Type 2 AppImages built with `appimagetool` updated
 from 1.0.0 to 1.0.1 over local HTTP (fetching 277 KB of delta chunks), swapped atomically and
 relaunched into a fresh FUSE mount with forwarded flags; a `SIGKILL`-interrupted two-rename swap
-was recovered via `recover_interrupted_swap` and relaunched v1.0.0 via FUSE. Real macOS `renamex_np`
-recovery verification is coordinated on macOS under [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
+was recovered via `recover_interrupted_swap` and relaunched v1.0.0 via FUSE.
+
+On Apple Silicon macOS, a [separate probe](https://github.com/Cujuju/gpui-toolkit/issues/39#issuecomment-8094934256)
+stopped the swap helper between the two renames. Calling `recover_interrupted_swap` restored the
+original ad hoc signed 1.0.0 bundle, and an explicit LaunchServices reopen started it. Automatic
+restart after an interrupted swap was not tested.
 
 Known limits: a process running as the user can change files between the last check and the rename or
 launch. On filesystems or platforms without atomic exchange, a crash between the two renames leaves
@@ -340,8 +344,15 @@ notarized acceptance, actual OS translocation, and Windows UAC and NSIS checks r
 
 ## [8. Verification](https://github.com/Cujuju/gpui-toolkit/issues/9)
 
-- [ ] Reconcile package exports, tests, design notes and playground cases with this register. Record any new cases or justified exclusions.
-- [ ] Verify Windows, macOS and Linux input, accessibility, window scaling, motion, high-volume scrolling and multi-window behavior.
+- [x] Reconcile package exports, tests, design notes and playground cases with this register. [Comparison and differences](docs/parity-audit.md#packages)
+- [x] Run the available Windows 11, macOS and Linux checks of input, accessibility, window scaling, motion, high-volume scrolling and multi-window behavior, and record the results. [Evidence matrix](docs/parity-audit.md#evidence-matrix)
+- [ ] Check what those machines could not: a physical Windows desktop in [#41](https://github.com/Cujuju/gpui-toolkit/issues/41), and IME, speech, mixed scale and frame times on macOS and Linux in [#72](https://github.com/Cujuju/gpui-toolkit/issues/72).
+
+The [parity audit](docs/parity-audit.md) lists each package, behavior this register does not name,
+platform limits and the evidence still missing. Raw touches run through GPUI's recognizer in
+[log tests](crates/cujuju-ui/tests/virtual_log.rs). [Platform tests](crates/cujuju-ui/tests/platform.rs)
+cover the accessibility tree, five display scales, key release by focus and two independent windows.
+Both use GPUI's test platform and do not replace runs on hardware.
 
 ## Exclusions
 

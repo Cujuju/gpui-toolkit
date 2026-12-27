@@ -2,8 +2,9 @@
 use super::metrics::{
     COLUMN_WIDTH, FLYOUT_FALLBACK_HEIGHT_FRACTION, FLYOUT_MAX_WIDTH_FRACTION, RADIUS, Surfaces,
 };
-use super::parts::{Bar, bar_group};
+use super::parts::{Bar, bar_group, reading_pad};
 use super::view::{Dock, Spot};
+use crate::controls::{TextDirection, row};
 use crate::hooks::{EscapeOwner, OutsideEvent, escape_pressed};
 use crate::layer::inside;
 use crate::theme::theme;
@@ -221,14 +222,12 @@ impl Dock {
             dock.size.height
         });
         let selector = format!("flyout-{id}");
-        let bar = div()
+        let bar = row(TextDirection::is_rtl(cx));
+        let bar = reading_pad(bar, metrics.header_pad, metrics.small_gap, cx)
             .group(bar_group(id))
-            .flex()
             .flex_none()
             .items_center()
             .h(metrics.header)
-            .pl(metrics.header_pad)
-            .pr(metrics.small_gap)
             .gap(metrics.gap)
             .bg(Surfaces::of(theme).open)
             .border_b_1()

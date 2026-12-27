@@ -559,6 +559,9 @@ impl RenderOnce for KvTooltip {
         let config = self.config;
         let shown = state.update(cx, |state, cx| {
             state.config = config;
+            if state.layer.is_superseded(window, cx) {
+                state.hide(window, cx);
+            }
             if state.intent.visible() && state.frozen.is_none() {
                 let interactive = state.config.rules.interactive;
                 if state.config.freeze || interactive {

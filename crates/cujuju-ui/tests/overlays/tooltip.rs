@@ -1,5 +1,6 @@
 use crate::*;
 use cujuju_ui::{
+    context_menu::{ContextMenu, ContextMenuOptions, MenuItem},
     popover::{PopoverState, anchored_popover, popover_anchor},
     tooltip::{KvTooltip, TooltipPlacement, kv_tooltip, kv_tooltip_panel},
 };
@@ -432,4 +433,127 @@ fn extra_content_without_anything_to_show_opens_no_panel(cx: &mut TestAppContext
         let line = "kv-tooltip-separator";
         assert!(!cx.shows(line), "{rows}, {content}");
     }
+}
+
+#[gpui::test]
+fn a_popover_opened_later_hides_the_tooltip(cx: &mut TestAppContext) {
+    let (state, _, cx) = host(
+        cx,
+        |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
+        |state, _, _| {
+            div()
+                .child(place(500., 100., 50., 30.).child(popover_anchor(state, target())))
+                .child(anchored_popover(state, div().size(px(50.))))
+                .child(place(100., 100., 100., 30.).child(quote("quote")))
+        },
+    );
+    cx.move_to(120., 110.);
+    assert!(cx.shows(PANEL));
+    cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
+    cx.run_until_parked();
+    assert!(!cx.shows(PANEL));
+
+    // A tooltip that appears while the popover stays open is the newer one.
+    cx.move_to(300., 300.);
+    cx.move_to(120., 110.);
+    assert!(cx.shows(PANEL));
+}
+
+#[gpui::test]
+fn a_popover_opened_from_a_tooltip_leaves_it_visible(cx: &mut TestAppContext) {
+    for mounted_while_closed in [true, false] {
+        let mut cx = cx.new_app();
+        let (state, _, cx) = host(
+            &mut cx,
+            |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
+            move |state, _, _| {
+                let state = state.clone();
+                let quote = quote("quote").interactive().extra(move |_, cx| {
+                    let mounted = mounted_while_closed || state.read(cx).is_open();
+                    let inner = div().debug_selector(|| "inner".into()).size(px(50.));
+                    let popover = mounted.then(|| anchored_popover(&state, inner));
+                    let anchor = popover_anchor(&state, target());
+                    Some(div().child(anchor).children(popover).into_any_element())
+                });
+                div().child(place(100., 100., 100., 30.).child(quote))
+            },
+        );
+        cx.move_to(120., 110.);
+        cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
+        cx.run_until_parked();
+        cx.redraw();
+        assert!(cx.shows("inner"), "{mounted_while_closed}");
+        assert!(cx.shows(PANEL), "{mounted_while_closed}");
+    }
+}
+
+/// Unlike a popover, a menu stays open when its view moves to another window.
+#[gpui::test]
+fn a_menu_from_another_window_hides_the_tooltip(cx: &mut TestAppContext) {
+    for menu_first in [true, false] {
+        let mut cx = cx.new_app();
+        let mut other = cx.clone();
+        let moved = Rc::new(std::cell::Cell::new(false));
+        let stays = moved.clone();
+        let (menu, _, first) = host(
+            &mut cx,
+            |window, cx| cx.new(|cx| ContextMenu::new(window, cx)),
+            move |menu, _, _| div().children((!stays.get()).then(|| menu.clone())),
+        );
+        let options = ContextMenuOptions::new([MenuItem::new("Copy", |_, _| {}).into()]);
+        first.update(|window, cx| {
+            menu.update(cx, |menu, cx| {
+                menu.open(at(300., 300.), options, window, cx)
+            })
+        });
+        first.run_until_parked();
+        assert!(first.shows("menu-Copy"), "{menu_first}");
+        let (_, _, second) = host(&mut other, |_, _| (), {
+            let moved = moved.clone();
+            move |_, _, _| {
+                let menu = || moved.get().then(|| menu.clone());
+                div()
+                    .children(menu().filter(|_| menu_first))
+                    .child(place(100., 100., 100., 30.).child(quote("quote")))
+                    .children(menu().filter(|_| !menu_first))
+            }
+        });
+        second.move_to(120., 110.);
+        assert!(second.shows(PANEL), "{menu_first}");
+        moved.set(true);
+        second.redraw();
+        second.run_until_parked();
+        assert!(second.shows("menu-Copy"), "{menu_first}");
+        assert!(!second.shows(PANEL), "{menu_first}");
+    }
+}
+
+#[gpui::test]
+fn a_popover_hides_the_tooltip_only_once_it_appears(cx: &mut TestAppContext) {
+    let ((state, clipped), _, cx) = host(
+        cx,
+        |window, cx| {
+            let state = cx.new(|cx| PopoverState::new(window, cx));
+            (state, Rc::new(std::cell::Cell::new(true)))
+        },
+        |(state, clipped), _, _| {
+            let top = if clipped.get() { 100. } else { 0. };
+            let anchor = place(0., top, 50., 30.).child(popover_anchor(state, target()));
+            div()
+                .child(place(500., 100., 50., 30.).overflow_hidden().child(anchor))
+                .child(anchored_popover(state, div().size(px(50.))))
+                .child(place(100., 100., 100., 30.).child(quote("quote")))
+        },
+    );
+    cx.move_to(120., 110.);
+    cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
+    cx.run_until_parked();
+    cx.redraw();
+    assert!(state.read_with(cx, |state, _| state.is_open()));
+    assert!(cx.shows(PANEL));
+
+    clipped.set(false);
+    cx.redraw();
+    cx.run_until_parked();
+    assert!(!cx.shows(PANEL));
 }

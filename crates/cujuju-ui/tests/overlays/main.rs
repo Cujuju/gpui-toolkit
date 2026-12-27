@@ -17,6 +17,7 @@ mod room;
 mod rounds;
 mod tooltip;
 mod touch;
+mod upstream;
 mod windows;
 
 use gpui::{

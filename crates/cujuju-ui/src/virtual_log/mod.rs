@@ -1,10 +1,11 @@
 //! Mount one entity per log. Subscribe to PageRequest and RowMenu on that entity.
+mod contact;
 mod draw;
 use crate::hooks::{AfterFrame, Hotkey};
 pub use cujuju_core::virtual_log::*;
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Role, Window,
-    canvas, div, prelude::*,
+    AnyElement, App, Context, EventEmitter, FocusHandle, HitboxBehavior, KeyDownEvent, MouseButton,
+    Role, ScrollEvent, Window, canvas, div, prelude::*,
 };
 
 pub struct RowMenu(pub String);
@@ -21,27 +22,15 @@ pub struct VirtualLog {
     focus: FocusHandle,
     current: Option<String>,
     frame: AfterFrame,
-    pressed: bool,
+    /// Every window that shows the log, newest first.
+    mounts: Vec<contact::Mount>,
 }
 
 impl VirtualLog {
     pub fn new(
-        window: &mut Window,
         cx: &mut Context<Self>,
         render_row: impl Fn(&str, &mut Window, &mut App) -> AnyElement + 'static,
     ) -> Self {
-        cx.observe_window_activation(window, |s, w, cx| {
-            if !w.is_window_active() {
-                s.pointer(false, w, cx)
-            }
-        })
-        .detach();
-        cx.observe_window_visibility(window, |s, _, w, cx| {
-            if !w.is_visible() {
-                s.pointer(false, w, cx)
-            }
-        })
-        .detach();
         Self {
             log: Log::default(),
             follow_at_end: false,
@@ -49,7 +38,7 @@ impl VirtualLog {
             focus: cx.focus_handle().tab_stop(true),
             current: None,
             frame: AfterFrame::default(),
-            pressed: false,
+            mounts: Vec::new(),
         }
     }
 
@@ -67,7 +56,12 @@ impl VirtualLog {
 
     fn tick(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
-        if self.pressed || !self.log.is_scrolling() {
+        self.schedule(w, cx);
+    }
+
+    fn schedule(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // A hidden window runs no frames, and would cancel the one a visible window waits for.
+        if self.held() || !self.log.is_scrolling() || !w.is_visible() {
             return;
         }
         let weak = cx.weak_entity();
@@ -78,15 +72,6 @@ impl VirtualLog {
             })
             .ok();
         });
-    }
-
-    fn pointer(&mut self, pressed: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self.pressed == pressed {
-            return;
-        }
-        self.pressed = pressed;
-        self.log.pointer(pressed, cx.background_executor().now());
-        self.tick(w, cx);
     }
 
     fn scroll(&mut self, delta: f64, w: &mut Window, cx: &mut Context<Self>) {
@@ -149,7 +134,7 @@ impl VirtualLog {
 impl Render for VirtualLog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.weak_entity();
-        let pointer = cx.listener(|s, down: &bool, w, cx| s.pointer(*down, w, cx));
+        let view = weak.clone();
         div()
             .id("log")
             .role(Role::ListBox)
@@ -157,7 +142,7 @@ impl Render for VirtualLog {
             .aria_label(self.active().unwrap_or("Log").to_string())
             .size_full()
             .overflow_hidden()
-            .on_scroll(cx.listener(|s, e: &gpui::ScrollEvent, w, cx| {
+            .on_scroll(cx.listener(|s, e: &ScrollEvent, w, cx| {
                 let dy = e.delta.pixel_delta(w.line_height()).y;
                 if dy == gpui::px(0.) {
                     return;
@@ -165,48 +150,22 @@ impl Render for VirtualLog {
                 s.scroll(f32::from(dy).into(), w, cx);
                 cx.stop_propagation();
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|s, _, w, cx| s.pointer(true, w, cx)),
-            )
+            .on_mouse_down(MouseButton::Left, cx.listener(|s, _, w, cx| s.press(w, cx)))
             .on_key_down(cx.listener(Self::keys))
             .child(
                 canvas(
                     move |bounds, w, cx| {
-                        weak.update(cx, |s, cx| s.draw(bounds, w, cx))
-                            .unwrap_or_default()
+                        let hitbox = w.insert_hitbox(bounds, HitboxBehavior::Normal);
+                        let rows = weak
+                            .update(cx, |s, cx| s.draw(bounds, w, cx))
+                            .unwrap_or_default();
+                        (hitbox, rows)
                     },
-                    move |bounds, rows, w, cx| {
+                    move |_, (hitbox, rows), w, cx| {
+                        contact::listen(view, hitbox, w, cx);
                         for mut row in rows {
                             row.paint(w, cx);
                         }
-                        let pointer = std::rc::Rc::new(pointer);
-                        let release = pointer.clone();
-                        w.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, w, cx| {
-                            if phase.capture() {
-                                release(&false, w, cx)
-                            }
-                        });
-                        let lost = pointer.clone();
-                        w.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, w, cx| {
-                            if phase.capture() && e.pressed_button.is_none() {
-                                lost(&false, w, cx)
-                            }
-                        });
-                        w.on_mouse_event(move |e: &gpui::TouchDragEvent, phase, w, cx| {
-                            if phase.capture()
-                                && (e.phase != gpui::TouchPhase::Started
-                                    || bounds.contains(&e.position))
-                            {
-                                match e.phase {
-                                    gpui::TouchPhase::Started => pointer(&true, w, cx),
-                                    gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled => {
-                                        pointer(&false, w, cx)
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        });
                     },
                 )
                 .size_full(),

@@ -98,7 +98,7 @@ impl Render for Body {
 }
 
 fn body(title: &'static str, rows: usize, cx: &mut App) -> Entity<Body> {
-    let note = cx.new(|cx| TextInput::new("", cx));
+    let note = cx.new(|cx| TextInput::new("", cx).aria_label("Note"));
     cx.new(|_| Body {
         title,
         rows,

@@ -78,10 +78,10 @@ impl PatternWorkshop {
             }));
         let controls = row()
             .child(edit_choice(choice, cx))
-            .child(action("Split words", false, active, cx, |s, _, _| {
+            .child(action("Split words", NO_STATE, active, cx, |s, _, _| {
                 s.replace(split_words(&s.draft().pattern.parts), 0)
             }))
-            .child(action("Auto-detect", false, active, cx, |s, _, _| {
+            .child(action("Auto-detect", NO_STATE, active, cx, |s, _, _| {
                 if let Some(Selection { parts, selected }) = detect(&s.draft().pattern.parts) {
                     s.replace(parts, selected)
                 } else {
@@ -126,7 +126,8 @@ impl PatternWorkshop {
                 }
                 let t = theme(cx);
                 let color = tone(b, i, t);
-                let selected = d.selected == i || self.hover == Some(i);
+                let selected = d.selected == i;
+                let hovered = self.hover == Some(i);
                 let caption = if let Some(name) = b.name() {
                     format!("{} · {name}", b.kind.label())
                 } else if b.repeat == Some(Repeat::Optional) {
@@ -154,6 +155,7 @@ impl PatternWorkshop {
                         edit(text.clone(), selected, cx, move |s| {
                             s.select(i, Panel::Block)
                         })
+                        .when(hovered, |b| highlight(b, t))
                         .id(("piece", i))
                         .debug_selector(move || format!("piece-{i}"))
                         .flex()
@@ -177,10 +179,11 @@ impl PatternWorkshop {
                         div()
                             .h(px(BRIDGE_WIDTH))
                             .w_full()
-                            .bg(color.opacity(if selected { 0.35 } else { 0.12 })),
+                            .bg(color.opacity(if selected || hovered { 0.35 } else { 0.12 })),
                     )
                     .child(
                         edit(source, selected, cx, move |s| s.select(i, Panel::Block))
+                            .when(hovered, |b| highlight(b, t))
                             .id(("token", i))
                             .text_color(color),
                     )
@@ -222,12 +225,18 @@ impl PatternWorkshop {
                         cx,
                         |s| s.full = !s.full,
                     ))
-                    .child(action("Copy regex", false, re.is_some(), cx, |s, _, cx| {
-                        if let Some(re) = &s.results.re {
-                            cx.write_to_clipboard(ClipboardItem::new_string(re.to_string()));
-                            s.notice = "Regex copied.".into()
-                        }
-                    })),
+                    .child(action(
+                        "Copy regex",
+                        NO_STATE,
+                        re.is_some(),
+                        cx,
+                        |s, _, cx| {
+                            if let Some(re) = &s.results.re {
+                                cx.write_to_clipboard(ClipboardItem::new_string(re.to_string()));
+                                s.notice = "Regex copied.".into()
+                            }
+                        },
+                    )),
             )
             .when(self.full, |p| {
                 p.child(code(
@@ -238,10 +247,16 @@ impl PatternWorkshop {
     }
 }
 fn edit_choice(choice: Option<Selection>, cx: &mut Context<PatternWorkshop>) -> Stateful<Div> {
-    action("Make block", false, choice.is_some(), cx, move |s, _, _| {
-        if let Some(choice) = &choice {
-            s.replace(choice.parts.clone(), choice.selected);
-            s.next_focus = Some(ALTERNATIVE);
-        }
-    })
+    action(
+        "Make block",
+        NO_STATE,
+        choice.is_some(),
+        cx,
+        move |s, _, _| {
+            if let Some(choice) = &choice {
+                s.replace(choice.parts.clone(), choice.selected);
+                s.next_focus = Some(ALTERNATIVE);
+            }
+        },
+    )
 }

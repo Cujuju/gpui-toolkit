@@ -9,7 +9,9 @@ use crate::{
     theme::{Theme, theme},
 };
 pub use cujuju_core::notices::*;
-use gpui::{AnyElement, App, Context, EventEmitter, Rgba, Subscription, Window, prelude::*, rgb};
+use gpui::{
+    AnyElement, App, Context, Entity, EventEmitter, Rgba, Subscription, Window, prelude::*, rgb,
+};
 pub use native::supports_overlay;
 use std::{
     collections::{HashMap, HashSet},
@@ -33,6 +35,8 @@ pub struct Tone {
 pub type Renderer = Box<dyn Fn(&Notice, &mut Window, &mut App) -> Option<AnyElement>>;
 pub type Icon = Box<dyn Fn(f32) -> AnyElement>;
 
+/// Renderers for one kind of content. A popup takes its height from them, so keep that height
+/// steady between renders and do not read the window's height.
 #[derive(Default)]
 pub struct Parts {
     pub head: Option<Renderer>,
@@ -89,11 +93,17 @@ pub struct NoticeCenter {
     queue: Queue,
     timer: Debounce,
     native: Option<native::Windows>,
+    /// Repaints popups for the center's own changes. Notifying the center checks closed cards
+    /// again, and what they show can cause the next such change.
+    repaint: Entity<()>,
     warned: HashSet<String>,
     _observers: Vec<Subscription>,
     scroll: gpui::ScrollHandle,
     last_tail: Option<(bool, u64)>,
-    hovered: Option<(surface::Panel, gpui::AnyWindowHandle, bool)>,
+    /// Every popup window tracks its own pointer, so more than one can report it for a moment.
+    hovered: HashSet<surface::Hover>,
+    mounts: HashMap<gpui::WindowId, surface::Mount>,
+    reduce_motion: bool,
     morph: motion::Morph,
 }
 impl EventEmitter<Event> for NoticeCenter {}
@@ -110,7 +120,10 @@ impl NoticeCenter {
         });
         let weak = cx.weak_entity();
         let close = cx.on_window_closed(move |cx, id| {
-            weak.update(cx, |s, cx| s.closed(id, cx)).ok();
+            weak.update(cx, |s, cx| {
+                s.closed(id, cx);
+            })
+            .ok();
         });
         let observe = cx.observe_self(|s, cx| s.probe_empty(cx));
         cx.on_release(|s, cx| {
@@ -119,33 +132,33 @@ impl NoticeCenter {
             }
         })
         .detach();
-        let mut queue = Queue::default();
-        queue.configure(
-            Config {
-                reduced_motion: cx.reduce_motion(),
-                ..Default::default()
-            },
-            now(cx),
-        );
         Self {
             appearance: Appearance::default(),
-            queue,
+            queue: Queue::default(),
             timer: Debounce::default(),
             native: None,
+            repaint: cx.new(|_| ()),
             warned: HashSet::new(),
             _observers: vec![display, close, observe],
             scroll: gpui::ScrollHandle::new(),
             last_tail: None,
-            hovered: None,
+            hovered: HashSet::new(),
+            mounts: HashMap::new(),
+            reduce_motion: cx.reduce_motion(),
             morph: Default::default(),
         }
     }
+    /// Observers are not told when the pointer pauses the queue over a native popup.
     pub fn queue(&self) -> &Queue {
         &self.queue
     }
-    pub fn configure(&mut self, mut config: Config, cx: &mut Context<Self>) {
-        config.reduced_motion |= cx.reduce_motion();
-        self.queue.configure(config, now(cx));
+    /// GPUI does not report preference changes, so read the current one before each transition.
+    fn queue_mut(&mut self, cx: &App) -> &mut Queue {
+        self.queue.prefer_reduced_motion(cx.reduce_motion());
+        &mut self.queue
+    }
+    pub fn configure(&mut self, config: Config, cx: &mut Context<Self>) {
+        self.queue_mut(cx).configure(config, now(cx));
         self.refresh(cx);
     }
     pub fn show(&mut self, input: Input, cx: &mut Context<Self>) -> Receipt {
@@ -166,7 +179,9 @@ impl NoticeCenter {
             );
         }
         let duration = self.appearance.tone(key, theme(cx)).duration;
-        let receipt = self.queue.show(input, duration, now(cx), SystemTime::now());
+        let receipt = self
+            .queue_mut(cx)
+            .show(input, duration, now(cx), SystemTime::now());
         if let Some(native) = &mut self.native {
             native.lost = false;
         }
@@ -174,11 +189,11 @@ impl NoticeCenter {
         receipt
     }
     pub fn withdraw(&mut self, which: Withdraw, cx: &mut Context<Self>) {
-        self.queue.withdraw(which, now(cx));
+        self.queue_mut(cx).withdraw(which, now(cx));
         self.refresh(cx);
     }
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.queue.clear(now(cx));
+        self.queue_mut(cx).clear(now(cx));
         self.refresh(cx);
     }
     pub fn destroy(&mut self, cx: &mut Context<Self>) {
@@ -190,8 +205,34 @@ impl NoticeCenter {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.update_state(cx);
+        cx.notify();
+    }
+
+    /// Refreshes after a change the center caused by painting or measuring its own panels.
+    fn update_own(&mut self, cx: &mut Context<Self>) {
+        let notices = self.queue.items().len();
+        self.update_state(cx);
+        if self.queue.items().len() == notices {
+            self.repaint(cx);
+        } else {
+            // A notice expired, which may uncover a closed card.
+            cx.notify();
+        }
+    }
+
+    fn repaint(&self, cx: &mut Context<Self>) {
+        if self.native.is_some() {
+            self.repaint.update(cx, |_, cx| cx.notify());
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn update_state(&mut self, cx: &mut Context<Self>) {
         let time = now(cx);
-        let mut delay = self.queue.advance(time);
+        self.reduce_motion = cx.reduce_motion();
+        let mut delay = self.queue_mut(cx).advance(time);
         let config = self.queue.config();
         let top = config.style == Style::Top && config.delivery != Delivery::System;
         let shape = if top { self.queue.drip() } else { Drip::Hidden };
@@ -201,12 +242,13 @@ impl NoticeCenter {
             !top || config.reduced_motion || cx.reduce_motion(),
         );
         self.sync_windows(cx);
-        if let Some((panel, handle, native)) = self.hovered
-            && (!self.owns(handle, native) || !self.panels(false).contains(&panel))
-        {
-            self.hovered = None;
-            self.queue.pause(false, time);
-            delay = self.queue.advance(time);
+        let mut hovered = std::mem::take(&mut self.hovered);
+        hovered.retain(|hover| self.shows(hover));
+        self.hovered = hovered;
+        let paused = !self.hovered.is_empty() && !self.queue.items().is_empty();
+        if paused != self.queue.paused() {
+            self.queue_mut(cx).pause(paused, time);
+            delay = self.queue_mut(cx).advance(time);
         }
         let delay = delay.into_iter().chain(transition).min();
         for event in self.queue.events() {
@@ -219,7 +261,6 @@ impl NoticeCenter {
                 weak.update(cx, |s, cx| s.refresh(cx)).ok();
             });
         }
-        cx.notify();
     }
 }
 

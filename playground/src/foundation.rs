@@ -5,10 +5,7 @@ use cujuju_ui::{
     input::TextInput,
     theme::theme,
 };
-use gpui::{
-    AnyView, App, Context, Entity, FocusHandle, FontWeight, Role, ScrollHandle, Window, div,
-    prelude::*, px,
-};
+use gpui::{AnyView, App, Context, Entity, FocusHandle, ScrollHandle, Window, div, prelude::*, px};
 use std::time::Duration;
 
 const DEBOUNCE: Duration = Duration::from_millis(400);
@@ -38,7 +35,7 @@ impl Foundation {
         window.focus(&focus, cx);
         observe_window(window, cx);
         let saved = setting("note.json", "edit me");
-        let query = cx.new(|cx| TextInput::new("", cx));
+        let query = cx.new(|cx| TextInput::new("", cx).aria_label("Debounced input"));
         let note = cx.new(|cx| {
             TextInput::new(
                 saved
@@ -47,6 +44,7 @@ impl Foundation {
                     .unwrap_or("edit me"),
                 cx,
             )
+            .aria_label("Saved note")
         });
         let delayed = cx.new(|_| Debounced::new(String::new()));
         let action = cx.new(|_| AsyncStatus::<String>::default());
@@ -170,14 +168,7 @@ impl Render for Foundation {
             .child(
                 div()
                     .flex_none()
-                    .child(
-                        div()
-                            .id("title")
-                            .role(Role::Heading)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_2xl()
-                            .child("Foundation"),
-                    )
+                    .child(crate::heading("Foundation"))
                     .child(div().text_color(t.muted).child(info)),
             )
             .child(

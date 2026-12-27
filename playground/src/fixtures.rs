@@ -7,8 +7,8 @@ use cujuju_ui::{
     theme::theme,
 };
 use gpui::{
-    Anchor, AnyView, App, Context, Entity, FocusHandle, FontWeight, Pixels, Point, Role, Window,
-    anchored, deferred, div, prelude::*, px,
+    Anchor, AnyView, App, Context, Entity, FocusHandle, Pixels, Point, Window, anchored, deferred,
+    div, prelude::*, px,
 };
 
 const CLIP_WIDTH: f32 = 150.;
@@ -143,14 +143,7 @@ impl Render for Fixtures {
                 .gap_4()
                 .p_6()
                 .capture_key_down(cx.listener(Self::escape_drag))
-                .child(
-                    div()
-                        .id("title")
-                        .role(Role::Heading)
-                        .text_2xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Clipping & gestures"),
-                )
+                .child(crate::heading("Clipping & gestures"))
                 .child(
                     div()
                         .text_color(t.muted)

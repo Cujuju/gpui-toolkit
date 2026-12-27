@@ -2,13 +2,14 @@
 use super::label::{Glyph, glyph};
 use super::metrics::{BADGE_DOT, BUTTON_RADIUS, RADIUS, Surfaces};
 use super::view::{Dock, Spot};
+use crate::controls::{TextDirection, row};
 use crate::hooks::measure;
 use crate::theme::theme;
 use crate::tiling::no_drag;
 use crate::tooltip::native_tooltip;
 use gpui::{
     AnyElement, AnyView, App, Context, Edges, FontWeight, IntoElement, Pixels, Render, Role,
-    SharedString, Window, div, prelude::*, px,
+    SharedString, Styled, Window, div, prelude::*, px,
 };
 
 pub(super) const PINNED_HINT: &str = "Pinned — stays open when another panel is opened";
@@ -18,6 +19,15 @@ pub(super) const DETACH_HINT: &str = "Open in a new window";
 pub(super) const ATTACH_HINT: &str = "Dock this panel";
 const CLOSE_HINT: &str = "Close";
 const BUTTON_HOVER_TINT: f32 = 0.08;
+
+/// Pads the side the reader starts at, then the other.
+pub(super) fn reading_pad<E: Styled>(element: E, start: Pixels, end: Pixels, cx: &App) -> E {
+    if TextDirection::is_rtl(cx) {
+        element.pr(start).pl(end)
+    } else {
+        element.pl(start).pr(end)
+    }
+}
 
 /// The bare text shown on hover.
 struct Hint(SharedString);
@@ -169,7 +179,9 @@ impl Dock {
             .filter(|_| bar != Bar::Flyout)
             .map(|actions| {
                 let content = actions(window, cx);
-                no_drag(div()).flex().items_center().child(content)
+                no_drag(row(TextDirection::is_rtl(cx)))
+                    .items_center()
+                    .child(content)
             });
         let spec = self.state.spec(id);
         let pinnable = spec.is_some_and(|spec| spec.pinnable) && bar != Bar::Leaf;
@@ -184,12 +196,15 @@ impl Dock {
             Bar::Flyout => true,
         };
         let detachable = bar == Bar::Column && entry.is_some_and(|entry| entry.look.detachable);
-        div()
-            .flex()
-            .flex_none()
+        let tail = row(TextDirection::is_rtl(cx));
+        let tail = if TextDirection::is_rtl(cx) {
+            tail.mr_auto()
+        } else {
+            tail.ml_auto()
+        };
+        tail.flex_none()
             .items_center()
             .gap(metrics.tiny_gap)
-            .ml_auto()
             .children(actions)
             .when(pinnable, |tail| {
                 let pin = self.control(Control::Pin, id, bar, cx);
@@ -344,7 +359,9 @@ impl Dock {
             .flex()
             .flex_col()
             .when(!entry.look.nested, |content| content.p(metrics.content_pad))
-            .when(indents, |content| content.pl(metrics.indent))
+            .when(indents, |content| {
+                reading_pad(content, metrics.indent, px(0.), cx)
+            })
             .children(entry.view())
             .into_any_element()
     }

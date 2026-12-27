@@ -69,13 +69,13 @@ struct Demo {
     menu: String,
 }
 
-pub fn demo(w: &mut Window, cx: &mut App) -> AnyView {
-    cx.new(|cx| Demo::new(w, cx)).into()
+pub fn demo(_: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(Demo::new).into()
 }
 
 impl Demo {
-    fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
-        let view = cx.new(|cx| VirtualLog::new(w, cx, message));
+    fn new(cx: &mut Context<Self>) -> Self {
+        let view = cx.new(|cx| VirtualLog::new(cx, message));
         cx.subscribe(&view, |s, _, menu: &RowMenu, cx| {
             s.menu = menu.0.clone();
             cx.notify();
@@ -213,7 +213,7 @@ impl Render for Demo {
 #[gpui::test]
 fn measured_history_survives_scroll_append_and_media(cx: &mut gpui::TestAppContext) {
     use gpui::{Focusable, ScrollDelta, ScrollEvent, point};
-    let (demo, cx) = cx.add_window_view(Demo::new);
+    let (demo, cx) = cx.add_window_view(|_, cx| Demo::new(cx));
     cx.run_until_parked();
     let view = demo.read_with(cx, |s, _| s.view.clone());
     let position = cx.update(|w, app| {
@@ -268,7 +268,7 @@ fn measured_history_survives_scroll_append_and_media(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn resize_then_page_in_both_directions(cx: &mut gpui::TestAppContext) {
     use gpui::{Focusable, size};
-    let (demo, cx) = cx.add_window_view(Demo::new);
+    let (demo, cx) = cx.add_window_view(|_, cx| Demo::new(cx));
     cx.simulate_resize(size(px(700.), px(540.)));
     cx.run_until_parked();
     let view = demo.update(cx, |s, cx| {

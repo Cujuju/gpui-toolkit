@@ -83,7 +83,7 @@ impl NoticeCenter {
                                 format!("{} · {}", input.title, input.body)
                             }))
                             .on_click(cx.listener(move |s, _, _, cx| {
-                                s.queue.open(id, now(cx));
+                                s.queue_mut(cx).open(id, now(cx));
                                 s.refresh(cx);
                             })),
                     )
@@ -148,7 +148,7 @@ impl NoticeCenter {
                     .tab_stop(true)
                     .cursor_pointer()
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        s.queue.open(id, now(cx));
+                        s.queue_mut(cx).open(id, now(cx));
                         s.refresh(cx);
                     })),
             )
