@@ -77,7 +77,7 @@ pub fn bind_input_keys(cx: &mut App) {
 }
 
 /// Unset colors follow the window accent.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextInputStyle {
     /// Paint the caret over glyphs and placeholder text. Selection stays behind text.
     pub caret_on_top: bool,
@@ -109,6 +109,7 @@ pub struct TextInput {
     scroll: Pixels,
     selecting: bool,
     masked: bool,
+    submit_on_enter: bool,
     plain: bool,
     disabled: bool,
     tab_stop: bool,
@@ -127,6 +128,7 @@ impl TextInput {
             scroll: Pixels::default(),
             selecting: false,
             masked: false,
+            submit_on_enter: false,
             plain: false,
             style: TextInputStyle::default(),
             disabled: false,
@@ -144,7 +146,28 @@ impl TextInput {
     }
 
     #[must_use]
-    pub fn with_style(mut self, mut style: TextInputStyle) -> Self {
+    pub fn with_style(mut self, style: TextInputStyle) -> Self {
+        self.style = Self::normalize_style(style);
+        self
+    }
+
+    /// Let the host handle Enter in multiline fields. Shift-Enter still inserts a newline.
+    #[must_use]
+    pub fn submit_on_enter(mut self) -> Self {
+        self.submit_on_enter = true;
+        self
+    }
+
+    /// Apply theme changes without resetting the editor or its selection.
+    pub fn set_style(&mut self, style: TextInputStyle, cx: &mut Context<Self>) {
+        let style = Self::normalize_style(style);
+        if self.style != style {
+            self.style = style;
+            cx.notify();
+        }
+    }
+
+    fn normalize_style(mut style: TextInputStyle) -> TextInputStyle {
         let defaults = TextInputStyle::default();
         if !f32::from(style.row_height).is_finite() || style.row_height <= gpui::px(0.) {
             style.row_height = defaults.row_height;
@@ -152,8 +175,7 @@ impl TextInput {
         if !f32::from(style.caret_width).is_finite() || style.caret_width <= gpui::px(0.) {
             style.caret_width = defaults.caret_width;
         }
-        self.style = style;
-        self
+        style
     }
 
     /// Set the traversal position, including where Tab continues after direct focus.
@@ -247,6 +269,22 @@ impl TextInput {
                     .closest_index_for_x(position.x - bounds.left() + self.scroll),
         )
     }
+    /// Forward a left press in host padding to the nearest text position.
+    pub fn press_padding(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .bounds
+            .is_some_and(|bounds| !bounds.contains(&event.position))
+        {
+            self.press(event, window, cx);
+            window.prevent_default();
+        }
+    }
+
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.disabled {
             window.prevent_default();

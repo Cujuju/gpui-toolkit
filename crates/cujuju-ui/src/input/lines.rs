@@ -20,14 +20,14 @@ impl TextInput {
         self
     }
     /// Follows a name that changes while the field is shown. Safe to call on every render.
-    pub(crate) fn set_aria_label(&mut self, label: SharedString, cx: &mut Context<Self>) {
+    pub fn set_aria_label(&mut self, label: SharedString, cx: &mut Context<Self>) {
         if self.label.as_ref() != Some(&label) {
             self.label = Some(label);
             cx.notify();
         }
     }
     /// Follows a placeholder that changes, like `set_aria_label`.
-    pub(crate) fn set_placeholder(&mut self, text: SharedString, cx: &mut Context<Self>) {
+    pub fn set_placeholder(&mut self, text: SharedString, cx: &mut Context<Self>) {
         if self.placeholder != text {
             self.placeholder = text;
             cx.notify();
@@ -67,7 +67,12 @@ impl TextInput {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         match key {
-            "enter" if !self.disabled && !modifiers.platform && !modifiers.control => {
+            "enter"
+                if !self.disabled
+                    && !modifiers.platform
+                    && !modifiers.control
+                    && (!self.submit_on_enter || modifiers.shift) =>
+            {
                 self.insert("\n", w, cx)
             }
             "down" | "up" => {
