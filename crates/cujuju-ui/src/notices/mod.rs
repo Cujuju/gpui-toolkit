@@ -4,6 +4,7 @@ mod lines;
 mod motion;
 mod native;
 mod surface;
+mod tray;
 use crate::{
     hooks::Debounce,
     theme::{Theme, app_theme, theme},
@@ -17,6 +18,7 @@ use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant, SystemTime},
 };
+pub use tray::{Tray, TrayCardStyle};
 
 const GLYPH: f32 = 13.;
 const TOOL: f32 = 12.;

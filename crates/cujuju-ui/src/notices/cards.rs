@@ -2,15 +2,29 @@ use super::*;
 use gpui::{Div, FontWeight, Role, Stateful, div, px, relative};
 
 const TILE: f32 = 24.;
-const RADIUS: f32 = 10.;
+pub(super) const RADIUS: f32 = 10.;
 const TONE_WASH: f32 = 0.16;
-const STICKY_BORDER: f32 = 0.35;
-const ENTER: Duration = Duration::from_millis(250);
+pub(super) const STICKY_BORDER: f32 = 0.35;
+pub(super) const ENTER: Duration = Duration::from_millis(250);
 const SOLID: f32 = 0.6;
 const END_OPACITY: f32 = 0.7;
 const BAR_HEIGHT: f32 = 2.;
 const BAR_SHARE: f32 = 0.35;
 const CENTER_TRAVEL: f32 = 30.;
+
+pub(super) fn life_opacity(progress: f32) -> f32 {
+    END_OPACITY + (1. - END_OPACITY) * (progress / (1. - SOLID)).min(1.)
+}
+
+pub(super) fn timer_bar(progress: f32, text: gpui::Hsla) -> Div {
+    div()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .h(px(BAR_HEIGHT))
+        .w(relative(progress))
+        .bg(text.opacity(BAR_SHARE))
+}
 
 pub(super) fn control(id: impl Into<gpui::ElementId>, label: &str, t: Theme) -> Stateful<Div> {
     div()
@@ -236,17 +250,9 @@ impl NoticeCenter {
         if !config.reduced_motion && !cx.reduce_motion() {
             let mut opacity = 1.;
             if let Some(progress) = self.queue.progress_at(item, time) {
-                card = card.child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .h(px(BAR_HEIGHT))
-                        .w(relative(progress))
-                        .bg(t.text.opacity(BAR_SHARE)),
-                );
+                card = card.child(timer_bar(progress, t.text.into()));
                 if !self.queue.paused() {
-                    opacity = END_OPACITY + (1. - END_OPACITY) * (progress / (1. - SOLID)).min(1.);
+                    opacity = life_opacity(progress);
                     w.request_animation_frame();
                 }
             }
