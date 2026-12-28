@@ -686,10 +686,10 @@ impl RenderOnce for KvTooltip {
                 _ => &entries,
             };
             let interactive = config.rules.interactive;
+            // Trigger already exposes `description`; omitting Tooltip role/label avoids duplicate
+            // a11y descriptions while keeping interactive `extra` descendants accessible.
             let content = panel(rows, extra, self.style.as_deref())
                 .id("panel")
-                .role(Role::Tooltip)
-                .aria_label(description.clone())
                 .relative()
                 .when(interactive, |panel| {
                     panel.track_focus(&state.read(cx).panel_focus)
@@ -754,8 +754,10 @@ impl RenderOnce for KvTooltip {
             .relative()
             .track_focus(&trigger_focus.tab_stop(self.focusable))
             .when(describe || label.is_some(), |trigger| {
+                // `Role::Section` maps to AXGroup/UIA Group/AT-SPI Section; `Role::Group` maps to
+                // AT-SPI Panel, whose Orca 48.1 generator speaks `aria_description` twice.
                 trigger
-                    .role(Role::Group)
+                    .role(Role::Section)
                     .when_some(label, |trigger, label| trigger.aria_label(label))
                     .when(describe, |trigger| trigger.aria_description(description))
             })

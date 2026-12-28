@@ -1036,29 +1036,29 @@ mod tests {
             .update(|window, _| window.debug_a11y_tree_json())
             .unwrap();
         let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
-        let groups: Vec<(Option<&str>, Option<&str>)> = tree["nodes"]
+        let triggers: Vec<(Option<&str>, Option<&str>)> = tree["nodes"]
             .as_object()
             .unwrap()
             .values()
             .filter_map(|node| {
                 let aria = &node["aria"];
-                (aria["role"].as_str() == Some("Group"))
+                (aria["role"].as_str() == Some("Section"))
                     .then_some((aria["label"].as_str(), aria["description"].as_str()))
             })
             .collect();
 
         for label in ["Follows the pointer", "Above", "Can be entered"] {
             assert!(
-                groups.contains(&(Some(label), Some(QUOTE))),
-                "missing sample trigger {label:?} in {groups:?}"
+                triggers.contains(&(Some(label), Some(QUOTE))),
+                "missing sample trigger {label:?} in {triggers:?}"
             );
         }
         for index in 1..=LIST_ROWS {
             let label = format!("Row {index}");
             let description = format!("Row: {index}. State: Ready");
             assert!(
-                groups.contains(&(Some(label.as_str()), Some(description.as_str()))),
-                "missing clipped row {label:?} in {groups:?}"
+                triggers.contains(&(Some(label.as_str()), Some(description.as_str()))),
+                "missing clipped row {label:?} in {triggers:?}"
             );
         }
     }

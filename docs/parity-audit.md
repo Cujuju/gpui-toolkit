@@ -91,10 +91,10 @@ hint, changed field names, unknown days, custom row names, pop-out gaps and labe
 Reading the code also showed these differences:
 
 - **kv-tooltip:** pointer offset, hysteresis, edge distance, gap and panel width are fixed. A plain trigger
-  is a tab stop only with `.focusable()`, names its trigger group with `.aria_label(...)`, and puts its
-  description on the group around it ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)). The visible
-  panel has the same text as that description. Upstream hides one of the two from screen readers, so a
-  native reader may say it twice.
+  is a tab stop only with `.focusable()`, names its trigger section with `.aria_label(...)`, and puts its
+  description on the `Role::Section` wrapper around it ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)).
+  The floating panel omits a duplicate `Role::Tooltip` label while keeping interactive `extra` descendants
+  accessible; arbitrary wrapped control limits remain in [#58](https://github.com/Cujuju/gpui-toolkit/issues/58).
 - **kv-tooltip, host-controlled panel:** `KvTooltipPanel` holds rows only. Upstream's also takes extra or
   interactive content, a status role and its own label, and tells the host when the browser dismisses
   it. The native panel stays until its host stops rendering it, also when a popover opens.
@@ -371,8 +371,11 @@ last breadcrumb of a running window, and from the new last one after the path wa
 Follow-up runs at `eafac5a` attached live Narrator on Windows 10, VoiceOver on macOS (where
 Caption Panel OCR confirmed initial window and control speech), and Orca 48.1 +
 `speech-dispatcher 0.12.0` on Debian 13 X11 (which confirmed duplicate tooltip speech on all 13
-`Surfaces` tooltip triggers at `eafac5a`, tracked in
-[#58](https://github.com/Cujuju/gpui-toolkit/issues/58)). A [#116](https://github.com/Cujuju/gpui-toolkit/issues/116#issuecomment-8139375329)
+`Surfaces` tooltip triggers at `eafac5a`, reproduced at `e474829` and fixed for
+[#58](https://github.com/Cujuju/gpui-toolkit/issues/58) by using `Role::Section` on the trigger
+and omitting the duplicate `Role::Tooltip` label on `KvTooltip`'s floating panel; verified 13/13
+single-description SSIP `SPEAK` output in Orca 48.1, with arbitrary wrapped control limits still
+open in [#58](https://github.com/Cujuju/gpui-toolkit/issues/58)). A [#116](https://github.com/Cujuju/gpui-toolkit/issues/116#issuecomment-8139375329)
 recheck on `e474829` showed the `eafac5a` Windows 10 inline notice `Pin` offset was the transient
 `250 ms` slide-in entrance animation (settled bounds are inside `ClientToScreenRect` at 100% and 150%
 DPI), and [#120](https://github.com/Cujuju/gpui-toolkit/pull/120) (`d721642`) fixed the unnamed
