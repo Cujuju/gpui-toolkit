@@ -114,10 +114,10 @@ impl Checkbox {
             .items_center()
             .justify_center()
             .host_style(style.map(|s| &s.base))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(indicator);
         if self.disabled {
             return target
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .opacity(DISABLED_OPACITY)
                 .cursor_not_allowed()
                 .host_style(style.map(|s| &s.disabled));
@@ -135,7 +135,10 @@ impl Checkbox {
                 Some(s) if s.focus_visible.is_some() => s.focus_visible.clone(),
                 _ => base.shadow(focus_ring(t.border)),
             })
-            .on_click(move |_, window, cx| (self.toggle)(!checked, window, cx))
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                (self.toggle)(!checked, window, cx);
+            })
     }
 }
 impl RenderOnce for Checkbox {

@@ -147,6 +147,9 @@ fn pressing_the_name_activates_then_toggles_then_renames(cx: &mut TestAppContext
     update(&view, cx, |state| state.slow = true);
     click(cx, "row-label");
     assert_eq!(log(&view, cx), ["activate"]);
+    click(cx, "row-checkbox");
+    press(cx, "space");
+    assert_eq!(log(&view, cx), ["toggle true"; 2]);
     // A disabled checkbox leaves the press to renaming.
     update(&view, cx, |state| {
         state.setup = |row, state| renames(row, state).checkbox(false, true, |_, _, _| panic!());
@@ -514,7 +517,8 @@ fn a_row_that_turns_busy_drops_a_pressed_key(cx: &mut TestAppContext) {
 fn slots_keep_their_order_and_presses(cx: &mut TestAppContext) {
     let (view, cx) = row(cx, |row, state| {
         let (control, menu) = (state.log.clone(), state.log.clone());
-        row.leading_icon(div().debug_selector(|| "icon".into()).size(px(10.)))
+        row.checkbox(false, false, |_, _, _| {})
+            .leading_icon(div().debug_selector(|| "icon".into()).size(px(10.)))
             .leading_control(
                 div()
                     .id("control")
@@ -531,7 +535,7 @@ fn slots_keep_their_order_and_presses(cx: &mut TestAppContext) {
     assert!(center(cx, "control").x < center(cx, "row-label").x);
     assert!(center(cx, "row-label").x < center(cx, "count").x);
     click(cx, "control");
-    let at = center(cx, "row-label");
+    let at = center(cx, "row-checkbox");
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     assert_eq!(log(&view, cx), ["control", "menu"]);
