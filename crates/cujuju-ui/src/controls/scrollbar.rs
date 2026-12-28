@@ -6,7 +6,7 @@ use crate::{
     theme::theme,
 };
 use gpui::{
-    App, Context, Div, ElementId, IntoElement, MouseButton, Pixels, Point, RenderOnce,
+    Along, App, Axis, Context, Div, ElementId, IntoElement, MouseButton, Pixels, Point, RenderOnce,
     ScrollHandle, Stateful, StyleRefinement, Window, div, point, prelude::*, px,
 };
 
@@ -93,26 +93,34 @@ impl VerticalScrollbar {
 /// When narrowing a viewport makes the content fit, try full width once. If that
 /// overflows again, keep the narrower width while the same content still fits.
 #[derive(Default)]
-struct Fit {
+pub(super) struct Fit {
     narrow: Option<(gpui::Size<Pixels>, Pixels)>,
     reserve: bool,
 }
 
 impl Fit {
-    fn measure(&mut self, scroll: &ScrollHandle, reserved: bool) -> bool {
+    pub(super) fn measure(
+        &mut self,
+        scroll: &ScrollHandle,
+        axis: Axis,
+        reserved: bool,
+        overflows: bool,
+        content_count: usize,
+    ) -> bool {
         let bounds = scroll.bounds();
-        let bottom = scroll
-            .children_count()
+        let end = content_count
             .checked_sub(1)
             .and_then(|index| scroll.bounds_for_item(index))
-            .map_or(px(0.), |child| child.bottom() - bounds.top());
-        let sample = (bounds.size, bottom);
+            .map_or(px(0.), |child| {
+                (child.bottom_right() - bounds.origin).along(axis)
+            });
+        let sample = (bounds.size, end);
         if !reserved {
-            self.reserve = scroll.max_offset().y > px(0.) && self.narrow.is_some();
+            self.reserve = overflows && self.narrow.is_some();
             if !self.reserve {
                 self.narrow = None;
             }
-        } else if scroll.max_offset().y > px(0.) {
+        } else if overflows {
             *self = Self::default();
         } else if self.narrow != Some(sample) {
             self.narrow = Some(sample);
@@ -138,7 +146,15 @@ impl RenderOnce for Gutter {
             .flex_none()
             .w(width)
             .on_children_prepainted(move |_, window, cx| {
-                let keep = fit.update(cx, |fit, _| fit.measure(&scroll, reserved));
+                let keep = fit.update(cx, |fit, _| {
+                    fit.measure(
+                        &scroll,
+                        Axis::Vertical,
+                        reserved,
+                        scroll.max_offset().y > px(0.),
+                        scroll.children_count(),
+                    )
+                });
                 if measured != metrics(&scroll) || (reserved && !show && !keep) {
                     window.on_next_frame(|window, _| window.refresh());
                 }
@@ -168,19 +184,15 @@ impl Track {
     fn new(scroll: &ScrollHandle, width: Pixels, min_thumb: Pixels) -> Self {
         let (height, limit, offset) = metrics(scroll);
         let length = (height - width * 2.).max(px(0.));
-        let thumb = if limit > px(0.) {
-            (length * (height / (height + limit)))
-                .max(min_thumb)
-                .min(length)
-        } else {
-            length
-        };
+        let (top, thumb) = super::scroll_area::thumb_geometry(
+            length.into(),
+            height.into(),
+            limit.into(),
+            (-offset).into(),
+            min_thumb.into(),
+        );
+        let (top, thumb) = (px(top), px(thumb));
         let travel = length - thumb;
-        let top = if limit > px(0.) {
-            travel * (-offset / limit).clamp(0., 1.)
-        } else {
-            px(0.)
-        };
         Self {
             start: scroll.bounds().top() + width,
             height,

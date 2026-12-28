@@ -13,6 +13,7 @@ mod number;
 mod options;
 mod pickers;
 mod preferences;
+mod scroll_area;
 mod simple;
 mod stacks;
 
