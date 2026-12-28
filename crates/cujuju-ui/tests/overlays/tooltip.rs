@@ -20,18 +20,19 @@ fn quote(id: &'static str) -> KvTooltip {
 fn single(
     cx: &mut TestAppContext,
     configure: impl Fn(KvTooltip) -> KvTooltip + 'static,
-) -> &mut VisualTestContext {
-    let (_, _, cx) = host(
+) -> VisualTestContext {
+    let (_, _, visual) = host(
         cx,
         |_, _| (),
         move |_, _, _| place(100., 100., 100., 30.).child(configure(quote("quote"))),
     );
-    cx
+
+    visual
 }
 
 #[gpui::test]
 fn appears_beside_the_pointer_and_leaves_with_it(cx: &mut TestAppContext) {
-    let cx = single(cx, |tip| tip);
+    let mut cx = single(cx, |tip| tip);
     assert!(!cx.shows(PANEL));
     cx.move_to(120., 110.);
     assert_eq!(cx.bounds(PANEL).origin, at(132., 126.));
@@ -43,7 +44,7 @@ fn appears_beside_the_pointer_and_leaves_with_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn show_delay_restarts_after_leaving(cx: &mut TestAppContext) {
-    let cx = single(cx, |tip| tip.show_delay(Duration::from_millis(300)));
+    let mut cx = single(cx, |tip| tip.show_delay(Duration::from_millis(300)));
     cx.move_to(120., 110.);
     cx.wait(299);
     assert!(!cx.shows(PANEL));
@@ -57,7 +58,7 @@ fn show_delay_restarts_after_leaving(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn interactive_panel_can_be_reached_and_holds_still(cx: &mut TestAppContext) {
-    let cx = single(cx, |tip| tip.interactive());
+    let mut cx = single(cx, |tip| tip.interactive());
     cx.move_to(120., 110.);
     let panel = cx.bounds(PANEL);
     cx.move_to(125., 112.);
@@ -79,7 +80,7 @@ fn interactive_panel_can_be_reached_and_holds_still(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn keyboard_focus_shows_and_hides_without_pointer_input(cx: &mut TestAppContext) {
-    let (inner, _, cx) = host(
+    let (inner, _, ref mut cx) = host(
         cx,
         |_, cx| (cx.focus_handle(), cx.focus_handle()),
         |(inside, outside), _, _| {
@@ -101,7 +102,7 @@ fn keyboard_focus_shows_and_hides_without_pointer_input(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn escape_hides_only_the_tooltip(cx: &mut TestAppContext) {
-    let (state, _, cx) = host(
+    let (state, _, ref mut cx) = host(
         cx,
         |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
         |state, _, _| {
@@ -112,7 +113,7 @@ fn escape_hides_only_the_tooltip(cx: &mut TestAppContext) {
         },
     );
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.move_to(110., 140.);
     assert!(cx.shows(PANEL));
     cx.simulate_keystrokes("escape");
@@ -124,7 +125,7 @@ fn escape_hides_only_the_tooltip(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn press_hides_until_the_pointer_returns(cx: &mut TestAppContext) {
-    let cx = single(cx, |tip| tip.hide_on_pointer_down());
+    let mut cx = single(cx, |tip| tip.hide_on_pointer_down());
     cx.move_to(120., 110.);
     cx.click_at(120., 110.);
     assert!(!cx.shows(PANEL));
@@ -137,7 +138,7 @@ fn press_hides_until_the_pointer_returns(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn frozen_rows_ignore_updates_while_shown(cx: &mut TestAppContext) {
-    let (value, view, cx) = host(
+    let (value, view, ref mut cx) = host(
         cx,
         |_, _| Rc::new(RefCell::new("short")),
         |value, _, _| {
@@ -149,7 +150,7 @@ fn frozen_rows_ignore_updates_while_shown(cx: &mut TestAppContext) {
     let width = cx.bounds(PANEL).size.width;
     *value.borrow_mut() = "a much longer value than before";
     view.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.bounds(PANEL).size.width, width);
     cx.move_to(400., 400.);
     cx.move_to(120., 110.);
@@ -158,7 +159,7 @@ fn frozen_rows_ignore_updates_while_shown(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn only_one_tooltip_shows_at_a_time(cx: &mut TestAppContext) {
-    let (_, _, cx) = host(
+    let (_, _, ref mut cx) = host(
         cx,
         |_, _| (),
         |_, _, _| {
@@ -185,7 +186,7 @@ fn only_one_tooltip_shows_at_a_time(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn scrolling_the_trigger_away_hides_the_panel(cx: &mut TestAppContext) {
-    let (_, _, cx) = host(
+    let (_, _, ref mut cx) = host(
         cx,
         |_, _| (),
         |_, _, _| {
@@ -204,7 +205,7 @@ fn scrolling_the_trigger_away_hides_the_panel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn waits_for_open_surfaces_when_asked(cx: &mut TestAppContext) {
-    let (state, _, cx) = host(
+    let (state, _, ref mut cx) = host(
         cx,
         |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
         |state, _, _| {
@@ -218,7 +219,7 @@ fn waits_for_open_surfaces_when_asked(cx: &mut TestAppContext) {
         },
     );
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.move_to(120., 110.);
     assert!(!cx.shows(PANEL));
     cx.update(|window, cx| state.update(cx, |state, cx| state.close(window, cx)));
@@ -229,7 +230,7 @@ fn waits_for_open_surfaces_when_asked(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn empty_content_shows_nothing(cx: &mut TestAppContext) {
-    let (_, _, cx) = host(
+    let (_, _, ref mut cx) = host(
         cx,
         |_, _| (),
         |_, _, _| {
@@ -248,7 +249,7 @@ fn empty_content_shows_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn long_values_wrap_inside_the_maximum_width(cx: &mut TestAppContext) {
     let long = "words that keep going ".repeat(12);
-    let (_, _, cx) = host(
+    let (_, _, ref mut cx) = host(
         cx,
         |_, _| (),
         move |_, _, _| kv_tooltip_panel("fixed", [("Note", long.clone())], at(100., 100.)),
@@ -262,7 +263,7 @@ fn long_values_wrap_inside_the_maximum_width(cx: &mut TestAppContext) {
 #[gpui::test]
 fn anchored_panel_flips_above_near_the_bottom(cx: &mut TestAppContext) {
     let anchor = Bounds::new(at(100., 560.), size(px(80.), px(20.)));
-    let (_, _, cx) = host(
+    let (_, _, ref mut cx) = host(
         cx,
         |_, _| (),
         move |_, _, _| {
@@ -277,7 +278,7 @@ fn anchored_panel_flips_above_near_the_bottom(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn rows_are_described_to_screen_readers(cx: &mut TestAppContext) {
-    let cx = single(cx, |tip| tip.focusable());
+    let mut cx = single(cx, |tip| tip.focusable());
     let tree = cx.accessible();
     assert!(tree.contains("Bid: 101.2. Ask: 101.4"), "{tree}");
 }
@@ -308,7 +309,7 @@ fn has_aria(
 
 #[gpui::test]
 fn plain_trigger_exposes_accessible_name_and_description(cx: &mut TestAppContext) {
-    let (_, _, cx) = host(
+    let (_, _, ref mut cx) = host(
         cx,
         |_, _| (),
         |_, _, _| {
@@ -352,7 +353,7 @@ fn plain_trigger_exposes_accessible_name_and_description(cx: &mut TestAppContext
 
 #[gpui::test]
 fn nested_interactive_trigger_keeps_one_tab_stop_and_caller_description(cx: &mut TestAppContext) {
-    let ((before, button, after), _, cx) = host(
+    let ((before, button, after), _, ref mut cx) = host(
         cx,
         |_, cx| {
             (
@@ -380,7 +381,7 @@ fn nested_interactive_trigger_keeps_one_tab_stop_and_caller_description(cx: &mut
 
     cx.move_focus(&before);
     cx.update(|window, cx| window.focus_next(cx));
-    cx.run_until_parked();
+    cx.settle();
     assert!(cx.has_focus(&button));
     assert!(cx.shows(PANEL));
 
@@ -404,7 +405,7 @@ fn nested_interactive_trigger_keeps_one_tab_stop_and_caller_description(cx: &mut
     assert!(cx.has_focus(&button));
 
     cx.update(|window, cx| window.focus_next(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.has_focus(&after));
 }
 
@@ -414,7 +415,7 @@ fn trigger_swap_preserves_single_tab_stop_and_descriptions_in_both_directions(
 ) {
     let interactive = Rc::new(std::cell::Cell::new(false));
     let mode = interactive.clone();
-    let ((before, button, after), _, cx) = host(
+    let ((before, button, after), _, ref mut cx) = host(
         cx,
         |_, cx| {
             (
@@ -450,7 +451,7 @@ fn trigger_swap_preserves_single_tab_stop_and_descriptions_in_both_directions(
     let check_plain = |cx: &mut VisualTestContext| {
         cx.move_focus(&before);
         cx.update(|window, cx| window.focus_next(cx));
-        cx.run_until_parked();
+        cx.settle();
         assert!(!cx.has_focus(&before) && !cx.has_focus(&after));
         assert!(cx.shows(PANEL));
         let nodes = a11y_nodes(cx);
@@ -464,7 +465,7 @@ fn trigger_swap_preserves_single_tab_stop_and_descriptions_in_both_directions(
             "{nodes:?}"
         );
         cx.update(|window, cx| window.focus_next(cx));
-        cx.run_until_parked();
+        cx.settle();
         assert!(cx.has_focus(&after));
         assert!(!cx.shows(PANEL));
     };
@@ -472,7 +473,7 @@ fn trigger_swap_preserves_single_tab_stop_and_descriptions_in_both_directions(
     let check_interactive = |cx: &mut VisualTestContext| {
         cx.move_focus(&before);
         cx.update(|window, cx| window.focus_next(cx));
-        cx.run_until_parked();
+        cx.settle();
         assert!(cx.has_focus(&button));
         assert!(cx.shows(PANEL));
         let nodes = a11y_nodes(cx);
@@ -499,7 +500,7 @@ fn trigger_swap_preserves_single_tab_stop_and_descriptions_in_both_directions(
             "{nodes:?}"
         );
         cx.update(|window, cx| window.focus_next(cx));
-        cx.run_until_parked();
+        cx.settle();
         assert!(cx.has_focus(&after));
         assert!(!cx.shows(PANEL));
     };
@@ -521,9 +522,9 @@ fn changing(
     configure: impl Fn(KvTooltip) -> KvTooltip + 'static,
 ) -> (
     (Entity<PopoverState>, Rc<RefCell<(&'static str, bool)>>),
-    &mut VisualTestContext,
+    VisualTestContext,
 ) {
-    let (state, _, cx) = host(
+    let (state, _, mut visual) = host(
         cx,
         |window, cx| {
             let state = cx.new(|cx| PopoverState::new(window, cx));
@@ -537,11 +538,12 @@ fn changing(
                 .child(anchored_popover(state, configure(tip)))
         },
     );
+    let cx = &mut visual;
     cx.update(|window, cx| state.0.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.move_to(120., 110.);
     assert!(cx.shows(PANEL));
-    (state, cx)
+    (state, visual)
 }
 
 fn change(
@@ -557,7 +559,7 @@ fn change(
 fn a_withdrawn_panel_leaves_escape_to_the_surface_beneath(cx: &mut TestAppContext) {
     for withdrawn in [("", false), ("1.00", true)] {
         let mut cx = cx.new_app();
-        let ((popover, source), cx) = changing(&mut cx, |tip| tip);
+        let ((popover, source), ref mut cx) = changing(&mut cx, |tip| tip);
         change(&source, withdrawn, cx);
         assert!(!cx.shows(PANEL));
         cx.simulate_keystrokes("escape");
@@ -567,7 +569,7 @@ fn a_withdrawn_panel_leaves_escape_to_the_surface_beneath(cx: &mut TestAppContex
 
 #[gpui::test]
 fn rows_that_come_back_show_again_and_take_escape(cx: &mut TestAppContext) {
-    let ((popover, source), cx) = changing(cx, |tip| tip);
+    let ((popover, source), ref mut cx) = changing(cx, |tip| tip);
     change(&source, ("", false), cx);
     change(&source, ("2.00", false), cx);
     assert!(cx.shows(PANEL));
@@ -577,7 +579,7 @@ fn rows_that_come_back_show_again_and_take_escape(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_frozen_panel_outlives_its_source_and_still_takes_escape(cx: &mut TestAppContext) {
-    let ((popover, source), cx) = changing(cx, |tip| tip.freeze_on_show());
+    let ((popover, source), ref mut cx) = changing(cx, |tip| tip.freeze_on_show());
     change(&source, ("", false), cx);
     assert!(cx.shows(PANEL));
     cx.simulate_keystrokes("escape");
@@ -588,7 +590,7 @@ fn a_frozen_panel_outlives_its_source_and_still_takes_escape(cx: &mut TestAppCon
 
 #[gpui::test]
 fn a_host_controlled_panel_leaves_escape_alone(cx: &mut TestAppContext) {
-    let (state, _, cx) = host(
+    let (state, _, ref mut cx) = host(
         cx,
         |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
         |state, _, _| {
@@ -600,7 +602,7 @@ fn a_host_controlled_panel_leaves_escape_alone(cx: &mut TestAppContext) {
         },
     );
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.shows(PANEL));
     cx.simulate_keystrokes("escape");
     assert!(!state.read_with(cx, |state, _| state.is_open()));
@@ -610,7 +612,7 @@ fn a_host_controlled_panel_leaves_escape_alone(cx: &mut TestAppContext) {
 fn a_keyboard_tooltip_hides_while_its_trigger_is_clipped(cx: &mut TestAppContext) {
     let top = Rc::new(std::cell::Cell::new(0.));
     let drawn = top.clone();
-    let ((target, state), _, cx) = host(
+    let ((target, state), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let state = cx.new(|cx| PopoverState::new(window, cx));
@@ -628,7 +630,7 @@ fn a_keyboard_tooltip_hides_while_its_trigger_is_clipped(cx: &mut TestAppContext
         },
     );
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.move_focus(&target);
     assert!(cx.shows(PANEL));
     top.set(100.);
@@ -648,7 +650,7 @@ fn a_keyboard_tooltip_hides_while_its_trigger_is_clipped(cx: &mut TestAppContext
 fn extra_content_without_anything_to_show_opens_no_panel(cx: &mut TestAppContext) {
     for (rows, content) in [(false, false), (false, true), (true, false)] {
         let mut cx = cx.new_app();
-        let (_, _, cx) = host(
+        let (_, _, ref mut cx) = host(
             &mut cx,
             |_, _| (),
             move |_, _, _| {
@@ -669,7 +671,7 @@ fn extra_content_without_anything_to_show_opens_no_panel(cx: &mut TestAppContext
 
 #[gpui::test]
 fn a_popover_opened_later_hides_the_tooltip(cx: &mut TestAppContext) {
-    let (state, _, cx) = host(
+    let (state, _, ref mut cx) = host(
         cx,
         |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
         |state, _, _| {
@@ -682,7 +684,7 @@ fn a_popover_opened_later_hides_the_tooltip(cx: &mut TestAppContext) {
     cx.move_to(120., 110.);
     assert!(cx.shows(PANEL));
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.settle();
     assert!(!cx.shows(PANEL));
 
     // A tooltip that appears while the popover stays open is the newer one.
@@ -695,7 +697,7 @@ fn a_popover_opened_later_hides_the_tooltip(cx: &mut TestAppContext) {
 fn a_popover_opened_from_a_tooltip_leaves_it_visible(cx: &mut TestAppContext) {
     for mounted_while_closed in [true, false] {
         let mut cx = cx.new_app();
-        let (state, _, cx) = host(
+        let (state, _, ref mut cx) = host(
             &mut cx,
             |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
             move |state, _, _| {
@@ -712,7 +714,7 @@ fn a_popover_opened_from_a_tooltip_leaves_it_visible(cx: &mut TestAppContext) {
         );
         cx.move_to(120., 110.);
         cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.redraw();
         assert!(cx.shows("inner"), "{mounted_while_closed}");
         assert!(cx.shows(PANEL), "{mounted_while_closed}");
@@ -727,7 +729,7 @@ fn a_menu_from_another_window_hides_the_tooltip(cx: &mut TestAppContext) {
         let mut other = cx.clone();
         let moved = Rc::new(std::cell::Cell::new(false));
         let stays = moved.clone();
-        let (menu, _, first) = host(
+        let (menu, _, ref mut first) = host(
             &mut cx,
             |window, cx| cx.new(|cx| ContextMenu::new(window, cx)),
             move |menu, _, _| div().children((!stays.get()).then(|| menu.clone())),
@@ -738,9 +740,9 @@ fn a_menu_from_another_window_hides_the_tooltip(cx: &mut TestAppContext) {
                 menu.open(at(300., 300.), options, window, cx)
             })
         });
-        first.run_until_parked();
+        first.run_until_parked_with_frame();
         assert!(first.shows("menu-Copy"), "{menu_first}");
-        let (_, _, second) = host(&mut other, |_, _| (), {
+        let (_, _, ref mut second) = host(&mut other, |_, _| (), {
             let moved = moved.clone();
             move |_, _, _| {
                 let menu = || moved.get().then(|| menu.clone());
@@ -754,7 +756,7 @@ fn a_menu_from_another_window_hides_the_tooltip(cx: &mut TestAppContext) {
         assert!(second.shows(PANEL), "{menu_first}");
         moved.set(true);
         second.redraw();
-        second.run_until_parked();
+        second.run_until_parked_with_frame();
         assert!(second.shows("menu-Copy"), "{menu_first}");
         assert!(!second.shows(PANEL), "{menu_first}");
     }
@@ -762,7 +764,7 @@ fn a_menu_from_another_window_hides_the_tooltip(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_popover_hides_the_tooltip_only_once_it_appears(cx: &mut TestAppContext) {
-    let ((state, clipped), _, cx) = host(
+    let ((state, clipped), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let state = cx.new(|cx| PopoverState::new(window, cx));
@@ -779,14 +781,14 @@ fn a_popover_hides_the_tooltip_only_once_it_appears(cx: &mut TestAppContext) {
     );
     cx.move_to(120., 110.);
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.redraw();
     assert!(state.read_with(cx, |state, _| state.is_open()));
     assert!(cx.shows(PANEL));
 
     clipped.set(false);
     cx.redraw();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!cx.shows(PANEL));
 }
 
@@ -796,7 +798,7 @@ fn focus_scrolled_hide_on_scroll_tooltip_stays_open_until_scrolled(cx: &mut Test
     gpui::actions!(tooltip_scroll_test, [TabNext]);
 
     cx.update(|cx| cx.bind_keys([gpui::KeyBinding::new("tab", TabNext, None)]));
-    let (_, _, cx) = host(
+    let (_, _, ref mut cx) = host(
         cx,
         |window, cx| {
             let focus = cx.focus_handle();
@@ -837,7 +839,7 @@ fn focus_scrolled_hide_on_scroll_tooltip_stays_open_until_scrolled(cx: &mut Test
 
     for _ in 0..6 {
         cx.simulate_keystrokes("tab");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
     let after = cx.bounds("row-6");
     assert!(after.top() >= list.top() && after.bottom() <= list.bottom());
@@ -854,7 +856,7 @@ fn focus_scrolled_interactive_tooltip_anchors_at_scrolled_position(cx: &mut Test
     gpui::actions!(tooltip_interactive_scroll_test, [TabNext]);
 
     cx.update(|cx| cx.bind_keys([gpui::KeyBinding::new("tab", TabNext, None)]));
-    let (_, _, cx) = host(
+    let (_, _, ref mut cx) = host(
         cx,
         |window, cx| {
             let focus = cx.focus_handle();
@@ -894,7 +896,7 @@ fn focus_scrolled_interactive_tooltip_anchors_at_scrolled_position(cx: &mut Test
     assert!(cx.bounds("trigger").bottom() > list.bottom());
 
     cx.simulate_keystrokes("tab");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let trigger = cx.bounds("trigger");
     assert!(trigger.top() >= list.top() && trigger.bottom() <= list.bottom());
@@ -906,7 +908,7 @@ fn focus_scrolled_interactive_tooltip_anchors_at_scrolled_position(cx: &mut Test
 #[gpui::test]
 fn styled_tooltips_clamp_using_their_rendered_width(cx: &mut TestAppContext) {
     use cujuju_ui::tooltip::TooltipStyle;
-    let cx = single(cx, |tip| {
+    let mut cx = single(cx, |tip| {
         tip.with_style(TooltipStyle {
             panel: gpui::StyleRefinement::default().w(px(225.)),
             ..Default::default()

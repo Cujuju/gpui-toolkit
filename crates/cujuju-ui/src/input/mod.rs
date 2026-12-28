@@ -257,7 +257,10 @@ impl TextInput {
     fn copy(&self, cx: &mut App) {
         let range = self.editor.selection();
         if !self.masked && !range.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(self.text()[range].to_owned()));
+            cx.write_clipboard(
+                gpui::ClipboardKind::Standard,
+                ClipboardItem::new_string(self.text()[range].to_owned()),
+            );
         }
     }
     fn hit(&self, position: Point<Pixels>) -> Option<usize> {
@@ -380,7 +383,10 @@ impl Render for TextInput {
                 }
             }))
             .on_action(cx.listener(|s, _: &Paste, w, c| {
-                if let Some(text) = c.read_from_clipboard().and_then(|item| item.text()) {
+                if let Some(text) = c
+                    .read_clipboard(gpui::ClipboardKind::Standard)
+                    .and_then(|item| item.text())
+                {
                     s.replace_input(None, &text, false, None, w, c);
                 }
             }))

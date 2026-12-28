@@ -8,7 +8,7 @@ use crate::{a11y::A11yDisabledExt, hooks::FocusScrollExt, theme::theme};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, Interactivity,
     KeyboardButton, Rgba, Role, SharedString, Stateful, StyleRefinement, Toggled, Transformation,
-    Window, div, linear, percentage, prelude::*, px, rgb,
+    Window, div, linear, prelude::*, px, rgb, turns,
 };
 use std::{rc::Rc, time::Duration};
 
@@ -314,7 +314,7 @@ impl RenderOnce for PillToggle {
                         key("spinner"),
                         Animation::new(SPIN_PERIOD).repeat(),
                         |spinner, turn| {
-                            spinner.with_transformation(Transformation::rotate(percentage(turn)))
+                            spinner.with_transformation(Transformation::rotate(turns(turn)))
                         },
                     );
                 Some(spinner.into_any_element())

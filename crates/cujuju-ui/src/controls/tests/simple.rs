@@ -8,7 +8,7 @@ type Events = Log<String>;
 
 #[gpui::test]
 fn chips_follow_their_mode_and_ignore_input_when_disabled(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, Events::default(), |log, _, _| {
+    let (view, ref mut cx) = open(cx, Events::default(), |log, _, _| {
         let chip = |id: &'static str, state| {
             let log = log.clone();
             tri_state_chip(id, id, state, move |next, _, _| {
@@ -55,7 +55,7 @@ fn chips_follow_their_mode_and_ignore_input_when_disabled(cx: &mut TestAppContex
 
 #[gpui::test]
 fn a_glyph_chip_keeps_its_width_in_every_state(cx: &mut TestAppContext) {
-    let (_, cx) = open(cx, (), |(), _, _| {
+    let (_, ref mut cx) = open(cx, (), |(), _, _| {
         let states = [TriState::Unselected, TriState::Included, TriState::Excluded];
         let chips = states.into_iter().zip(["neutral", "included", "excluded"]);
         div()
@@ -77,7 +77,7 @@ fn a_glyph_chip_keeps_its_width_in_every_state(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn toggles_take_space_but_not_enter(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, Events::default(), |log, _, _| {
+    let (view, ref mut cx) = open(cx, Events::default(), |log, _, _| {
         let toggle = |id: &'static str| {
             let log = log.clone();
             pill_toggle(id, id, false, move |_, _| log.push(id.into()))
@@ -116,7 +116,7 @@ fn toggles_take_space_but_not_enter(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_toggle_slides_and_reduced_motion_jumps(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, false, |on, _, _| {
+    let (view, ref mut cx) = open(cx, false, |on, _, _| {
         let dot = div().size_full().debug_selector(|| "dot".into());
         pill_toggle("slide", "Slide", *on, |_, _| {})
             .icons(dot, div().size_full().debug_selector(|| "dot".into()))
@@ -127,7 +127,7 @@ fn a_toggle_slides_and_reduced_motion_jumps(cx: &mut TestAppContext) {
             view.state = !view.state;
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let left = |cx: &mut VisualTestContext| cx.debug_bounds("dot").unwrap().left();
     let off = left(cx);
@@ -174,7 +174,7 @@ fn ranges(
 
 #[gpui::test]
 fn radio_segments_share_one_tab_stop_and_follow_arrows(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, ("1M", Events::default()), ranges);
+    let (view, ref mut cx) = open(cx, ("1M", Events::default()), ranges);
     let log = view.read_with(cx, |view, _| view.state.1.clone());
     click(cx, "1M");
     click(cx, "1W");
@@ -194,14 +194,14 @@ fn radio_segments_share_one_tab_stop_and_follow_arrows(cx: &mut TestAppContext) 
     focus_next(cx);
     assert_eq!(cx.update(|window, cx| window.focused(cx)), focused);
     cx.update(|_, cx| rtl(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     press(cx, "left");
     assert_eq!(log.take(), ["1Y"]);
 }
 
 #[gpui::test]
 fn joined_segments_keep_their_width_when_the_selection_moves(cx: &mut TestAppContext) {
-    let (_, cx) = open(cx, ("1D", Events::default()), |state, window, cx| {
+    let (_, ref mut cx) = open(cx, ("1D", Events::default()), |state, window, cx| {
         let group = ranges(state, window, cx);
         div()
             .flex()
@@ -230,7 +230,7 @@ fn sections_open_by_hand_or_by_force(cx: &mut TestAppContext) {
         force: None,
         log: Events::default(),
     };
-    let (view, cx) = open(cx, section, |section, _, _| {
+    let (view, ref mut cx) = open(cx, section, |section, _, _| {
         let (changes, saves) = (section.log.clone(), section.log.clone());
         div()
             .w(px(300.))
@@ -255,7 +255,7 @@ fn sections_open_by_hand_or_by_force(cx: &mut TestAppContext) {
             view.state.force = force;
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     assert!(cx.debug_bounds("content").is_none());
     let closed = center(cx, "below").y;
@@ -281,13 +281,13 @@ fn sections_open_by_hand_or_by_force(cx: &mut TestAppContext) {
         state.reset();
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     state.read_with(cx, |state, _| assert!(!state.is_open()));
 }
 
 #[gpui::test]
 fn a_closing_section_is_inert_and_reduced_motion_skips_it(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, Events::default(), |log, _, _| {
+    let (view, ref mut cx) = open(cx, Events::default(), |log, _, _| {
         let log = log.clone();
         collapsible("s", "Filters", move |_, _| {
             let log = log.clone();
@@ -319,7 +319,7 @@ fn a_closing_section_is_inert_and_reduced_motion_skips_it(cx: &mut TestAppContex
     let header = center(cx, "Filters-header");
     cx.simulate_mouse_down(header, LEFT, Modifiers::none());
     cx.simulate_mouse_up(header, LEFT, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     press(cx, "space");
     assert!(log.take().is_empty() && cx.debug_bounds("content").is_some());
     settle(cx);
@@ -330,7 +330,7 @@ fn a_closing_section_is_inert_and_reduced_motion_skips_it(cx: &mut TestAppContex
 
 #[gpui::test]
 fn radio_focus_follows_its_segment(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, (false, Events::default()), |(flipped, log), _, _| {
+    let (view, ref mut cx) = open(cx, (false, Events::default()), |(flipped, log), _, _| {
         let ids = if *flipped { ["b", "a"] } else { ["a", "b"] };
         let log = log.clone();
         seg_group("group", "Group")
@@ -347,14 +347,14 @@ fn radio_focus_follows_its_segment(cx: &mut TestAppContext) {
         view.state.0 = true;
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     press(cx, "space");
     assert_eq!(view.read_with(cx, |view, _| view.state.1.take()), ["a"]);
 }
 
 #[gpui::test]
 fn a_held_space_toggles_once_and_states_are_announced(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, Events::default(), |log, _, _| {
+    let (view, ref mut cx) = open(cx, Events::default(), |log, _, _| {
         let log = log.clone();
         let mixed = pill_toggle("mixed", "Mixed", false, move |_, _| {
             log.push("toggled".into());
@@ -372,7 +372,7 @@ fn a_held_space_toggles_once_and_states_are_announced(cx: &mut TestAppContext) {
         });
     }
     cx.simulate_event(KeyUpEvent { keystroke });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(log.take().len(), 1);
     let tree = a11y_tree(cx);
     assert!(
@@ -383,7 +383,7 @@ fn a_held_space_toggles_once_and_states_are_announced(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn closing_content_leaves_the_tab_order_at_once(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, Events::default(), |log, _, _| {
+    let (view, ref mut cx) = open(cx, Events::default(), |log, _, _| {
         let (inner, after) = (log.clone(), log.clone());
         div()
             .child(
@@ -403,7 +403,7 @@ fn closing_content_leaves_the_tab_order_at_once(cx: &mut TestAppContext) {
     assert_eq!(log.take(), ["after"]);
     // It is back in its place as soon as it opens.
     cx.update(|window, cx| window.focus_prev(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     press(cx, "enter");
     focus_next(cx);
     press(cx, "enter");
@@ -412,7 +412,7 @@ fn closing_content_leaves_the_tab_order_at_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn going_backwards_skips_closing_content(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, Events::default(), |log, _, _| {
+    let (view, ref mut cx) = open(cx, Events::default(), |log, _, _| {
         let (inner, after) = (log.clone(), log.clone());
         div()
             .child(
@@ -429,7 +429,7 @@ fn going_backwards_skips_closing_content(cx: &mut TestAppContext) {
     let before = cx.update(|window, cx| window.focused(cx));
     press(cx, "enter");
     cx.update(|window, cx| window.focus_prev(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_ne!(
         before,
         cx.update(|window, cx| window.focused(cx)),
@@ -442,7 +442,7 @@ fn going_backwards_skips_closing_content(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_section_closed_by_its_owner_returns_focus_to_its_header(cx: &mut TestAppContext) {
     for (keep, animated) in [(true, false), (false, false), (true, true)] {
-        let (view, cx) = open(cx, (None, keep, animated), |state, _, _| {
+        let (view, ref mut cx) = open(cx, (None, keep, animated), |state, _, _| {
             let section = collapsible("s", "Filters", |_, _| seg_button("child", "Child"))
                 .force_open(state.0)
                 .keep_mounted(state.1);
@@ -460,7 +460,7 @@ fn a_section_closed_by_its_owner_returns_focus_to_its_header(cx: &mut TestAppCon
             view.state.0 = Some(false);
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(focused(cx), header, "keep {keep}, animated {animated}");
     }
 }
@@ -494,22 +494,22 @@ fn a_dialog_covers_an_applications_own_segment_hint(cx: &mut TestAppContext) {
         },
     });
     let dialog = window.read_with(cx, |view, _| view.state.clone()).unwrap();
-    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
-    cx.run_until_parked();
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked_with_frame();
     let position = center(cx, "segment");
     cx.simulate_mouse_move(position, None, Modifiers::none());
-    cx.executor().advance_clock(delay * 2);
-    cx.run_until_parked();
+    cx.advance_clock(delay * 2);
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("custom-hint").is_some());
     let options = AlertDialogOptions::new("Continue?");
     cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(options, window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("custom-hint").is_none());
 }
 
 #[gpui::test]
 fn segment_styles_follow_the_active_state(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, false, |active, _, _| {
+    let (view, ref mut cx) = open(cx, false, |active, _, _| {
         div()
             .debug_selector(|| "styled-segment".into())
             .child(
@@ -531,7 +531,7 @@ fn segment_styles_follow_the_active_state(cx: &mut TestAppContext) {
         view.state = true;
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(
         cx.debug_bounds("styled-segment").unwrap().size.height,
         px(34.)
@@ -540,7 +540,7 @@ fn segment_styles_follow_the_active_state(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_indicator_leaves_activation_and_accessibility_to_the_row(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, Events::default(), |log, _, _| {
+    let (view, ref mut cx) = open(cx, Events::default(), |log, _, _| {
         let log = log.clone();
         div()
             .id("row")
@@ -573,7 +573,7 @@ fn an_indicator_leaves_activation_and_accessibility_to_the_row(cx: &mut TestAppC
 
 #[gpui::test]
 fn standalone_segments_accept_host_styles(cx: &mut TestAppContext) {
-    let (_, cx) = open(cx, (), |_, _, _| {
+    let (_, ref mut cx) = open(cx, (), |_, _, _| {
         div()
             .debug_selector(|| "tool-height".into())
             .child(
@@ -591,7 +591,7 @@ fn standalone_segments_accept_host_styles(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn buttons_keep_host_children_and_gate_activation(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, Events::default(), |log, _, _| {
+    let (view, ref mut cx) = open(cx, Events::default(), |log, _, _| {
         let target = |label: &'static str, disabled| {
             let log = log.clone();
             button_from(div().id(label).tab_index(0).hover(|s| s.underline()), label)
@@ -621,7 +621,7 @@ fn buttons_keep_host_children_and_gate_activation(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn standalone_radio_and_slider_expose_host_selectors(cx: &mut TestAppContext) {
-    let (_, cx) = open(cx, (), |_, _, _| {
+    let (_, ref mut cx) = open(cx, (), |_, _, _| {
         div()
             .w(px(200.))
             .child(

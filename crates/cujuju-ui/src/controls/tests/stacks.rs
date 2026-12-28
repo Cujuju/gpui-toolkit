@@ -107,31 +107,32 @@ impl State {
     }
 }
 
-struct Stack<'a> {
+struct Stack {
     view: Entity<Harness<State>>,
-    cx: &'a mut VisualTestContext,
+    cx: VisualTestContext,
     add: Option<FocusHandle>,
     search: Option<FocusHandle>,
 }
 
-impl<'a> Stack<'a> {
+impl Stack {
     /// The list is open, and its Add button has focus.
-    fn new(cx: &'a mut TestAppContext) -> Self {
-        let (view, cx) = open(cx, State::default(), State::render);
+    fn new(cx: &mut TestAppContext) -> Self {
+        let (view, mut visual) = open(cx, State::default(), State::render);
+        let cx = &mut visual;
         click(cx, "trigger");
         focus_next(cx);
         let add = focused(cx);
         assert!(add.is_some());
         Self {
             view,
-            cx,
+            cx: visual,
             add,
             search: None,
         }
     }
 
     fn step(&mut self, step: Step) {
-        let cx = &mut *self.cx;
+        let cx = &mut self.cx;
         let overlays = self
             .view
             .read_with(cx, |view, _| view.state.overlays.clone());
@@ -167,14 +168,14 @@ impl<'a> Stack<'a> {
             Blur => cx.update(|window, cx| window.blur(cx)),
             Press(key) => press(cx, key),
         }
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         if step == Open(Chips) {
             self.search = focused(cx);
         }
     }
 
-    fn keyboard(self) -> Keyboard {
-        let cx = self.cx;
+    fn keyboard(mut self) -> Keyboard {
+        let cx = &mut self.cx;
         let (typed, picked) = self.view.read_with(cx, |view, _| {
             (view.state.typed.clone(), view.state.picked.clone())
         });
@@ -187,7 +188,7 @@ impl<'a> Stack<'a> {
             Keyboard::Add
         } else if now == self.search {
             cx.simulate_input("x");
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             Keyboard::Search(typed.take())
         } else {
             Keyboard::Other

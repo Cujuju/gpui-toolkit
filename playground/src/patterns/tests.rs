@@ -7,7 +7,7 @@ fn click(cx: &mut VisualTestContext, label: &'static str) {
         .debug_bounds(label)
         .unwrap_or_else(|| panic!("missing {label}"));
     cx.simulate_click(bounds.center(), Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 fn replace(cx: &mut VisualTestContext, text: &str) {
     cx.simulate_keystrokes(if cfg!(target_os = "macos") {
@@ -16,7 +16,7 @@ fn replace(cx: &mut VisualTestContext, text: &str) {
         "ctrl-a backspace"
     });
     cx.simulate_input(text);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 fn value(demo: &Entity<Demo>, cx: &VisualTestContext) -> TextMatch {
     demo.read_with(cx, |d, cx| d.builder.read(cx).value().clone())
@@ -24,15 +24,15 @@ fn value(demo: &Entity<Demo>, cx: &VisualTestContext) -> TextMatch {
 #[gpui::test]
 fn selection_alternative_saved_and_cancelled(cx: &mut TestAppContext) {
     cx.update(crate::bind_keys);
-    let (demo, cx) = cx.add_window_view(Demo::new);
-    cx.run_until_parked();
+    let (demo, ref mut cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked_with_frame();
     click(cx, "Example message");
     replace(cx, "please tell me more");
     cx.simulate_keystrokes("home right right right right right right right right right right right right shift-right shift-right");
     click(cx, "Make block");
     cx.simulate_input("us");
     cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("passed-2").is_some());
     click(cx, "Use pattern");
     let saved = value(&demo, cx);
@@ -45,15 +45,15 @@ fn selection_alternative_saved_and_cancelled(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("pattern-dialog").is_some());
     click(cx, "us  ×");
     cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("pattern-dialog").is_none());
     assert_eq!(saved, value(&demo, cx));
 }
 #[gpui::test]
 fn presets_apply_and_check_every_example(cx: &mut TestAppContext) {
     cx.update(crate::bind_keys);
-    let (demo, cx) = cx.add_window_view(Demo::new);
-    cx.run_until_parked();
+    let (demo, ref mut cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked_with_frame();
     for (i, label) in TEMPLATES.iter().enumerate() {
         if i > 0 {
             click(cx, "open-inline")
@@ -84,8 +84,8 @@ fn presets_apply_and_check_every_example(cx: &mut TestAppContext) {
 #[gpui::test]
 fn controlled_keyword_echo_lists_and_tester(cx: &mut TestAppContext) {
     cx.update(crate::bind_keys);
-    let (demo, cx) = cx.add_window_view(Demo::new);
-    cx.run_until_parked();
+    let (demo, ref mut cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked_with_frame();
     click(cx, "Cancel");
     click(cx, "keywords-input");
     cx.simulate_input("/r/");
@@ -124,8 +124,8 @@ fn controlled_keyword_echo_lists_and_tester(cx: &mut TestAppContext) {
 #[gpui::test]
 fn manual_validation_undo_and_narrow_footer(cx: &mut TestAppContext) {
     cx.update(crate::bind_keys);
-    let (demo, cx) = cx.add_window_view(Demo::new);
-    cx.run_until_parked();
+    let (demo, ref mut cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked_with_frame();
     let apply = cx.debug_bounds("Use pattern").unwrap();
     click(cx, "narrow");
     assert_eq!(apply.top(), cx.debug_bounds("Use pattern").unwrap().top());
@@ -145,7 +145,7 @@ fn manual_validation_undo_and_narrow_footer(cx: &mut TestAppContext) {
 #[gpui::test]
 fn filters_preview_blocking_and_editor_events(cx: &mut TestAppContext) {
     cx.update(crate::bind_keys);
-    let (demo, cx) = cx.add_window_view(Demo::new);
+    let (demo, ref mut cx) = cx.add_window_view(Demo::new);
     let editor = demo.read_with(cx, |d, _| d.editor.clone().unwrap());
     editor.update(cx, |s, cx| {
         s.host.meaning_blocked = Some("No provider".into());
@@ -155,7 +155,7 @@ fn filters_preview_blocking_and_editor_events(cx: &mut TestAppContext) {
         }));
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "Filters");
     click(cx, "Similar meaning");
     assert!(cx.debug_bounds("Restock news").is_some());
@@ -172,8 +172,8 @@ fn filters_preview_blocking_and_editor_events(cx: &mut TestAppContext) {
 #[gpui::test]
 fn guided_reordering_grouping_and_preset_reset(cx: &mut TestAppContext) {
     cx.update(crate::bind_keys);
-    let (demo, cx) = cx.add_window_view(Demo::new);
-    cx.run_until_parked();
+    let (demo, ref mut cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked_with_frame();
     click(cx, "Merge right");
     click(cx, "Ungroup");
     click(cx, "Move left");
@@ -186,7 +186,12 @@ fn guided_reordering_grouping_and_preset_reset(cx: &mut TestAppContext) {
     click(cx, "Max words");
     replace(cx, "5");
     click(cx, "Copy regex");
-    let copied = cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap());
+    let copied = cx.update(|_, cx| {
+        cx.read_clipboard(gpui::ClipboardKind::Standard)
+            .unwrap()
+            .text()
+            .unwrap()
+    });
     assert!(copied.contains("{0,5}"), "{copied}");
     click(cx, "Reset");
     click(cx, "Use pattern");
@@ -196,8 +201,8 @@ fn guided_reordering_grouping_and_preset_reset(cx: &mut TestAppContext) {
 #[gpui::test]
 fn dialog_keeps_keyboard_focus_and_returns_to_opener(cx: &mut TestAppContext) {
     cx.update(crate::bind_keys);
-    let (_, cx) = cx.add_window_view(Demo::new);
-    cx.run_until_parked();
+    let (_, ref mut cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked_with_frame();
     click(cx, "Cancel");
     click(cx, "Edit regex");
     cx.simulate_keystrokes("shift-tab");
@@ -205,13 +210,13 @@ fn dialog_keeps_keyboard_focus_and_returns_to_opener(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("tab");
     }
     cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("pattern-dialog").is_none());
     cx.simulate_keystrokes("enter");
     cx.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("pattern-dialog").is_some());
 }
 
@@ -219,8 +224,8 @@ fn dialog_keeps_keyboard_focus_and_returns_to_opener(cx: &mut TestAppContext) {
 fn narrow_footer_stays_put_while_editing_live_examples(cx: &mut TestAppContext) {
     use gpui::{ScrollDelta, ScrollEvent, point};
     cx.update(crate::bind_keys);
-    let (_, cx) = cx.add_window_view(Demo::new);
-    cx.run_until_parked();
+    let (_, ref mut cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked_with_frame();
     click(cx, "narrow");
     let footer = cx.debug_bounds("Use pattern").unwrap();
     let position = cx.debug_bounds("Example message").unwrap().center();
@@ -230,7 +235,7 @@ fn narrow_footer_stays_put_while_editing_live_examples(cx: &mut TestAppContext) 
         delta: ScrollDelta::Pixels(point(px(0.), -content_end)),
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(footer, cx.debug_bounds("Use pattern").unwrap());
     assert!(cx.debug_bounds("Add example").unwrap().bottom() < footer.top());
     click(cx, "Add example");
@@ -246,8 +251,8 @@ fn narrow_footer_stays_put_while_editing_live_examples(cx: &mut TestAppContext) 
 #[gpui::test]
 fn cleared_filter_survives_save_and_reopen(cx: &mut TestAppContext) {
     cx.update(crate::bind_keys);
-    let (demo, cx) = cx.add_window_view(Demo::new);
-    cx.run_until_parked();
+    let (demo, ref mut cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked_with_frame();
     click(cx, "Filters");
     for (label, field) in [("Number below", "Threshold"), ("Date within", "Days")] {
         click(cx, label);
@@ -277,8 +282,8 @@ fn cleared_filter_survives_save_and_reopen(cx: &mut TestAppContext) {
 #[gpui::test]
 fn split_at_utf16_cursor_preserves_multiline_gap(cx: &mut TestAppContext) {
     cx.update(crate::bind_keys);
-    let (demo, cx) = cx.add_window_view(Demo::new);
-    cx.run_until_parked();
+    let (demo, ref mut cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked_with_frame();
     click(cx, "Example message");
     replace(cx, "a🚀 \n b");
     click(cx, "Split");
@@ -295,8 +300,8 @@ fn split_at_utf16_cursor_preserves_multiline_gap(cx: &mut TestAppContext) {
 #[gpui::test]
 fn select_through_final_newline_makes_block(cx: &mut TestAppContext) {
     cx.update(crate::bind_keys);
-    let (_, cx) = cx.add_window_view(Demo::new);
-    cx.run_until_parked();
+    let (_, ref mut cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked_with_frame();
     click(cx, "Example message");
     replace(cx, "hello world\n");
     cx.simulate_keystrokes(if cfg!(target_os = "macos") {
@@ -311,8 +316,8 @@ fn select_through_final_newline_makes_block(cx: &mut TestAppContext) {
 #[gpui::test]
 fn pointing_at_a_block_does_not_report_it_as_pressed(cx: &mut TestAppContext) {
     cx.update(crate::bind_keys);
-    let (_, cx) = cx.add_window_view(Demo::new);
-    cx.run_until_parked();
+    let (_, ref mut cx) = cx.add_window_view(Demo::new);
+    cx.run_until_parked_with_frame();
     click(cx, "piece-0");
     let pressed = |cx: &mut VisualTestContext| {
         let nodes = crate::check_accessible("blocks", cx).into_iter();
@@ -325,6 +330,6 @@ fn pointing_at_a_block_does_not_report_it_as_pressed(cx: &mut TestAppContext) {
     assert!(!before.is_empty());
     let other = cx.debug_bounds("piece-1").unwrap().center();
     cx.simulate_mouse_move(other, None, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(pressed(cx), before);
 }

@@ -18,18 +18,18 @@ pub(crate) fn key_down(key: &'static str, is_held: bool, cx: &mut VisualTestCont
         is_held,
         prefer_character_input: false,
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 pub(crate) fn key_up(key: &'static str, cx: &mut VisualTestContext) {
     let keystroke = Keystroke::parse(key).unwrap();
     cx.simulate_event(KeyUpEvent { keystroke });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 /// A popover over the buttons of a dialog. It does not take focus.
-fn covered(cx: &mut TestAppContext) -> (Stage, Entity<PopoverState>, &mut VisualTestContext) {
-    let ((stage, state, page), _, cx) = host(
+fn covered(cx: &mut TestAppContext) -> (Stage, Entity<PopoverState>, VisualTestContext) {
+    let ((stage, state, page), _, mut visual) = host(
         cx,
         |window, cx| {
             let state = cx.new(|cx| PopoverState::new(window, cx));
@@ -47,22 +47,23 @@ fn covered(cx: &mut TestAppContext) -> (Stage, Entity<PopoverState>, &mut Visual
                 .child(stage.dialog.clone())
         },
     );
+    let cx = &mut visual;
     cx.move_focus(&page);
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.press("tab");
-    (stage, state, cx)
+    (stage, state, visual)
 }
 
 fn cover(state: &Entity<PopoverState>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(state.read_with(cx, |state, _| state.is_shown()));
 }
 
 #[gpui::test]
 fn a_key_held_since_the_dialog_was_covered_does_not_confirm(cx: &mut TestAppContext) {
-    let (stage, state, cx) = covered(cx);
+    let (stage, state, ref mut cx) = covered(cx);
     for key in ["enter", "space"] {
         cover(&state, cx);
         key_down(key, false, cx);
@@ -80,7 +81,7 @@ fn a_key_held_since_the_dialog_was_covered_does_not_confirm(cx: &mut TestAppCont
 fn a_key_held_in_one_dialog_does_not_press_the_next(cx: &mut TestAppContext) {
     let log = Log::default();
     let build = |window: &mut Window, cx: &mut App| cx.new(|cx| AlertDialog::new(window, cx));
-    let ((first, second), _, cx) = host(
+    let ((first, second), _, ref mut cx) = host(
         cx,
         |window, cx| (build(window, cx), build(window, cx)),
         |(first, second), _, _| div().size_full().child(first.clone()).child(second.clone()),
@@ -92,7 +93,7 @@ fn a_key_held_in_one_dialog_does_not_press_the_next(cx: &mut TestAppContext) {
     });
     let open = |dialog: &Entity<AlertDialog>, options, cx: &mut VisualTestContext| {
         cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(options, window, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     open(&first, options, cx);
     cx.press("tab");
@@ -108,7 +109,7 @@ fn a_key_held_in_one_dialog_does_not_press_the_next(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_held_key_tries_once(cx: &mut TestAppContext) {
-    let (stage, cx) = stage(stacks(0, 0), cx);
+    let (stage, ref mut cx) = stage(stacks(0, 0), cx);
     let log = stage.pressed.clone();
     let options = AlertDialogOptions::new("Delete layout?").on_confirm(move |_, _| {
         note(&log, "attempt");
@@ -118,7 +119,7 @@ fn a_held_key_tries_once(cx: &mut TestAppContext) {
         let dialog = &stage.dialog;
         dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.press("tab");
     key_down("enter", false, cx);
     key_down("enter", true, cx);
@@ -132,7 +133,7 @@ fn a_held_key_tries_once(cx: &mut TestAppContext) {
 /// The release goes to another window.
 #[gpui::test]
 fn a_key_works_again_after_the_window_was_left(cx: &mut TestAppContext) {
-    let (stage, cx) = stage(stacks(0, 0), cx);
+    let (stage, ref mut cx) = stage(stacks(0, 0), cx);
     let log = stage.pressed.clone();
     let options = AlertDialogOptions::new("Delete layout?").on_confirm(move |_, _| {
         note(&log, "attempt");
@@ -142,12 +143,12 @@ fn a_key_works_again_after_the_window_was_left(cx: &mut TestAppContext) {
         let dialog = &stage.dialog;
         dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.press("tab");
     key_down("enter", false, cx);
     cx.deactivate_window();
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.press("enter");
     assert_eq!(taken(&stage.pressed), ["attempt", "attempt"]);
 }
@@ -157,7 +158,7 @@ fn page_shortcuts_stay_off_beneath_a_popover_over_a_dialog(cx: &mut TestAppConte
     cx.update(|cx| {
         cx.bind_keys(["enter", "a"].map(|key| KeyBinding::new(key, PageShortcut, None)));
     });
-    let (stage, state, cx) = covered(cx);
+    let (stage, state, ref mut cx) = covered(cx);
     cover(&state, cx);
     cx.press("enter a");
     assert!(taken(&stage.pressed).is_empty() && stage.asks(cx));
@@ -175,7 +176,7 @@ fn page_shortcuts_stay_off_beneath_a_popover_over_a_dialog(cx: &mut TestAppConte
 #[gpui::test]
 fn modified_escape_does_not_reach_the_page(cx: &mut TestAppContext) {
     cx.update(|cx| cx.bind_keys([KeyBinding::new("shift-escape", PageShortcut, None)]));
-    let (stage, state, cx) = covered(cx);
+    let (stage, state, ref mut cx) = covered(cx);
     cover(&state, cx);
     cx.press("shift-escape");
     assert!(taken(&stage.pressed).is_empty() && stage.asks(cx));
@@ -191,7 +192,7 @@ fn failing(stage: &Stage, cx: &mut VisualTestContext) {
         let dialog = &stage.dialog;
         dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.press("tab");
 }
 
@@ -200,7 +201,7 @@ fn releasing_one_key_does_not_renew_the_other(cx: &mut TestAppContext) {
     for (held, released) in [("enter", "space"), ("space", "enter")] {
         for is_marked in [true, false] {
             let mut cx = cx.new_app();
-            let (stage, cx) = stage(stacks(0, 0), &mut cx);
+            let (stage, ref mut cx) = stage(stacks(0, 0), &mut cx);
             failing(&stage, cx);
             key_down(released, false, cx);
             key_down(held, false, cx);
@@ -217,13 +218,10 @@ fn releasing_one_key_does_not_renew_the_other(cx: &mut TestAppContext) {
 }
 
 /// A page with its own key listeners, and a dialog that Enter has just closed.
-fn closed_by_enter(
-    is_tracked: bool,
-    cx: &mut TestAppContext,
-) -> (Stage, Log, &mut VisualTestContext) {
+fn closed_by_enter(is_tracked: bool, cx: &mut TestAppContext) -> (Stage, Log, VisualTestContext) {
     let keys = Log::default();
     let (captured, bubbled) = (keys.clone(), keys.clone());
-    let ((stage, page), _, cx) = host(
+    let ((stage, page), _, mut visual) = host(
         cx,
         |window, cx| (Stage::new(&[], window, cx), cx.focus_handle()),
         move |(stage, page), _, _| {
@@ -241,22 +239,23 @@ fn closed_by_enter(
             }
         },
     );
+    let cx = &mut visual;
     cx.move_focus(&page);
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     key_down("enter", false, cx);
     assert!(!stage.asks(cx) && cx.has_focus(&page));
     taken(&keys);
-    (stage, keys, cx)
+    (stage, keys, visual)
 }
 
 #[gpui::test]
 fn a_held_key_does_not_act_on_the_next_opening(cx: &mut TestAppContext) {
     for on_confirm in [false, true] {
         let mut cx = cx.new_app();
-        let (stage, keys, cx) = closed_by_enter(false, &mut cx);
+        let (stage, keys, ref mut cx) = closed_by_enter(false, &mut cx);
         stage.ask(cx);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         if on_confirm {
             cx.press("tab");
         }
@@ -277,10 +276,10 @@ fn a_held_key_does_not_act_on_the_next_opening(cx: &mut TestAppContext) {
 fn a_key_released_between_openings_acts_again(cx: &mut TestAppContext) {
     for is_tracked in [false, true] {
         let mut cx = cx.new_app();
-        let (stage, keys, cx) = closed_by_enter(is_tracked, &mut cx);
+        let (stage, keys, ref mut cx) = closed_by_enter(is_tracked, &mut cx);
         key_up("enter", cx);
         stage.ask(cx);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.press("tab");
         taken(&keys);
         key_down("enter", false, cx);
@@ -296,10 +295,10 @@ fn a_bound_key_never_reaches_the_page_through_a_dialog(cx: &mut TestAppContext) 
         let mut cx = cx.new_app();
         cx.update(track_activation_keys);
         cx.update(|cx| cx.bind_keys([KeyBinding::new("enter", PageShortcut, None)]));
-        let (stage, keys, cx) = closed_by_enter(is_tracked, &mut cx);
+        let (stage, keys, ref mut cx) = closed_by_enter(is_tracked, &mut cx);
         key_up("enter", cx);
         stage.ask(cx);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.press("tab");
         taken(&keys);
         key_down("enter", false, cx);
@@ -322,7 +321,7 @@ fn opened_by_enter(is_lazy: bool, is_bound: bool, cx: &mut TestAppContext) {
         if is_bound {
             cx.update(|cx| cx.bind_keys([KeyBinding::new("enter", PageShortcut, None)]));
         }
-        let ((page, slot, log), _, cx) = host(
+        let ((page, slot, log), _, ref mut cx) = host(
             &mut cx,
             |window, cx| {
                 let first = (!is_lazy).then(|| cx.new(|cx| AlertDialog::new(window, cx)));
@@ -403,9 +402,9 @@ fn the_first_press_of_an_app_acts(cx: &mut TestAppContext) {
                     cx.bind_keys([KeyBinding::new(key, PageShortcut, None)]);
                 }
             });
-            let (stage, cx) = stage(stacks(0, 0), &mut cx);
+            let (stage, ref mut cx) = stage(stacks(0, 0), &mut cx);
             stage.ask(cx);
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             cx.press("tab");
             cx.press(key);
             let acts = is_tracked || !is_bound;
@@ -420,13 +419,13 @@ fn the_first_press_of_an_app_acts(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_key_that_went_down_elsewhere_does_not_confirm(cx: &mut TestAppContext) {
-    let (stage, cx) = stage(stacks(0, 0), cx);
+    let (stage, ref mut cx) = stage(stacks(0, 0), cx);
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.press("tab");
     cx.deactivate_window();
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     key_down("enter", true, cx);
     assert!(taken(&stage.pressed).is_empty() && stage.asks(cx));
     key_up("enter", cx);

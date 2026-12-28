@@ -32,12 +32,12 @@ fn selection(included: &[&str], excluded: &[&str]) -> TriStateSelection {
     selection
 }
 
-fn chips<'a>(
-    cx: &'a mut TestAppContext,
+fn chips(
+    cx: &mut TestAppContext,
     included: &[&str],
     open_state: Option<bool>,
     setup: Setup,
-) -> (View, &'a mut VisualTestContext) {
+) -> (View, VisualTestContext) {
     cx.update(bind_input_keys);
     let options = ["a", "b", "c", "d"]
         .map(|value| ChipOption::new(value, format!("Option {value}")).group("letters"));
@@ -93,7 +93,7 @@ fn update(view: &View, cx: &mut VisualTestContext, change: impl FnOnce(&mut Chip
         change(&mut view.state);
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
 }
 
 fn left_of(cx: &mut VisualTestContext, first: &'static str, second: &'static str) -> bool {
@@ -103,7 +103,7 @@ fn left_of(cx: &mut VisualTestContext, first: &'static str, second: &'static str
 
 #[gpui::test]
 fn chips_cycle_and_lead_their_group_from_the_next_open(cx: &mut TestAppContext) {
-    let (view, cx) = chips(cx, &["c"], None, |flyout, _| flyout);
+    let (view, ref mut cx) = chips(cx, &["c"], None, |flyout, _| flyout);
     click(cx, "chip-trigger");
     assert!(left_of(cx, "chip-c", "chip-a"));
     click(cx, "chip-d");
@@ -126,7 +126,7 @@ fn chips_cycle_and_lead_their_group_from_the_next_open(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn multi_mode_only_includes_and_outside_presses_close(cx: &mut TestAppContext) {
-    let (view, cx) = chips(cx, &[], None, |flyout, _| {
+    let (view, ref mut cx) = chips(cx, &[], None, |flyout, _| {
         flyout.mode(ChipMode::Multi).sort()
     });
     click(cx, "chip-trigger");
@@ -134,7 +134,7 @@ fn multi_mode_only_includes_and_outside_presses_close(cx: &mut TestAppContext) {
     click(cx, "chip-a");
     assert_eq!(log(&view, cx), ["open true", "+[a] -[]", "+[] -[]"]);
     cx.simulate_click(point(px(900.), px(700.)), Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
     assert_eq!(log(&view, cx), ["open false"]);
     click(cx, "chip-trigger");
     click(cx, "chip-close");
@@ -151,7 +151,7 @@ fn multi_mode_only_includes_and_outside_presses_close(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_owner_controls_opening_and_can_refuse(cx: &mut TestAppContext) {
-    let (view, cx) = chips(cx, &[], Some(true), |flyout, _| flyout);
+    let (view, ref mut cx) = chips(cx, &[], Some(true), |flyout, _| flyout);
     assert!(shows(cx, "chip-panel"));
     assert!(
         cx.update(|window, cx| window.focused(cx)).is_none(),
@@ -181,7 +181,7 @@ fn pinned(flyout: ChipFlyout, _: &Chips) -> ChipFlyout {
 
 #[gpui::test]
 fn active_chips_lead_with_the_newest_and_follow_the_keyboard(cx: &mut TestAppContext) {
-    let (view, cx) = chips(cx, &["a", "far"], None, pinned);
+    let (view, ref mut cx) = chips(cx, &["a", "far"], None, pinned);
     click(cx, "chip-trigger");
     assert!(
         shows(cx, "active-far"),
@@ -221,14 +221,14 @@ fn active_chips_lead_with_the_newest_and_follow_the_keyboard(cx: &mut TestAppCon
 
 #[gpui::test]
 fn finding_active_chips_searches_groups_and_resets_on_a_new_one(cx: &mut TestAppContext) {
-    let (_, cx) = chips(cx, &["a", "far"], None, pinned);
+    let (_, ref mut cx) = chips(cx, &["a", "far"], None, pinned);
     click(cx, "chip-trigger");
     click(cx, "chip-find");
     cx.simulate_input("PLACE");
-    cx.run_until_parked();
+    settle(cx);
     assert!(shows(cx, "active-far") && !shows(cx, "active-a"));
     cx.simulate_input("x");
-    cx.run_until_parked();
+    settle(cx);
     assert!(shows(cx, "No matching active options."));
     click(cx, "chip-b");
     for chip in ["active-a", "active-b", "active-far"] {
@@ -238,7 +238,7 @@ fn finding_active_chips_searches_groups_and_resets_on_a_new_one(cx: &mut TestApp
 
 #[gpui::test]
 fn search_is_focused_first_and_the_owner_can_reset_it(cx: &mut TestAppContext) {
-    let (view, cx) = chips(cx, &[], None, |flyout, state| {
+    let (view, ref mut cx) = chips(cx, &[], None, |flyout, state| {
         let log = state.log.clone();
         flyout
             .search(state.text.clone(), move |text, _, _| {
@@ -248,7 +248,7 @@ fn search_is_focused_first_and_the_owner_can_reset_it(cx: &mut TestAppContext) {
     });
     click(cx, "chip-trigger");
     cx.simulate_input("ab");
-    cx.run_until_parked();
+    settle(cx);
     let last = log(&view, cx).pop();
     assert_eq!(last.as_deref(), Some("search ab"));
     update(&view, cx, |state| {
@@ -265,13 +265,13 @@ fn search_is_focused_first_and_the_owner_can_reset_it(cx: &mut TestAppContext) {
         "the owner's change is not echoed"
     );
     cx.simulate_input("z");
-    cx.run_until_parked();
+    settle(cx);
     assert_eq!(log(&view, cx), ["search z"]);
 }
 
 #[gpui::test]
 fn nearing_the_end_loads_until_the_panel_overflows(cx: &mut TestAppContext) {
-    let (view, cx) = chips(cx, &[], None, |flyout, state| {
+    let (view, ref mut cx) = chips(cx, &[], None, |flyout, state| {
         let log = state.log.clone();
         flyout
             .loading(state.loading)
@@ -304,13 +304,13 @@ fn nearing_the_end_loads_until_the_panel_overflows(cx: &mut TestAppContext) {
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
         ..Default::default()
     });
-    cx.run_until_parked();
+    settle(cx);
     assert_eq!(log(&view, cx), ["load"]);
 }
 
 #[gpui::test]
 fn tabs_move_focus_with_arrows_and_change_on_enter(cx: &mut TestAppContext) {
-    let (view, cx) = chips(cx, &[], None, |flyout, state| {
+    let (view, ref mut cx) = chips(cx, &[], None, |flyout, state| {
         let log = state.log.clone();
         let tabs = ["one", "two", "three"].map(|id| ChipTab::new(id, id));
         flyout.tabs(tabs, state.tab.clone(), move |id, _, _| {
@@ -333,7 +333,7 @@ fn tabs_move_focus_with_arrows_and_change_on_enter(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn keyboard_focus_scrolls_active_chips_and_tabs_into_view(cx: &mut TestAppContext) {
-    let (view, cx) = chips(cx, &[], None, |flyout, state| {
+    let (view, ref mut cx) = chips(cx, &[], None, |flyout, state| {
         let tabs = (0..50).map(|tab| ChipTab::new(format!("t{tab}"), format!("Tab {tab}")));
         pinned(flyout, state).tabs(tabs, None, |_, _, _| {})
     });
@@ -364,11 +364,11 @@ fn keyboard_focus_scrolls_active_chips_and_tabs_into_view(cx: &mut TestAppContex
 
 #[gpui::test]
 fn the_find_text_does_not_outlive_the_panel(cx: &mut TestAppContext) {
-    let (_, cx) = chips(cx, &["a", "far"], None, pinned);
+    let (_, ref mut cx) = chips(cx, &["a", "far"], None, pinned);
     click(cx, "chip-trigger");
     click(cx, "chip-find");
     cx.simulate_input("place");
-    cx.run_until_parked();
+    settle(cx);
     assert!(!shows(cx, "active-a"));
     press(cx, "escape");
     click(cx, "chip-trigger");
@@ -377,7 +377,7 @@ fn the_find_text_does_not_outlive_the_panel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_removed_panel_is_silent(cx: &mut TestAppContext) {
-    let (view, cx) = open(
+    let (view, ref mut cx) = open(
         cx,
         (true, Log::<String>::default()),
         |(shown, log), _, _| {
@@ -395,7 +395,7 @@ fn a_removed_panel_is_silent(cx: &mut TestAppContext) {
             view.state.0 = false;
             cx.notify();
         });
-        cx.run_until_parked();
+        settle(cx);
     }
     press(cx, "escape");
     press(cx, "escape");
@@ -405,7 +405,7 @@ fn a_removed_panel_is_silent(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn tab_returns_to_the_active_chip_it_left(cx: &mut TestAppContext) {
-    let (view, cx) = chips(cx, &["a", "b", "c"], None, |flyout, state| {
+    let (view, ref mut cx) = chips(cx, &["a", "b", "c"], None, |flyout, state| {
         pinned(flyout, state).mode(ChipMode::Multi)
     });
     click(cx, "chip-trigger");
@@ -418,7 +418,7 @@ fn tab_returns_to_the_active_chip_it_left(cx: &mut TestAppContext) {
                 window.focus_next(cx);
             }
         });
-        cx.run_until_parked();
+        settle(cx);
     };
     focus(cx, false);
     press(cx, "end");
@@ -450,7 +450,7 @@ fn tab_returns_to_the_active_chip_it_left(cx: &mut TestAppContext) {
 #[gpui::test]
 fn tabbing_scrolls_catalog_chips_into_view(cx: &mut TestAppContext) {
     for show_active in [false, true] {
-        let (view, cx) = chips(cx, &[], None, |flyout, state| {
+        let (view, ref mut cx) = chips(cx, &[], None, |flyout, state| {
             let flyout = flyout.search("", |_, _, _| {}).on_load_more(|_, _| {});
             if state.loading {
                 flyout
@@ -481,7 +481,7 @@ fn tabbing_scrolls_catalog_chips_into_view(cx: &mut TestAppContext) {
         assert!(inside(cx, "chip-load-more"));
         for _ in 0..81 {
             cx.update(|window, cx| window.focus_prev(cx));
-            cx.run_until_parked();
+            settle(cx);
         }
         assert!(inside(cx, "chip-search") && inside(cx, "chip-n0"));
     }
@@ -489,7 +489,7 @@ fn tabbing_scrolls_catalog_chips_into_view(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_reopened_panel_shows_its_search_field(cx: &mut TestAppContext) {
-    let (view, cx) = chips(cx, &[], None, |flyout, state| {
+    let (view, ref mut cx) = chips(cx, &[], None, |flyout, state| {
         let log = state.log.clone();
         flyout.search("", move |text, _, _| log.push(format!("search {text}")))
     });
@@ -511,7 +511,7 @@ fn a_reopened_panel_shows_its_search_field(cx: &mut TestAppContext) {
     press(cx, "escape");
     click(cx, "chip-trigger");
     cx.simulate_input("z");
-    cx.run_until_parked();
+    settle(cx);
     assert_eq!(log(&view, cx).last().unwrap(), "search z");
     assert!(
         inside(cx, "chip-search"),
@@ -539,7 +539,7 @@ fn visual_order(cx: &mut VisualTestContext, selectors: &[&'static str]) -> Vec<&
 
 #[gpui::test]
 fn language_changes_reorder_an_open_panel_and_keyboard_selection_follows(cx: &mut TestAppContext) {
-    let (view, cx) = chips(cx, &[], None, |flyout, _| {
+    let (view, ref mut cx) = chips(cx, &[], None, |flyout, _| {
         flyout.mode(ChipMode::Multi).sort()
     });
     let options = [
@@ -559,7 +559,7 @@ fn language_changes_reorder_an_open_panel_and_keyboard_selection_follows(cx: &mu
     );
 
     cx.update(|_, cx| Language::new("sv").apply(cx));
-    cx.run_until_parked();
+    settle(cx);
     assert_eq!(
         visual_order(cx, &selectors),
         ["chip-a", "chip-o", "chip-z", "chip-aa", "chip-oe"]
@@ -579,7 +579,7 @@ fn language_changes_reorder_an_open_panel_and_keyboard_selection_follows(cx: &mu
 
     // Returning to root order while open updates display and keyboard order again.
     cx.update(|_, cx| Language::root().apply(cx));
-    cx.run_until_parked();
+    settle(cx);
     assert_eq!(
         visual_order(cx, &selectors),
         ["chip-a", "chip-aa", "chip-o", "chip-oe", "chip-z"]
@@ -593,7 +593,7 @@ fn language_changes_reorder_an_open_panel_and_keyboard_selection_follows(cx: &mu
 
 #[gpui::test]
 fn language_leaves_unsorted_and_active_orders_intact(cx: &mut TestAppContext) {
-    let (view, cx) = chips(cx, &["oe", "a"], None, |flyout, state| {
+    let (view, ref mut cx) = chips(cx, &["oe", "a"], None, |flyout, state| {
         pinned(flyout, state).mode(ChipMode::Multi)
     });
     let options = [
@@ -612,7 +612,7 @@ fn language_leaves_unsorted_and_active_orders_intact(cx: &mut TestAppContext) {
     assert_eq!(visual_order(cx, &catalog), catalog);
 
     cx.update(|_, cx| Language::new("sv").apply(cx));
-    cx.run_until_parked();
+    settle(cx);
     assert_eq!(visual_order(cx, &catalog), catalog, "sort is off");
     assert_eq!(visual_order(cx, &active), before_active);
 
@@ -628,7 +628,7 @@ fn language_leaves_unsorted_and_active_orders_intact(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn chips_stay_under_the_pointer_as_clear_and_active_chips_appear(cx: &mut TestAppContext) {
-    let (view, cx) = chips(cx, &[], None, |flyout, state| {
+    let (view, ref mut cx) = chips(cx, &[], None, |flyout, state| {
         flyout.show_active(state.options.clone())
     });
     click(cx, "chip-trigger");

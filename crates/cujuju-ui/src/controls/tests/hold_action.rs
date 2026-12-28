@@ -31,11 +31,7 @@ fn target(hold: &Hold, _: &mut Window, cx: &mut Context<Harness<Hold>>) -> AnyEl
 pub(super) fn hold(
     cx: &mut TestAppContext,
     config: HoldConfig,
-) -> (
-    Log<&'static str>,
-    Entity<HoldAction>,
-    &mut VisualTestContext,
-) {
+) -> (Log<&'static str>, Entity<HoldAction>, VisualTestContext) {
     configured_hold(cx, config, |hold| hold)
 }
 
@@ -43,11 +39,7 @@ pub(super) fn configured_hold(
     cx: &mut TestAppContext,
     config: HoldConfig,
     configure: fn(HoldAction) -> HoldAction,
-) -> (
-    Log<&'static str>,
-    Entity<HoldAction>,
-    &mut VisualTestContext,
-) {
+) -> (Log<&'static str>, Entity<HoldAction>, VisualTestContext) {
     let log = Log::default();
     let events = log.clone();
     let window = cx.add_window(move |window, cx| {
@@ -73,8 +65,8 @@ pub(super) fn configured_hold(
     let action = window
         .read_with(cx, |view, _| view.state.action.clone())
         .unwrap();
-    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
-    cx.run_until_parked();
+    let cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked_with_frame();
     (log, action, cx)
 }
 
@@ -87,7 +79,7 @@ pub(super) fn staged() -> HoldConfig {
 
 #[gpui::test]
 fn a_held_press_reaches_its_stages_and_swallows_the_click(cx: &mut TestAppContext) {
-    let (log, action, cx) = hold(cx, staged());
+    let (log, action, ref mut cx) = hold(cx, staged());
     let at = center(cx, "target");
     cx.simulate_mouse_down(at, LEFT, Modifiers::none());
     frame(cx, STEP);
@@ -107,7 +99,7 @@ fn a_held_press_reaches_its_stages_and_swallows_the_click(cx: &mut TestAppContex
 
 #[gpui::test]
 fn leaving_or_releasing_cancels_once(cx: &mut TestAppContext) {
-    let (log, action, cx) = hold(cx, staged());
+    let (log, action, ref mut cx) = hold(cx, staged());
     let at = center(cx, "target");
     let outside = at + point(px(200.), px(0.));
     cx.simulate_mouse_down(at, LEFT, Modifiers::none());
@@ -131,7 +123,7 @@ fn a_hold_can_survive_leaving_until_a_release_anywhere(cx: &mut TestAppContext) 
         cancel_on_leave: false,
         ..staged()
     };
-    let (log, action, cx) = hold(cx, config);
+    let (log, action, ref mut cx) = hold(cx, config);
     let at = center(cx, "target");
     let outside = at + point(px(200.), px(0.));
     cx.simulate_mouse_down(at, LEFT, Modifiers::none());
@@ -143,7 +135,7 @@ fn a_hold_can_survive_leaving_until_a_release_anywhere(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn hovering_starts_and_leaving_cancels(cx: &mut TestAppContext) {
-    let (log, _, cx) = hold(
+    let (log, _, ref mut cx) = hold(
         cx,
         HoldConfig {
             trigger: HoldTrigger::Hover,
@@ -166,7 +158,7 @@ fn hovering_starts_and_leaving_cancels(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_touch_holds_like_a_press_and_a_tap_still_clicks(cx: &mut TestAppContext) {
     use gpui::TouchPhase::{Cancelled, Ended, Moved, Started};
-    let (log, action, cx) = hold(cx, staged());
+    let (log, action, ref mut cx) = hold(cx, staged());
     let at = center(cx, "target");
     touch(cx, Started, at);
     frame(cx, STEP * 2);
@@ -193,7 +185,7 @@ fn a_touch_holds_like_a_press_and_a_tap_still_clicks(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_release_nobody_saw_ends_the_hold(cx: &mut TestAppContext) {
-    let (log, _, cx) = hold(cx, staged());
+    let (log, _, ref mut cx) = hold(cx, staged());
     let at = center(cx, "target");
     cx.simulate_mouse_down(at, LEFT, Modifiers::none());
     frame(cx, STEP);
@@ -205,7 +197,7 @@ fn a_release_nobody_saw_ends_the_hold(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_second_pointer_neither_restarts_nor_ends_a_hold(cx: &mut TestAppContext) {
     use gpui::{TouchEvent, TouchId, TouchPhase};
-    let (log, _, cx) = hold(cx, staged());
+    let (log, _, ref mut cx) = hold(cx, staged());
     let at = center(cx, "target");
     touch(cx, TouchPhase::Started, at);
     frame(cx, STEP);
@@ -227,7 +219,7 @@ fn a_second_pointer_neither_restarts_nor_ends_a_hold(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_mouse_does_not_disturb_a_touch(cx: &mut TestAppContext) {
-    let (log, _, cx) = hold(cx, staged());
+    let (log, _, ref mut cx) = hold(cx, staged());
     let at = center(cx, "target");
     let outside = at + point(px(200.), px(0.));
     touch(cx, gpui::TouchPhase::Started, at);
@@ -248,7 +240,7 @@ fn a_key_press_does_not_hide_where_the_mouse_was_released(cx: &mut TestAppContex
         cancel_on_release_outside: false,
         ..staged()
     };
-    let (log, _, cx) = hold(cx, config);
+    let (log, _, ref mut cx) = hold(cx, config);
     let at = center(cx, "target");
     cx.simulate_mouse_down(at, LEFT, Modifiers::none());
     frame(cx, STEP);
@@ -261,7 +253,7 @@ fn a_key_press_does_not_hide_where_the_mouse_was_released(cx: &mut TestAppContex
 
 #[gpui::test]
 fn a_touch_does_not_disturb_the_mouse(cx: &mut TestAppContext) {
-    let (log, _, cx) = hold(cx, staged());
+    let (log, _, ref mut cx) = hold(cx, staged());
     let at = center(cx, "target");
     cx.simulate_mouse_down(at, LEFT, Modifiers::none());
     frame(cx, STEP);
@@ -306,8 +298,8 @@ fn a_completed_touch_does_not_press_what_appeared(cx: &mut TestAppContext) {
             },
         }
     });
-    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
-    cx.run_until_parked();
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked_with_frame();
     let at = center(cx, "target");
     touch(cx, TouchPhase::Started, at);
     frame(cx, STEP * 5);
@@ -317,7 +309,7 @@ fn a_completed_touch_does_not_press_what_appeared(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_tap_elsewhere_does_not_end_a_mouse_hold(cx: &mut TestAppContext) {
-    let (log, _, cx) = hold(cx, staged());
+    let (log, _, ref mut cx) = hold(cx, staged());
     let at = center(cx, "target");
     let outside = at + point(px(200.), px(0.));
     cx.simulate_mouse_down(at, LEFT, Modifiers::none());
@@ -362,8 +354,8 @@ fn a_tap_on_another_target_does_not_end_a_mouse_hold(cx: &mut TestAppContext) {
             },
         }
     });
-    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
-    cx.run_until_parked();
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked_with_frame();
     let (first, second) = (center(cx, "target-0"), center(cx, "target-1"));
     cx.simulate_mouse_down(first, LEFT, Modifiers::none());
     frame(cx, STEP);
@@ -406,15 +398,15 @@ fn a_hold_ends_when_its_target_goes_out_of_sight(cx: &mut TestAppContext) {
             }
         });
         let view = window.root(cx).unwrap();
-        let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
-        cx.run_until_parked();
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked_with_frame();
         let at = center(cx, "target");
         let set = |open, cx: &mut VisualTestContext| {
             view.update(cx, |view, cx| {
                 view.state.1 = Some(open);
                 cx.notify();
             });
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
         };
         cx.simulate_mouse_down(at, LEFT, Modifiers::none());
         frame(cx, STEP);
@@ -460,8 +452,8 @@ fn a_dialog_ends_the_hold_that_opened_it(cx: &mut TestAppContext) {
                 },
             }
         });
-        let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
-        cx.run_until_parked();
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked_with_frame();
         let at = center(cx, "target");
         cx.simulate_mouse_down(at, LEFT, Modifiers::none());
         frame(cx, step);
@@ -473,16 +465,16 @@ fn a_dialog_ends_the_hold_that_opened_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_touch_the_window_lost_leaves_the_mouse_free(cx: &mut TestAppContext) {
-    let (log, _, cx) = hold(cx, staged());
+    let (log, _, ref mut cx) = hold(cx, staged());
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let at = center(cx, "target");
     touch(cx, TouchPhase::Started, at);
     frame(cx, STEP);
     cx.deactivate_window();
     assert_eq!(log.take(), ["cancel"]);
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.simulate_mouse_down(at, LEFT, Modifiers::none());
     frame(cx, STEP * 5);
@@ -493,7 +485,7 @@ fn a_touch_the_window_lost_leaves_the_mouse_free(cx: &mut TestAppContext) {
 fn stage(
     cx: &mut TestAppContext,
     action: Entity<HoldAction>,
-) -> (Entity<Harness<Stage>>, &mut VisualTestContext) {
+) -> (Entity<Harness<Stage>>, VisualTestContext) {
     let window = cx.add_window(move |window, cx| {
         let dialog = cx.new(|cx| crate::alert_dialog::AlertDialog::new(window, cx));
         Harness {
@@ -525,8 +517,8 @@ fn stage(
         }
     });
     let view = window.root(cx).unwrap();
-    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
-    cx.run_until_parked();
+    let cx = VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked_with_frame();
     (view, cx)
 }
 
@@ -555,7 +547,7 @@ fn change(
         change(&mut view.state);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 /// An action made by a window that does not show it.
@@ -579,7 +571,7 @@ fn detached(
 fn a_hold_ends_once_its_target_is_leaving_the_view(cx: &mut TestAppContext) {
     for way in Away::ALL {
         let (log, action) = detached(cx, staged());
-        let (view, cx) = stage(cx, action);
+        let (view, ref mut cx) = stage(cx, action);
         change(&view, cx, |state| state.way = way);
         frame(cx, STEP * 3);
         let at = center(cx, "target");
@@ -595,14 +587,24 @@ fn a_hold_ends_once_its_target_is_leaving_the_view(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_dialog_ends_a_hold_before_it_completes_in_the_same_frame(cx: &mut TestAppContext) {
     let (log, action) = detached(cx, staged());
-    let (view, cx) = stage(cx, action);
+    let (view, ref mut cx) = stage(cx, action);
     let at = center(cx, "target");
     let dialog = view.read_with(cx, |view, _| view.state.dialog.clone());
+    cx.simulate_mouse_move(at, None, Modifiers::none());
     // Runs before the frame of the hold, which is requested later.
-    cx.update(|window, _| {
+    cx.update(|window, cx| {
         window.on_next_frame(move |window, cx| Stage::ask(&dialog, window, cx));
+        // Direct dispatch keeps the scheduled dialog and hold on the same tick.
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position: at,
+                button: LEFT,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
     });
-    cx.simulate_mouse_down(at, LEFT, Modifiers::none());
     frame(cx, STEP * 5);
     assert!(cx.debug_bounds("alert-dialog").is_some());
     assert_eq!(log.take(), ["cancel"]);
@@ -612,9 +614,9 @@ fn a_dialog_ends_a_hold_before_it_completes_in_the_same_frame(cx: &mut TestAppCo
 fn a_hold_listens_in_the_window_that_shows_it(cx: &mut TestAppContext) {
     for deactivates in [false, true] {
         let (log, action) = detached(cx, staged());
-        let (view, cx) = stage(cx, action);
+        let (view, ref mut cx) = stage(cx, action);
         cx.update(|window, _| window.activate_window());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let at = center(cx, "target");
         cx.simulate_mouse_down(at, LEFT, Modifiers::none());
         frame(cx, STEP);
@@ -623,7 +625,7 @@ fn a_hold_listens_in_the_window_that_shows_it(cx: &mut TestAppContext) {
         } else {
             let dialog = view.read_with(cx, |view, _| view.state.dialog.clone());
             cx.update(|window, cx| Stage::ask(&dialog, window, cx));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
         }
         assert_eq!(log.take(), ["cancel"], "deactivates {deactivates}");
         frame(cx, STEP * 4);
@@ -638,7 +640,7 @@ fn a_hover_hold_starts_again_after_its_target_returns(cx: &mut TestAppContext) {
         ..staged()
     };
     let (log, action) = detached(cx, config);
-    let (view, cx) = stage(cx, action);
+    let (view, ref mut cx) = stage(cx, action);
     let at = center(cx, "target");
     cx.simulate_mouse_move(at, None, Modifiers::none());
     frame(cx, STEP);
@@ -654,7 +656,7 @@ fn a_hover_hold_starts_again_after_its_target_returns(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_hold_ends_once_its_target_has_no_size(cx: &mut TestAppContext) {
     let (log, action) = detached(cx, staged());
-    let (view, cx) = stage(cx, action);
+    let (view, ref mut cx) = stage(cx, action);
     let at = center(cx, "target");
     cx.simulate_mouse_down(at, LEFT, Modifiers::none());
     frame(cx, STEP);
@@ -670,7 +672,7 @@ fn a_hold_ends_once_its_target_has_no_size(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_hold_in_a_panel_ends_with_the_section_around_the_panel(cx: &mut TestAppContext) {
     let (log, action) = detached(cx, staged());
-    let (view, cx) = open(cx, (action, false), |(action, away), window, cx| {
+    let (view, ref mut cx) = open(cx, (action, false), |(action, away), window, cx| {
         let action = action.clone();
         let panel = chip_flyout("t", "Tags", Default::default(), [], |_, _, _| {})
             .open(true)
@@ -692,7 +694,7 @@ fn a_hold_in_a_panel_ends_with_the_section_around_the_panel(cx: &mut TestAppCont
         view.state.1 = true;
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(log.take(), ["cancel"]);
     assert!(cx.debug_bounds("target").is_none(), "the panel left");
     cx.simulate_mouse_up(at, LEFT, Modifiers::none());
@@ -705,19 +707,19 @@ fn a_hold_in_a_panel_ends_with_the_section_around_the_panel(cx: &mut TestAppCont
 fn a_late_frame_of_another_window_leaves_a_hold_alone(cx: &mut TestAppContext) {
     let (log, action) = detached(cx, staged());
     let mut app = cx.clone();
-    let (first, before) = stage(cx, action.clone());
+    let (first, ref mut before) = stage(cx, action.clone());
     let at = center(before, "target");
     before.simulate_mouse_down(at, LEFT, Modifiers::none());
     change(&first, before, |state| state.shown = false);
     assert_eq!(log.take(), ["cancel"]);
-    let (_second, after) = stage(&mut app, action);
+    let (_second, ref mut after) = stage(&mut app, action);
     after.simulate_mouse_down(at, LEFT, Modifiers::none());
     let dialog = first.read_with(before, |view, _| view.state.dialog.clone());
     before.update(|window, cx| {
         Stage::ask(&dialog, window, cx);
-        window.simulate_next_frame(cx);
+        window.run_next_frame_callbacks(cx);
     });
-    before.run_until_parked();
+    before.run_until_parked_with_frame();
     assert!(log.take().is_empty());
     frame(after, STEP * 5);
     assert_eq!(log.take(), ["complete"]);

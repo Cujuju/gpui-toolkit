@@ -906,9 +906,9 @@ impl Render for Controls {
 #[gpui::test]
 fn captures_can_measure_the_whole_page(cx: &mut gpui::TestAppContext) {
     cx.update(crate::bind_keys);
-    let (_, cx) = cx.add_window_view(Controls::new);
+    let (_, ref mut cx) = cx.add_window_view(Controls::new);
     cx.simulate_resize(gpui::size(px(crate::DEMO_WIDTH), px(crate::DEMO_HEIGHT)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let hidden = cx.update(|_, cx| crate::page_scroll(cx).max_offset().y);
     assert!(hidden > px(0.));
 }
@@ -916,18 +916,19 @@ fn captures_can_measure_the_whole_page(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn the_page_reports_what_its_controls_do(cx: &mut gpui::TestAppContext) {
     cx.update(crate::bind_keys);
-    let (view, cx) = cx.add_window_view(Controls::new);
+    let (view, ref mut cx) = cx.add_window_view(Controls::new);
     cx.simulate_resize(gpui::size(px(1200.), px(2400.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     for (selector, expected) in [("number-inc", "limit"), ("lists", "")] {
         let at = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(at, gpui::Modifiers::none());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         view.read_with(cx, |view, cx| {
             let events = view.log.read(cx).events();
             let last = events.first().map_or("", |(name, _)| *name);
             assert!(expected.is_empty() || last == expected, "{events:?}");
         });
     }
+    cx.run_frame();
     assert!(cx.debug_bounds("list-panel").is_some());
 }

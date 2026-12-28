@@ -42,15 +42,15 @@ fn columns() -> DockOptions {
 }
 
 /// Opens every panel. A nested panel indents its content.
-fn open<'a>(
+fn open(
     direction: TextDirection,
     options: DockOptions,
     ids: &[&str],
     nested: bool,
-    cx: &'a mut TestAppContext,
-) -> (Entity<Host>, &'a mut VisualTestContext) {
+    cx: &mut TestAppContext,
+) -> (Entity<Host>, VisualTestContext) {
     cx.update(|cx| direction.apply(cx));
-    let (host, cx) = cx.add_window_view(|window, cx| {
+    let (host, mut visual) = cx.add_window_view(|window, cx| {
         let dock = cx.new(|cx| Dock::new(options, DockLook::default(), window, cx));
         for id in ids {
             let spec = PanelSpec::new(*id);
@@ -65,10 +65,11 @@ fn open<'a>(
             dock,
         }
     });
+    let cx = &mut visual;
     cx.simulate_resize(size(px(1400.), px(600.)));
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    (host, cx)
+    cx.run_until_parked_with_frame();
+    (host, visual)
 }
 
 fn bounds(selector: &'static str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
@@ -81,9 +82,7 @@ fn choose(host: &Entity<Host>, keys: &[&'static str], cx: &mut VisualTestContext
     cx.update(|window, cx| window.focus_next(cx));
     for key in keys.iter().copied().chain(["enter"]) {
         cx.simulate_keystrokes(key);
-        let keystroke = gpui::Keystroke::parse(key).unwrap();
-        cx.simulate_event(gpui::KeyUpEvent { keystroke });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
     host.read_with(cx, |host, cx| {
         let state = host.dock.read(cx).state();
@@ -105,7 +104,7 @@ fn in_order(selectors: &[&'static str], direction: TextDirection, cx: &mut Visua
 #[gpui::test]
 fn the_path_starts_where_reading_starts(cx: &mut TestAppContext) {
     for direction in [LeftToRight, RightToLeft] {
-        let (_, cx) = open(direction, columns(), &PATH, false, cx);
+        let (_, ref mut cx) = open(direction, columns(), &PATH, false, cx);
         in_order(
             &["crumb-a", "crumbs-hidden", "crumb-d", "crumb-e"],
             direction,
@@ -127,7 +126,7 @@ fn the_path_starts_where_reading_starts(cx: &mut TestAppContext) {
             RightToLeft => LeftToRight,
         };
         cx.update(|_, cx| other.apply(cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         in_order(
             &["crumb-a", "crumbs-hidden", "crumb-d", "crumb-e"],
             other,
@@ -138,11 +137,11 @@ fn the_path_starts_where_reading_starts(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_default_arrow_points_along_the_path(cx: &mut TestAppContext) {
-    let (host, cx) = open(LeftToRight, columns(), &PATH, false, cx);
+    let (host, ref mut cx) = open(LeftToRight, columns(), &PATH, false, cx);
     // A host's own separator stays as given.
     for direction in [LeftToRight, RightToLeft] {
         cx.update(|_, cx| direction.apply(cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         bounds("separator-/", cx);
     }
     host.update(cx, |host, cx| {
@@ -154,7 +153,7 @@ fn the_default_arrow_points_along_the_path(cx: &mut TestAppContext) {
         (LeftToRight, "separator-›", "separator-‹"),
     ] {
         cx.update(|_, cx| direction.apply(cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         bounds(arrow, cx);
         assert!(cx.debug_bounds(other).is_none(), "{direction:?}");
     }
@@ -168,7 +167,7 @@ fn arrows_move_the_way_they_point(cx: &mut TestAppContext) {
     ] {
         // The bar's tab stop is the last crumb that leads somewhere.
         let mut check = |keys: &[&'static str], open_after: &[&str]| {
-            let (host, cx) = open(direction, columns(), &PATH, false, cx);
+            let (host, ref mut cx) = open(direction, columns(), &PATH, false, cx);
             assert_eq!(
                 choose(&host, keys, cx),
                 open_after,
@@ -197,7 +196,7 @@ fn the_rail_keeps_its_screen_edge(cx: &mut TestAppContext) {
                 rail_side,
                 ..columns()
             };
-            let (_, cx) = open(direction, options, &["a", "b"], false, cx);
+            let (_, ref mut cx) = open(direction, options, &["a", "b"], false, cx);
             let columns = match rail_side {
                 RailSide::Left => LeftToRight,
                 RailSide::Right => RightToLeft,
@@ -215,7 +214,7 @@ fn stacked_headers_and_indents_follow_reading(cx: &mut TestAppContext) {
             policy: OpenPolicy::Multi,
             ..DockOptions::default()
         };
-        let (_, cx) = open(direction, options, &["a"], true, cx);
+        let (_, ref mut cx) = open(direction, options, &["a"], true, cx);
         in_order(&["activator-a", "pin-a"], direction, cx);
         let (content, body) = (bounds("content-a", cx), bounds("body", cx));
         let (left, right) = (body.left() - content.left(), content.right() - body.right());

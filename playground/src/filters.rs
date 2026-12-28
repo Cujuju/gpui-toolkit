@@ -107,12 +107,12 @@ mod tests {
 
     #[gpui::test]
     fn click_cycles_only_the_target(cx: &mut gpui::TestAppContext) {
-        let (view, cx) = cx.add_window_view(Playground::new);
-        cx.run_until_parked();
+        let (view, ref mut cx) = cx.add_window_view(Playground::new);
+        cx.run_until_parked_with_frame();
         for expected in [TriState::Included, TriState::Excluded, TriState::Unselected] {
             let bounds = cx.debug_bounds("Price").expect("Price is rendered");
             cx.simulate_click(bounds.center(), gpui::Modifiers::none());
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             view.read_with(cx, |view, _| {
                 assert_eq!(view.filters.state("Price"), expected);
                 assert_eq!(view.filters.state("Volume"), TriState::Included);
@@ -124,21 +124,25 @@ mod tests {
     #[gpui::test]
     fn tab_navigation_and_key_release_activate_one_chip(cx: &mut gpui::TestAppContext) {
         cx.update(crate::bind_keys);
-        let (view, cx) = cx.add_window_view(Playground::new);
-        cx.run_until_parked();
+        let (view, ref mut cx) = cx.add_window_view(Playground::new);
+        cx.run_until_parked_with_frame();
         for (navigation, key, name, expected) in [
             ("tab", "space", "Price", TriState::Included),
             ("tab", "enter", "Volume", TriState::Excluded),
             ("shift-tab", "space", "Price", TriState::Excluded),
         ] {
             cx.simulate_keystrokes(navigation);
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let before = view.read_with(cx, |view, _| view.filters.clone());
-            cx.simulate_keystrokes(key);
-            view.read_with(cx, |view, _| assert_eq!(view.filters, before));
             let keystroke = gpui::Keystroke::parse(key).unwrap();
+            cx.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            view.read_with(cx, |view, _| assert_eq!(view.filters, before));
             cx.simulate_event(gpui::KeyUpEvent { keystroke });
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let mut after = before;
             after.set(name, expected);
             view.read_with(cx, |view, _| assert_eq!(view.filters, after));
@@ -176,18 +180,18 @@ mod tests {
                     )
             }
         }
-        let (view, cx) = cx.add_window_view(|_, _| Row::default());
-        cx.run_until_parked();
+        let (view, ref mut cx) = cx.add_window_view(|_, _| Row::default());
+        cx.run_until_parked_with_frame();
         let chip = cx.debug_bounds("chip").unwrap();
         cx.simulate_click(chip.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         view.read_with(cx, |row, _| {
             assert_eq!(row.state, TriState::Included);
             assert_eq!(row.clicks, 0);
         });
         let row = cx.debug_bounds("row").unwrap();
         cx.simulate_click(row.center(), gpui::Modifiers::none());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         view.read_with(cx, |row, _| assert_eq!(row.clicks, 1));
     }
 }

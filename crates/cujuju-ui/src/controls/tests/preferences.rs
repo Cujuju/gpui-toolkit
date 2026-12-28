@@ -19,7 +19,7 @@ fn recorder_keeps_clear_in_scope_and_leaves_tab_to_the_host(cx: &mut TestAppCont
         recording: false,
         events: events.clone(),
     };
-    let (view, cx) = open(cx, state, |state, _, cx| {
+    let (view, ref mut cx) = open(cx, state, |state, _, cx| {
         let owner = cx.weak_entity();
         let button_target = button_from(
             div()
@@ -100,7 +100,7 @@ fn recorder_keeps_clear_in_scope_and_leaves_tab_to_the_host(cx: &mut TestAppCont
 
 #[gpui::test]
 fn checkbox_marks_and_disabled_state_follow_the_host(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, false, |checked, window, cx| {
+    let (view, ref mut cx) = open(cx, false, |checked, window, cx| {
         let owner = cx.weak_entity();
         let check = checkbox("keep", "Keep objects", *checked, move |checked, _, cx| {
             owner
@@ -150,7 +150,7 @@ fn checkbox_marks_and_disabled_state_follow_the_host(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn swatches_leave_choice_and_activation_to_the_segment(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, false, |empty, _, cx| {
+    let (view, ref mut cx) = open(cx, false, |empty, _, cx| {
         let owner = cx.weak_entity();
         let swatch = color_swatch(
             if *empty {
@@ -192,7 +192,7 @@ fn swatches_leave_choice_and_activation_to_the_segment(cx: &mut TestAppContext) 
 fn standalone_recorder_respects_disabled_buttons_and_outside_presses(cx: &mut TestAppContext) {
     let events = Log::default();
     let log = events.clone();
-    let (_, cx) = open(cx, (false, log), |(active, log), _, cx| {
+    let (_, ref mut cx) = open(cx, (false, log), |(active, log), _, cx| {
         let owner = cx.weak_entity();
         let log = log.clone();
         div()

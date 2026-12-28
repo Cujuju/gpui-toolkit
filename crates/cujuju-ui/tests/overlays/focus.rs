@@ -8,7 +8,7 @@ use std::cell::Cell;
 
 #[gpui::test]
 fn keys_do_not_press_a_button_that_a_newer_popover_covers(cx: &mut TestAppContext) {
-    let ((stage, state), _, cx) = host(
+    let ((stage, state), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let state = cx.new(|cx| PopoverState::new(window, cx));
@@ -24,7 +24,7 @@ fn keys_do_not_press_a_button_that_a_newer_popover_covers(cx: &mut TestAppContex
         },
     );
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let open = |open: bool, cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             state.update(cx, |state, cx| match open {
@@ -32,7 +32,7 @@ fn keys_do_not_press_a_button_that_a_newer_popover_covers(cx: &mut TestAppContex
                 false => state.close(window, cx),
             })
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     // On Cancel, then on Confirm.
     open(true, cx);
@@ -53,7 +53,7 @@ fn keys_do_not_press_a_button_that_a_newer_popover_covers(cx: &mut TestAppContex
 /// The dialog was opened from a field in the ninth popover, which it then hides.
 #[gpui::test]
 fn focus_skips_a_popover_that_closed_beneath_a_dialog(cx: &mut TestAppContext) {
-    let ((stage, page, field), _, cx) = host(
+    let ((stage, page, field), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let stage = Stage::new(&[9], window, cx);
@@ -79,10 +79,10 @@ fn focus_skips_a_popover_that_closed_beneath_a_dialog(cx: &mut TestAppContext) {
         stage.open_all(stacks(1, 9), cx);
         cx.move_focus(&field);
         stage.ask(cx);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let state = &stage.chains[0][closed];
         cx.update(|window, cx| state.update(cx, |state, cx| state.close(window, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.press("escape");
         assert!(!stage.asks(cx) && cx.has_focus(&page), "{closed}");
     }
@@ -90,7 +90,7 @@ fn focus_skips_a_popover_that_closed_beneath_a_dialog(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn focus_returns_from_a_dialog_that_closed_before_it_was_drawn(cx: &mut TestAppContext) {
-    let ((first, second, page), _, cx) = host(
+    let ((first, second, page), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let first = Stage::new(&[], window, cx);
@@ -110,7 +110,7 @@ fn focus_returns_from_a_dialog_that_closed_before_it_was_drawn(cx: &mut TestAppC
                 true => window.focus(&page, cx),
                 false => window.blur(cx),
             });
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             cx.update(|window, cx| {
                 for stage in [&first, &second].into_iter().take(1 + usize::from(both)) {
                     let options = AlertDialogOptions::new("Delete layout?");
@@ -121,7 +121,7 @@ fn focus_returns_from_a_dialog_that_closed_before_it_was_drawn(cx: &mut TestAppC
                     .dialog
                     .update(cx, |dialog, cx| dialog.close(window, cx));
             });
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             if both {
                 assert!(second.asks(cx));
                 cx.press("escape");
@@ -134,12 +134,12 @@ fn focus_returns_from_a_dialog_that_closed_before_it_was_drawn(cx: &mut TestAppC
 
 #[gpui::test]
 fn confirm_needs_a_line_of_text_in_view(cx: &mut TestAppContext) {
-    let (stage, cx) = crate::rounds::stage(stacks(0, 0), cx);
+    let (stage, ref mut cx) = crate::rounds::stage(stacks(0, 0), cx);
     let mut confirmed = Vec::new();
     for height in (80..=200).step_by(5) {
         cx.simulate_resize(size(px(320.), px(height as f32)));
         stage.ask(cx);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let (padding, title_line) = (20., 26.);
         let room = cx.bounds("alert-dialog-confirm").top() - cx.bounds("alert-dialog").top();
         cx.press("tab enter");
@@ -165,7 +165,7 @@ fn focus_skips_a_popover_that_stays_hidden(cx: &mut TestAppContext) {
         let mut cx = cx.new_app();
         let hidden = Rc::new([Cell::new(false), Cell::new(false)]);
         let hide = hidden.clone();
-        let ((stage, page, field), _, cx) = host(
+        let ((stage, page, field), _, ref mut cx) = host(
             &mut cx,
             |window, cx| {
                 let stage = Stage::new(&[1, 1], window, cx);
@@ -197,14 +197,14 @@ fn focus_skips_a_popover_that_stays_hidden(cx: &mut TestAppContext) {
         stage.open_all(stacks(2, 1), cx);
         cx.move_focus(&field);
         stage.ask(cx);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         hidden.iter().for_each(|part| part.set(true));
         cx.redraw();
         assert!(!is_shown(0, cx) && !is_shown(1, cx));
         if closes {
             let first = stage.chains[0][0].clone();
             cx.update(|window, cx| first.update(cx, |state, cx| state.close(window, cx)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
         }
         hidden[1].set(false);
         cx.redraw();
@@ -234,7 +234,7 @@ fn focus_returns_through_popovers_hidden_in_any_order(cx: &mut TestAppContext) {
             let mut cx = cx.new_app();
             let hidden = Rc::new([(); 3].map(|_| Cell::new(false)));
             let hide = hidden.clone();
-            let ((stage, page, fields), _, cx) = host(
+            let ((stage, page, fields), _, ref mut cx) = host(
                 &mut cx,
                 |window, cx| {
                     let fields = [(); 3].map(|_| cx.focus_handle());
@@ -260,11 +260,11 @@ fn focus_returns_through_popovers_hidden_in_any_order(cx: &mut TestAppContext) {
             cx.move_focus(&page);
             for (chain, field) in stage.chains.iter().zip(&fields) {
                 cx.update(|window, cx| chain[0].update(cx, |state, cx| state.open(window, cx)));
-                cx.run_until_parked();
+                cx.run_until_parked_with_frame();
                 cx.move_focus(field);
             }
             stage.ask(cx);
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             for i in hiding {
                 hidden[i].set(true);
                 cx.redraw();
@@ -288,7 +288,7 @@ fn a_new_field_keeps_focus_when_a_popover_is_hidden_with_it(cx: &mut TestAppCont
         let mut cx = cx.new_app();
         let step = Rc::new(Cell::new(0));
         let at_step = step.clone();
-        let ((state, trigger, inside, field), page, cx) = host(
+        let ((state, trigger, inside, field), page, ref mut cx) = host(
             &mut cx,
             |window, cx| {
                 let state = cx.new(|cx| PopoverState::new(window, cx));
@@ -325,17 +325,17 @@ fn a_new_field_keeps_focus_when_a_popover_is_hidden_with_it(cx: &mut TestAppCont
         );
         cx.move_focus(&trigger);
         cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.move_focus(&inside);
         cx.update(|window, cx| {
             step.set(1);
             page.update(cx, |_, cx| cx.notify());
             window.focus(&field, cx);
         });
-        cx.run_until_parked();
+        cx.settle();
         for _ in 0..3 {
-            cx.update(|window, cx| window.simulate_next_frame(cx));
-            cx.run_until_parked();
+            cx.update(|window, cx| window.run_next_frame_callbacks(cx));
+            cx.run_until_parked_with_frame();
         }
         assert!(
             cx.has_focus(if drawn { &field } else { &trigger }),
@@ -348,7 +348,7 @@ fn a_new_field_keeps_focus_when_a_popover_is_hidden_with_it(cx: &mut TestAppCont
 fn tab_skips_directly_focusable_editors(cx: &mut TestAppContext) {
     use cujuju_ui::input::TextInput;
     use gpui::Focusable;
-    let ((before, editor, after), _, cx) = host(
+    let ((before, editor, after), _, ref mut cx) = host(
         cx,
         |_, cx| {
             (

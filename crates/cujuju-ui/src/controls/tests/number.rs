@@ -14,7 +14,7 @@ struct Number {
 
 type View = Entity<Harness<Number>>;
 
-fn number(cx: &mut TestAppContext, value: f64, setup: Setup) -> (View, &mut VisualTestContext) {
+fn number(cx: &mut TestAppContext, value: f64, setup: Setup) -> (View, VisualTestContext) {
     cx.update(bind_input_keys);
     let state = Number {
         value,
@@ -80,12 +80,12 @@ fn release(cx: &mut VisualTestContext, position: Point<gpui::Pixels>) {
         click_count: 1,
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn wait(cx: &mut VisualTestContext, millis: u64) {
-    cx.executor().advance_clock(Duration::from_millis(millis));
-    cx.run_until_parked();
+    cx.advance_clock(Duration::from_millis(millis));
+    cx.run_until_parked_with_frame();
 }
 
 fn wheel(cx: &mut VisualTestContext, position: Point<gpui::Pixels>, y: f32) {
@@ -94,7 +94,7 @@ fn wheel(cx: &mut VisualTestContext, position: Point<gpui::Pixels>, y: f32) {
         delta: ScrollDelta::Pixels(point(px(0.), px(y))),
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn collapsed(picker: NumberPicker, log: &Log<String>) -> NumberPicker {
@@ -108,7 +108,7 @@ fn collapsed(picker: NumberPicker, log: &Log<String>) -> NumberPicker {
 
 #[gpui::test]
 fn keys_step_page_and_jump_within_bounds(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 5., |picker, _| picker);
+    let (view, ref mut cx) = number(cx, 5., |picker, _| picker);
     focus_next(cx);
     for key in [
         "up", "down", "pageup", "pageup", "end", "pagedown", "home", "down",
@@ -121,7 +121,7 @@ fn keys_step_page_and_jump_within_bounds(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_held_button_repeats_after_a_delay_and_swallows_its_click(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 5., |picker, _| picker);
+    let (view, ref mut cx) = number(cx, 5., |picker, _| picker);
     let at = hold(cx, "number-inc");
     wait(cx, 390);
     assert!(log(&view, cx).is_empty());
@@ -146,7 +146,7 @@ fn a_held_button_repeats_after_a_delay_and_swallows_its_click(cx: &mut TestAppCo
 
 #[gpui::test]
 fn a_repeat_stops_at_the_bound_and_when_disabled(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 18., |picker, _| picker);
+    let (view, ref mut cx) = number(cx, 18., |picker, _| picker);
     let at = hold(cx, "number-inc");
     wait(cx, 400);
     for _ in 0..5 {
@@ -162,7 +162,7 @@ fn a_repeat_stops_at_the_bound_and_when_disabled(cx: &mut TestAppContext) {
         view.state.setup = |picker, _| picker.disabled(true);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     wait(cx, 300);
     assert_eq!(log(&view, cx), ["19"]);
     release(cx, at);
@@ -173,7 +173,7 @@ fn a_repeat_stops_at_the_bound_and_when_disabled(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn acceleration_halves_the_interval(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 0., |picker, _| {
+    let (view, ref mut cx) = number(cx, 0., |picker, _| {
         picker.auto_repeat(AutoRepeat {
             delay: Duration::from_millis(1500),
             interval: Duration::from_millis(60),
@@ -191,7 +191,7 @@ fn acceleration_halves_the_interval(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn typed_text_commits_cancels_or_is_dropped(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 5., |picker, _| picker);
+    let (view, ref mut cx) = number(cx, 5., |picker, _| picker);
     // Typing replaces the selected value.
     click(cx, "number-value");
     cx.simulate_input("12");
@@ -227,7 +227,7 @@ fn typed_text_commits_cancels_or_is_dropped(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_wheel_steps_and_respects_its_modes(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 19., |picker, _| picker);
+    let (view, ref mut cx) = number(cx, 19., |picker, _| picker);
     let at = center(cx, "number-value");
     for y in [10., 10., 0., -10.] {
         wheel(cx, at, y);
@@ -242,7 +242,7 @@ fn the_wheel_steps_and_respects_its_modes(cx: &mut TestAppContext) {
         };
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     wheel(cx, at, 10.);
     assert!(log(&view, cx).is_empty());
     focus_next(cx);
@@ -252,14 +252,14 @@ fn the_wheel_steps_and_respects_its_modes(cx: &mut TestAppContext) {
         view.state.setup = |picker, _| picker.wheel(WheelMode::Disabled);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     wheel(cx, at, 10.);
     assert!(log(&view, cx).is_empty());
 }
 
 #[gpui::test]
 fn a_collapsed_picker_steps_in_place_and_commits_its_editor(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 5., collapsed);
+    let (view, ref mut cx) = number(cx, 5., collapsed);
     assert!(!shows(cx, "number-inc"));
     focus_next(cx);
     press(cx, "up");
@@ -296,7 +296,7 @@ fn a_collapsed_picker_steps_in_place_and_commits_its_editor(cx: &mut TestAppCont
 
 #[gpui::test]
 fn canceling_restores_the_first_value(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 5., collapsed);
+    let (view, ref mut cx) = number(cx, 5., collapsed);
     focus_next(cx);
     press(cx, "enter");
     press(cx, "up");
@@ -312,13 +312,13 @@ fn canceling_restores_the_first_value(cx: &mut TestAppContext) {
     press(cx, "enter");
     cx.simulate_input("17");
     cx.simulate_click(point(px(700.), px(500.)), Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(log(&view, cx), ["open true", "cancel 6", "open false"]);
     view.update(cx, |view, cx| {
         view.state.setup = |picker, log| collapsed(picker, log).revert_on_cancel(false);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "number-value");
     click(cx, "number-inc");
     press(cx, "escape");
@@ -327,7 +327,7 @@ fn canceling_restores_the_first_value(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_finish_session_publishes_once(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 5., |picker, log| {
+    let (view, ref mut cx) = number(cx, 5., |picker, log| {
         collapsed(picker, log).commit_mode(CommitMode::Finish)
     });
     focus_next(cx);
@@ -346,7 +346,7 @@ fn a_finish_session_publishes_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_owner_can_open_and_close_the_editor(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 5., |picker, log| {
+    let (view, ref mut cx) = number(cx, 5., |picker, log| {
         collapsed(picker, log).commit_mode(CommitMode::Finish)
     });
     let set_open = |open, cx: &mut VisualTestContext| {
@@ -354,7 +354,7 @@ fn the_owner_can_open_and_close_the_editor(cx: &mut TestAppContext) {
             view.state.open = Some(open);
             cx.notify();
         });
-        cx.run_until_parked();
+        settle(cx);
     };
     set_open(true, cx);
     assert!(shows(cx, "number-inc"));
@@ -367,7 +367,7 @@ fn the_owner_can_open_and_close_the_editor(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn segments_act_through_the_session(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 5., |picker, log| {
+    let (view, ref mut cx) = number(cx, 5., |picker, log| {
         let double = NumberSegment::new("double", "×2", "Double", |api, window, cx| {
             api.set_value(api.value * 2., window, cx);
         })
@@ -405,7 +405,7 @@ fn segments_act_through_the_session(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_custom_ladder_replaces_steps_and_bounds(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 1., |picker, _| {
+    let (view, ref mut cx) = number(cx, 1., |picker, _| {
         picker.resolve_move(|value, direction| match direction {
             StepDirection::Up => Some(value * 3.),
             StepDirection::Down => None,
@@ -421,7 +421,7 @@ fn a_custom_ladder_replaces_steps_and_bounds(cx: &mut TestAppContext) {
 #[gpui::test]
 fn right_to_left_mirrors_the_row_and_keeps_vertical_keys(cx: &mut TestAppContext) {
     cx.update(rtl);
-    let (view, cx) = number(cx, 5., |picker, _| picker);
+    let (view, ref mut cx) = number(cx, 5., |picker, _| picker);
     let value = center(cx, "number-value").x;
     assert!(center(cx, "number-inc").x < value);
     assert!(center(cx, "number-dec").x < center(cx, "number-inc").x);
@@ -432,7 +432,7 @@ fn right_to_left_mirrors_the_row_and_keeps_vertical_keys(cx: &mut TestAppContext
 
 #[gpui::test]
 fn the_value_is_a_named_spinbutton_that_assistive_tools_can_step(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 5., |picker, _| picker.suffix("lots"));
+    let (view, ref mut cx) = number(cx, 5., |picker, _| picker.suffix("lots"));
     let tree = a11y_tree(cx);
     for part in ["SpinButton", "Quantity", "Increase", "Decrease"] {
         assert!(tree.contains(part), "{part} in {tree}");
@@ -452,7 +452,7 @@ fn the_value_is_a_named_spinbutton_that_assistive_tools_can_step(cx: &mut TestAp
 fn confirming_takes_text_typed_just_before(cx: &mut TestAppContext) {
     use gpui::{PlatformInput, TouchPhase};
     let finish: Setup = |picker, log| collapsed(picker, log).commit_mode(CommitMode::Finish);
-    let (view, cx) = number(cx, 5., finish);
+    let (view, ref mut cx) = number(cx, 5., finish);
     // Both halves of a quick press can arrive before the field reports that it lost focus.
     let quick = |cx: &mut VisualTestContext, position| {
         cx.update(|window, cx| {
@@ -471,7 +471,7 @@ fn confirming_takes_text_typed_just_before(cx: &mut TestAppContext) {
             window.dispatch_event(PlatformInput::MouseDown(down), cx);
             window.dispatch_event(PlatformInput::MouseUp(up), cx);
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     click(cx, "number-value");
     cx.simulate_input("13");
@@ -503,7 +503,7 @@ fn confirming_takes_text_typed_just_before(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_touch_steps_once_or_repeats_while_held(cx: &mut TestAppContext) {
     use gpui::TouchPhase::{Ended, Moved, Started};
-    let (view, cx) = number(cx, 5., |picker, _| picker);
+    let (view, ref mut cx) = number(cx, 5., |picker, _| picker);
     let at = center(cx, "number-inc");
     touch(cx, Started, at);
     touch(cx, Ended, at);
@@ -523,13 +523,13 @@ fn a_touch_steps_once_or_repeats_while_held(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_repeat_ends_with_its_button(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 5., |picker, _| picker);
+    let (view, ref mut cx) = number(cx, 5., |picker, _| picker);
     let set = |cx: &mut VisualTestContext, setup: Setup| {
         view.update(cx, |view, cx| {
             view.state.setup = setup;
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     // Enabling the picker again does not revive it.
     let at = hold(cx, "number-inc");
@@ -565,7 +565,7 @@ fn a_repeat_ends_with_its_button(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_disabled_pop_out_cannot_be_confirmed(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 5., |picker, log| {
+    let (view, ref mut cx) = number(cx, 5., |picker, log| {
         collapsed(picker, log).commit_mode(CommitMode::Finish)
     });
     click(cx, "number-value");
@@ -577,19 +577,19 @@ fn a_disabled_pop_out_cannot_be_confirmed(cx: &mut TestAppContext) {
         };
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "number-anchor");
     assert_eq!(log(&view, cx), ["open true"]);
 }
 
 #[gpui::test]
 fn an_owner_that_keeps_the_pop_out_open_hears_the_next_confirm(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 5., collapsed);
+    let (view, ref mut cx) = number(cx, 5., collapsed);
     view.update(cx, |view, cx| {
         view.state.open = Some(true);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.simulate_input("8");
     press(cx, "enter");
     assert_eq!(log(&view, cx), ["8", "open false", "commit 8"]);
@@ -617,7 +617,7 @@ fn a_removed_picker_is_silent(cx: &mut TestAppContext) {
         alive: Rc::new(()),
         log: Log::default(),
     };
-    let (view, cx) = open(cx, state, |state, _, _| {
+    let (view, ref mut cx) = open(cx, state, |state, _, _| {
         let (log, alive) = (state.log.clone(), state.alive.clone());
         let picker = number_picker("qty", "Quantity", 5., NumberSpec::default(), {
             move |value, _, _| {
@@ -636,16 +636,16 @@ fn a_removed_picker_is_silent(cx: &mut TestAppContext) {
     });
     click(cx, "number-value");
     let at = hold(cx, "number-inc");
-    wait(cx, 400);
+    cx.advance_clock(Duration::from_millis(400));
     assert_eq!(log.take(), ["open true", "6"]);
     view.update(cx, |view, cx| {
         view.state.shown = false;
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     // GPUI keeps the elements of the previous frame until one more is drawn.
     view.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     for _ in 0..3 {
         wait(cx, 60);
     }
@@ -658,7 +658,7 @@ fn a_removed_picker_is_silent(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_held_touch_starts_from_the_typed_text(cx: &mut TestAppContext) {
     use gpui::TouchPhase::{Ended, Started};
-    let (view, cx) = number(cx, 5., |picker, log| {
+    let (view, ref mut cx) = number(cx, 5., |picker, log| {
         collapsed(picker, log).commit_mode(CommitMode::Finish)
     });
     click(cx, "number-value");
@@ -676,12 +676,12 @@ fn a_held_touch_starts_from_the_typed_text(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_owner_that_keeps_the_pop_out_open_hears_every_dismissal(cx: &mut TestAppContext) {
-    let (view, cx) = number(cx, 5., collapsed);
+    let (view, ref mut cx) = number(cx, 5., collapsed);
     view.update(cx, |view, cx| {
         view.state.open = Some(true);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     for _ in 0..2 {
         press(cx, "escape");
         assert_eq!(log(&view, cx), ["cancel 5", "open false"]);
@@ -691,7 +691,7 @@ fn an_owner_that_keeps_the_pop_out_open_hears_every_dismissal(cx: &mut TestAppCo
 #[gpui::test]
 fn the_mouse_does_not_end_a_touch_repeat(cx: &mut TestAppContext) {
     use gpui::TouchPhase::{Ended, Started};
-    let (view, cx) = number(cx, 5., |picker, _| picker);
+    let (view, ref mut cx) = number(cx, 5., |picker, _| picker);
     let at = center(cx, "number-inc");
     touch(cx, Started, at);
     cx.simulate_mouse_move(at, None, Modifiers::none());
@@ -704,7 +704,7 @@ fn the_mouse_does_not_end_a_touch_repeat(cx: &mut TestAppContext) {
 #[gpui::test]
 fn only_its_own_release_ends_a_repeat(cx: &mut TestAppContext) {
     use gpui::TouchPhase::{Ended, Started};
-    let (view, cx) = number(cx, 5., |picker, _| picker);
+    let (view, ref mut cx) = number(cx, 5., |picker, _| picker);
     let at = hold(cx, "number-inc");
     let elsewhere = at + point(px(200.), px(0.));
     wait(cx, 400);
@@ -724,7 +724,7 @@ fn only_its_own_release_ends_a_repeat(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_touch_that_reaches_the_bound_is_over(cx: &mut TestAppContext) {
     use gpui::TouchPhase::{Ended, Started};
-    let (view, cx) = number(cx, 19., |picker, _| picker);
+    let (view, ref mut cx) = number(cx, 19., |picker, _| picker);
     focus_next(cx);
     let at = center(cx, "number-inc");
     touch(cx, Started, at);
@@ -753,7 +753,7 @@ fn a_repeat_ends_when_the_window_loses_the_pointer(cx: &mut TestAppContext) {
         },
     ];
     for lose in causes {
-        let (view, cx) = number(cx, 5., |picker, _| picker);
+        let (view, ref mut cx) = number(cx, 5., |picker, _| picker);
         let at = hold(cx, "number-inc");
         wait(cx, 400);
         assert_eq!(log(&view, cx), ["6"]);
@@ -776,7 +776,7 @@ fn sectioned(
     cx: &mut TestAppContext,
     asks: bool,
     collapsible: bool,
-) -> (Entity<Harness<Sectioned>>, &mut VisualTestContext) {
+) -> (Entity<Harness<Sectioned>>, VisualTestContext) {
     use crate::alert_dialog::{AlertDialog, AlertDialogOptions};
     let state = Sectioned {
         open: None,
@@ -821,7 +821,7 @@ fn sectioned(
 #[gpui::test]
 fn a_repeat_ends_out_of_sight_and_beneath_a_dialog(cx: &mut TestAppContext) {
     for asks in [false, true] {
-        let (view, cx) = sectioned(cx, asks, false);
+        let (view, ref mut cx) = sectioned(cx, asks, false);
         let log = view.read_with(cx, |view, _| view.state.log.clone());
         hold(cx, "number-inc");
         wait(cx, 400);
@@ -831,7 +831,7 @@ fn a_repeat_ends_out_of_sight_and_beneath_a_dialog(cx: &mut TestAppContext) {
                 view.state.open = Some(false);
                 cx.notify();
             });
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
         }
         assert_eq!(cx.debug_bounds("alert-dialog").is_some(), asks);
         wait(cx, 500);
@@ -841,13 +841,13 @@ fn a_repeat_ends_out_of_sight_and_beneath_a_dialog(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_open_picker_closes_with_its_section(cx: &mut TestAppContext) {
-    let (view, cx) = sectioned(cx, false, true);
+    let (view, ref mut cx) = sectioned(cx, false, true);
     let set = |open, cx: &mut VisualTestContext| {
         view.update(cx, |view, cx| {
             view.state.open = Some(open);
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     set(true, cx);
     click(cx, "number-value");
@@ -861,7 +861,7 @@ fn an_open_picker_closes_with_its_section(cx: &mut TestAppContext) {
 fn a_repeat_ends_once_its_button_is_leaving_the_view(cx: &mut TestAppContext) {
     for way in Away::ALL {
         let state = (way, false, Log::<String>::default());
-        let (view, cx) = open(cx, state, |(way, away, log), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(way, away, log), window, cx| {
             let log = log.clone();
             let picker = number_picker(
                 "n",
@@ -880,7 +880,7 @@ fn a_repeat_ends_once_its_button_is_leaving_the_view(cx: &mut TestAppContext) {
             view.state.1 = true;
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         wait(cx, 500);
         assert!(log.take().is_empty(), "{way:?}");
     }
@@ -889,7 +889,7 @@ fn a_repeat_ends_once_its_button_is_leaving_the_view(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_repeat_ends_once_its_own_button_is_out_of_view(cx: &mut TestAppContext) {
     let state = (px(400.), Log::<String>::default());
-    let (view, cx) = open(cx, state, |(width, log), _, _| {
+    let (view, ref mut cx) = open(cx, state, |(width, log), _, _| {
         let log = log.clone();
         let picker = number_picker(
             "n",
@@ -914,7 +914,7 @@ fn a_repeat_ends_once_its_own_button_is_out_of_view(cx: &mut TestAppContext) {
         view.state.0 = before_button;
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     wait(cx, 500);
     assert!(log.take().is_empty());
 }
@@ -924,7 +924,7 @@ fn a_repeat_ends_once_its_own_button_is_out_of_view(cx: &mut TestAppContext) {
 fn a_pop_out_closes_once_its_value_is_out_of_view(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     let state = (false, Log::<String>::default());
-    let (view, cx) = open(cx, state, |(away, log), _, _| {
+    let (view, ref mut cx) = open(cx, state, |(away, log), _, _| {
         let changes = log.clone();
         let picker = number_picker(
             "n",
@@ -948,14 +948,14 @@ fn a_pop_out_closes_once_its_value_is_out_of_view(cx: &mut TestAppContext) {
     let log = view.read_with(cx, |view, _| view.state.1.clone());
     click(cx, "number-value");
     cx.simulate_input("12");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(log.take(), ["open true"]);
     for away in [true, false] {
         view.update(cx, |view, cx| {
             view.state.0 = away;
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let expected = if away {
             vec!["cancel 5", "open false"]
         } else {

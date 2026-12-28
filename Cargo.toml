@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/cujuju-capture", "crates/cujuju-core", "crates/cujuju-patterns", "crates/cujuju-workspace", "crates/cujuju-ui", "crates/cujuju-updates", "playground"]
+members = ["crates/cujuju-capture", "crates/cujuju-core", "crates/cujuju-patterns", "crates/cujuju-workspace", "crates/cujuju-three", "crates/cujuju-ui", "crates/cujuju-updates", "playground"]
 
 [workspace.package]
 edition = "2024"
@@ -28,9 +28,9 @@ tempfile = "3"
 unicode-segmentation = "1"
 windows = "0.62"
 
-# GPUI #757 stops continuous Win32 redraws while a visible window is idle. Hosts need the same patch.
+# Hosts must repeat these patches for shared textures and idle Win32 windows.
 [patch.crates-io]
-gpui = { git = "https://github.com/zed-industries/gpui", rev = "b2d677057d67ae3c649e94a4115e660d85068bf9" }
-gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "b2d677057d67ae3c649e94a4115e660d85068bf9" }
-gpui_platform_apple = { git = "https://github.com/zed-industries/gpui", rev = "b2d677057d67ae3c649e94a4115e660d85068bf9" }
-gpui_renderer_d3d11 = { git = "https://github.com/zed-industries/gpui", rev = "b2d677057d67ae3c649e94a4115e660d85068bf9" }
+gpui = { git = "https://github.com/Cujuju/gpui", rev = "6217a81d130f4790b16876a5b3c32eed311f82b4" }
+gpui_platform = { git = "https://github.com/Cujuju/gpui", rev = "6217a81d130f4790b16876a5b3c32eed311f82b4" }
+gpui_platform_apple = { git = "https://github.com/Cujuju/gpui", rev = "6217a81d130f4790b16876a5b3c32eed311f82b4" }
+gpui_renderer_d3d11 = { git = "https://github.com/Cujuju/gpui", rev = "6217a81d130f4790b16876a5b3c32eed311f82b4" }

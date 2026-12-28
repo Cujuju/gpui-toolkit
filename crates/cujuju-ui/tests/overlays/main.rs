@@ -52,22 +52,23 @@ fn host<T: Clone + 'static, E: IntoElement>(
     cx: &mut TestAppContext,
     build: impl FnOnce(&mut Window, &mut App) -> T,
     content: impl Fn(&T, &mut Window, &mut App) -> E + 'static,
-) -> (T, Entity<Host>, &mut VisualTestContext) {
+) -> (T, Entity<Host>, VisualTestContext) {
     let state = Rc::new(RefCell::new(None));
     let built = state.clone();
-    let (view, cx) = cx.add_window_view(move |window, cx| {
+    let (view, mut visual) = cx.add_window_view(move |window, cx| {
         let value = build(window, cx);
         *built.borrow_mut() = Some(value.clone());
         Host {
             content: Box::new(move |window, cx| content(&value, window, cx).into_any_element()),
         }
     });
+    let cx = &mut visual;
     // Focus events fire only in the active window.
     cx.update(|window, _| window.activate_window());
     cx.simulate_resize(size(px(WINDOW.0), px(WINDOW.1)));
-    cx.run_until_parked();
+    cx.settle();
     let value = state.borrow().clone().unwrap();
-    (value, view, cx)
+    (value, view, visual)
 }
 
 fn at(left: f32, top: f32) -> Point<Pixels> {
@@ -104,6 +105,7 @@ fn taken(log: &Log) -> Vec<String> {
 }
 
 trait Drive {
+    fn settle(&mut self);
     fn bounds(&mut self, selector: &'static str) -> Bounds<Pixels>;
     fn shows(&mut self, selector: &'static str) -> bool;
     fn click_at(&mut self, left: f32, top: f32);
@@ -122,6 +124,11 @@ trait Drive {
 }
 
 impl Drive for VisualTestContext {
+    fn settle(&mut self) {
+        // Paint the input change and the overlay it scheduled.
+        self.run_until_parked_with_frame();
+        self.run_until_parked_with_frame();
+    }
     fn bounds(&mut self, selector: &'static str) -> Bounds<Pixels> {
         self.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is not drawn"))
@@ -133,7 +140,7 @@ impl Drive for VisualTestContext {
 
     fn click_at(&mut self, left: f32, top: f32) {
         self.simulate_click(at(left, top), Modifiers::default());
-        self.run_until_parked();
+        self.settle();
     }
 
     fn click_on(&mut self, selector: &'static str) {
@@ -143,7 +150,7 @@ impl Drive for VisualTestContext {
 
     fn move_to(&mut self, left: f32, top: f32) {
         self.simulate_mouse_move(at(left, top), None, Modifiers::default());
-        self.run_until_parked();
+        self.settle();
     }
 
     fn hover(&mut self, selector: &'static str) {
@@ -158,7 +165,7 @@ impl Drive for VisualTestContext {
             delta: ScrollDelta::Pixels(at(0., pixels)),
             ..Default::default()
         });
-        self.run_until_parked();
+        self.settle();
     }
 
     fn press(&mut self, keys: &'static str) {
@@ -170,24 +177,23 @@ impl Drive for VisualTestContext {
                 prefer_character_input: false,
             });
             self.simulate_event(KeyUpEvent { keystroke });
-            self.run_until_parked();
+            self.settle();
         }
     }
 
     fn wait(&mut self, milliseconds: u64) {
-        self.executor()
-            .advance_clock(Duration::from_millis(milliseconds));
-        self.run_until_parked();
+        self.advance_clock(Duration::from_millis(milliseconds));
+        self.settle();
     }
 
     fn redraw(&mut self) {
         self.update(|window, _| window.refresh());
-        self.run_until_parked();
+        self.settle();
     }
 
     fn move_focus(&mut self, handle: &FocusHandle) {
         self.update(|window, cx| window.focus(handle, cx));
-        self.run_until_parked();
+        self.settle();
     }
 
     fn has_focus(&mut self, handle: &FocusHandle) -> bool {

@@ -12,9 +12,9 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
 
 /// Lets the running operation finish and the page notice.
 fn settle(cx: &mut VisualTestContext) {
-    cx.run_until_parked();
-    cx.executor().advance_clock(REFRESH);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
+    cx.advance_clock(REFRESH);
+    cx.run_until_parked_with_frame();
 }
 
 fn status(page: &Entity<Updates>, cx: &mut VisualTestContext) -> UpdateStatus {
@@ -39,7 +39,7 @@ fn quit(page: &Entity<Updates>, cx: &mut VisualTestContext) {
 
 #[gpui::test]
 fn a_damaged_download_recovers_and_installs_as_a_dry_run(cx: &mut TestAppContext) {
-    let (page, cx) = cx.add_window_view(Updates::new);
+    let (page, ref mut cx) = cx.add_window_view(Updates::new);
     click("check", cx);
     let available = UpdateStatus::Available {
         version: feed::STABLE.into(),
@@ -85,7 +85,7 @@ fn a_damaged_download_recovers_and_installs_as_a_dry_run(cx: &mut TestAppContext
 
 #[gpui::test]
 fn channels_choose_the_release_and_downloads_can_be_automatic(cx: &mut TestAppContext) {
-    let (page, cx) = cx.add_window_view(Updates::new);
+    let (page, ref mut cx) = cx.add_window_view(Updates::new);
     click("automatic", cx);
     click("channel-nightly", cx);
     assert_eq!(status(&page, cx), ready(feed::NIGHTLY, true));
@@ -97,7 +97,7 @@ fn channels_choose_the_release_and_downloads_can_be_automatic(cx: &mut TestAppCo
 
 #[gpui::test]
 fn a_channel_change_too_late_for_the_running_check_checks_again(cx: &mut TestAppContext) {
-    let (page, cx) = cx.add_window_view(Updates::new);
+    let (page, ref mut cx) = cx.add_window_view(Updates::new);
     let available = |version: &str, nightly| UpdateStatus::Available {
         version: version.into(),
         nightly,

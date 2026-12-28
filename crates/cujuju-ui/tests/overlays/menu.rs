@@ -9,15 +9,16 @@ use cujuju_ui::{
 
 type Menu = Entity<ContextMenu>;
 
-fn page(cx: &mut TestAppContext) -> (Menu, FocusHandle, &mut VisualTestContext) {
+fn page(cx: &mut TestAppContext) -> (Menu, FocusHandle, VisualTestContext) {
     cx.update(bind_input_keys);
-    let ((menu, page), _, cx) = host(
+    let ((menu, page), _, mut visual) = host(
         cx,
         |window, cx| (cx.new(|cx| ContextMenu::new(window, cx)), cx.focus_handle()),
         |(menu, page), _, _| div().size_full().track_focus(page).child(menu.clone()),
     );
+    let cx = &mut visual;
     cx.move_focus(&page);
-    (menu, page, cx)
+    (menu, page, visual)
 }
 
 fn open_at(
@@ -30,7 +31,7 @@ fn open_at(
     cx.update(|window, cx| {
         menu.update(cx, |menu, cx| menu.open(at(left, top), options, window, cx))
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn is_open(menu: &Menu, cx: &mut VisualTestContext) -> bool {
@@ -73,14 +74,14 @@ fn edit(log: &Log) -> ContextMenuOptions {
 #[gpui::test]
 fn opens_at_the_pointer_and_stays_inside_the_window(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     open_at(&menu, 100., 120., edit(&log), cx);
     assert_eq!(cx.bounds("menu-level-0").origin, at(100., 120.));
     open_at(&menu, 795., 595., edit(&log), cx);
     let (_, _, right, bottom) = corners(cx.bounds("menu-level-0"));
     assert_eq!((right, bottom), (796., 596.));
     cx.update(|window, cx| menu.update(cx, |menu, cx| menu.move_to(at(50., 60.), window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.bounds("menu-level-0").origin, at(50., 60.));
 }
 
@@ -93,7 +94,7 @@ fn reserved_edges_are_kept_clear(cx: &mut TestAppContext) {
             ..Default::default()
         }))
     });
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     open_at(&menu, 100., 5., edit(&Log::default()), cx);
     assert_eq!(cx.bounds("menu-level-0").top(), px(44.));
 }
@@ -101,7 +102,7 @@ fn reserved_edges_are_kept_clear(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_click_acts_closes_and_returns_focus(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, page, cx) = page(cx);
+    let (menu, page, ref mut cx) = page(cx);
     open_at(&menu, 100., 100., edit(&log), cx);
     assert!(!cx.has_focus(&page));
     cx.click_on("menu-Cut");
@@ -119,7 +120,7 @@ fn a_click_acts_closes_and_returns_focus(cx: &mut TestAppContext) {
 #[gpui::test]
 fn item_states_follow_the_host(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let on = Rc::new(RefCell::new(false));
     let (read, write) = (on.clone(), on.clone());
     let icons = Rc::new(RefCell::new(0));
@@ -164,7 +165,7 @@ fn item_states_follow_the_host(cx: &mut TestAppContext) {
 #[gpui::test]
 fn button_rows_and_sliders_work_by_pointer_and_keyboard(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let size = Rc::new(RefCell::new(50.));
     let (read, write) = (size.clone(), size.clone());
     let (left, right) = (log.clone(), log.clone());
@@ -207,7 +208,7 @@ fn button_rows_and_sliders_work_by_pointer_and_keyboard(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn dragging_a_slider_past_its_menu_keeps_the_menu(cx: &mut TestAppContext) {
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let size = Rc::new(RefCell::new(50.));
     let (read, write) = (size.clone(), size.clone());
     let slider = MenuSlider::new(
@@ -231,7 +232,7 @@ fn dragging_a_slider_past_its_menu_keeps_the_menu(cx: &mut TestAppContext) {
     assert_eq!(*size.borrow(), 100.);
     cx.simulate_mouse_up(at(700., 500.), left, Modifiers::default());
     cx.simulate_mouse_move(start, None, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(*size.borrow(), 100.);
     assert!(is_open(&menu, cx));
 }
@@ -239,7 +240,7 @@ fn dragging_a_slider_past_its_menu_keeps_the_menu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn arrow_keys_move_open_and_leave(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let open = |cx: &mut VisualTestContext| open_at(&menu, 100., 100., edit(&log), cx);
     let chosen = |cx: &mut VisualTestContext, keys: &'static str| {
         cx.press(keys);
@@ -275,7 +276,7 @@ fn arrow_keys_move_open_and_leave(cx: &mut TestAppContext) {
 #[gpui::test]
 fn escape_and_outside_presses_close_every_level(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, page, cx) = page(cx);
+    let (menu, page, ref mut cx) = page(cx);
     open_at(&menu, 100., 100., edit(&log), cx);
     cx.press("down down right up right");
     assert!(cx.shows("menu-level-2"));
@@ -291,7 +292,7 @@ fn escape_and_outside_presses_close_every_level(cx: &mut TestAppContext) {
 #[gpui::test]
 fn hover_opens_submenus_and_switches_between_them(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     open_at(&menu, 100., 100., edit(&log), cx);
     cx.hover("menu-Recent");
     let (parent, child) = (cx.bounds("menu-level-0"), cx.bounds("menu-level-1"));
@@ -309,7 +310,7 @@ fn hover_opens_submenus_and_switches_between_them(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_diagonal_trip_to_the_submenu_ignores_rows_on_the_way(cx: &mut TestAppContext) {
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     open_at(&menu, 100., 100., edit(&Log::default()), cx);
     let row = cx.bounds("menu-Recent");
     let edge = f32::from(row.right());
@@ -333,7 +334,7 @@ fn a_diagonal_trip_to_the_submenu_ignores_rows_on_the_way(cx: &mut TestAppContex
 #[gpui::test]
 fn a_submenu_flips_left_and_closes_when_its_row_scrolls(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let mut entries: Vec<MenuEntry> =
         vec![Submenu::new("Recent", [item(&log, "One").into()]).into()];
     entries.extend((0..60).map(|_| item(&log, "Row").into()));
@@ -352,7 +353,7 @@ fn a_submenu_flips_left_and_closes_when_its_row_scrolls(cx: &mut TestAppContext)
 #[gpui::test]
 fn keyboard_movement_scrolls_a_tall_menu(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let mut entries: Vec<MenuEntry> = (0..60).map(|_| item(&log, "Row").into()).collect();
     entries.push(item(&log, "Bottom").into());
     open_at(&menu, 100., 100., ContextMenuOptions::new(entries), cx);
@@ -365,7 +366,7 @@ fn keyboard_movement_scrolls_a_tall_menu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_searchable_submenu_filters_and_moves_into_results(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let mut rows: Vec<MenuEntry> = vec![
         item(&log, "Apple").into(),
         MenuEntry::Divider,
@@ -388,7 +389,7 @@ fn a_searchable_submenu_filters_and_moves_into_results(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_custom_row_opens_its_submenu_without_a_row_click(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let rows = log.clone();
     let custom = MenuEntry::custom_with_submenu(
         Submenu::new("Colors", [item(&log, "Red").keep_open().into()]),
@@ -423,7 +424,7 @@ fn a_custom_row_opens_its_submenu_without_a_row_click(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_header_and_host_surface_apply_to_the_root(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let options = edit(&log).solid().min_width(px(240.)).header(|_, _| {
         div()
             .debug_selector(|| "header".into())
@@ -437,7 +438,7 @@ fn a_header_and_host_surface_apply_to_the_root(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dialog_opened_from_an_item_takes_and_returns_focus(cx: &mut TestAppContext) {
-    let ((menu, dialog, page), _, cx) = host(
+    let ((menu, dialog, page), _, ref mut cx) = host(
         cx,
         |window, cx| {
             (
@@ -477,7 +478,7 @@ fn a_dialog_opened_from_an_item_takes_and_returns_focus(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn rows_are_named_for_screen_readers(cx: &mut TestAppContext) {
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     open_at(&menu, 100., 100., edit(&Log::default()), cx);
     cx.hover("menu-Recent");
     let tree = cx.accessible();
@@ -501,7 +502,7 @@ fn searchable(log: &Log) -> ContextMenuOptions {
 #[gpui::test]
 fn a_submenu_that_opens_after_a_rest_takes_typing(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     open_at(&menu, 100., 100., searchable(&log), cx);
     let row = cx.bounds("menu-Recent");
     let (edge, bottom) = (f32::from(row.right()), f32::from(row.bottom()));
@@ -522,7 +523,7 @@ fn a_submenu_that_opens_after_a_rest_takes_typing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn keys_work_in_the_parent_after_a_focused_submenu_closes(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, page, cx) = page(cx);
+    let (menu, page, ref mut cx) = page(cx);
     open_at(&menu, 100., 100., searchable(&log), cx);
     cx.hover("menu-Recent");
     assert!(cx.shows("menu-level-1"));
@@ -537,7 +538,7 @@ fn keys_work_in_the_parent_after_a_focused_submenu_closes(cx: &mut TestAppContex
     open_at(&menu, 100., 100., searchable(&log), cx);
     cx.hover("menu-Recent");
     cx.update(|window, cx| menu.update(cx, |menu, cx| menu.move_to(at(300., 300.), window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!cx.shows("menu-level-1"));
     cx.press("up enter");
     assert_eq!(taken(&log), ["Paste"]);
@@ -546,7 +547,7 @@ fn keys_work_in_the_parent_after_a_focused_submenu_closes(cx: &mut TestAppContex
 #[gpui::test]
 fn keys_work_after_scrolling_closes_a_focused_submenu(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let mut entries: Vec<MenuEntry> = vec![
         Submenu::new("Recent", [item(&log, "One").into()])
             .searchable()
@@ -565,7 +566,7 @@ fn keys_work_after_scrolling_closes_a_focused_submenu(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_search_field_is_named_after_its_submenu(cx: &mut TestAppContext) {
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     open_at(&menu, 100., 100., searchable(&Log::default()), cx);
     cx.hover("menu-Symbols");
     let tree = cx.accessible();
@@ -577,7 +578,7 @@ fn a_search_field_is_named_after_its_submenu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn submenus_hold_still_beneath_a_dialog(cx: &mut TestAppContext) {
     let log = Log::default();
-    let ((menu, dialog), _, cx) = with_dialog(cx);
+    let ((menu, dialog), _, ref mut cx) = with_dialog(cx);
     open_at(&menu, 100., 100., searchable(&log), cx);
     let row = cx.bounds("menu-Recent");
     let (edge, bottom) = (f32::from(row.right()), f32::from(row.bottom()));
@@ -595,7 +596,7 @@ fn submenus_hold_still_beneath_a_dialog(cx: &mut TestAppContext) {
 #[gpui::test]
 fn keys_work_after_the_focused_item_disappears(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let shown = Rc::new(RefCell::new(true));
     let (read, write) = (shown.clone(), shown);
     let once = MenuItem::new("Once", move |_, _| *write.borrow_mut() = false)
@@ -611,7 +612,7 @@ fn keys_work_after_the_focused_item_disappears(cx: &mut TestAppContext) {
 
 type WithDialog = (Menu, Entity<AlertDialog>);
 
-fn with_dialog(cx: &mut TestAppContext) -> (WithDialog, Entity<Host>, &mut VisualTestContext) {
+fn with_dialog(cx: &mut TestAppContext) -> (WithDialog, Entity<Host>, VisualTestContext) {
     cx.update(bind_input_keys);
     host(
         cx,
@@ -628,13 +629,13 @@ fn with_dialog(cx: &mut TestAppContext) -> (WithDialog, Entity<Host>, &mut Visua
 fn open_dialog(dialog: &Entity<AlertDialog>, cx: &mut VisualTestContext) {
     let options = AlertDialogOptions::new("Delete?");
     cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(options, window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn a_menu_opened_over_a_dialog_works_by_keyboard(cx: &mut TestAppContext) {
     let log = Log::default();
-    let ((menu, dialog), _, cx) = with_dialog(cx);
+    let ((menu, dialog), _, ref mut cx) = with_dialog(cx);
     open_dialog(&dialog, cx);
     open_at(&menu, 100., 100., edit(&log), cx);
     cx.press("down enter");
@@ -647,7 +648,7 @@ fn a_menu_opened_over_a_dialog_works_by_keyboard(cx: &mut TestAppContext) {
 #[gpui::test]
 fn filtering_out_a_row_closes_its_submenu(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let older = Submenu::new("Older", [item(&log, "Three").into()]);
     let rows = [older.into(), item(&log, "Newer").into()];
     let options = ContextMenuOptions::new([Submenu::new("Recent", rows).searchable().into()]);
@@ -666,7 +667,7 @@ fn filtering_out_a_row_closes_its_submenu(cx: &mut TestAppContext) {
 fn anchored_holds_require_a_full_press_on_the_same_row(cx: &mut TestAppContext) {
     use cujuju_ui::{context_menu::ContextMenuStyle, popover::Placement};
     let log = Log::default();
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let anchor = Bounds::new(at(300., 80.), size(px(80.), px(22.)));
     let duration = Duration::from_millis(400);
     let options = ContextMenuOptions::new([item(&log, "Clear").hold_to_confirm(duration).into()])
@@ -680,12 +681,12 @@ fn anchored_holds_require_a_full_press_on_the_same_row(cx: &mut TestAppContext) 
                 menu.open_anchored(anchor, Placement::BelowEnd, options.clone(), window, cx)
             })
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let finish = |cx: &mut VisualTestContext| {
-        cx.executor().advance_clock(duration);
-        cx.update(|window, cx| window.simulate_next_frame(cx));
-        cx.run_until_parked();
+        cx.advance_clock(duration);
+        cx.update(|window, cx| window.run_next_frame_callbacks(cx));
+        cx.run_until_parked_with_frame();
     };
     open(cx);
     let panel = cx.bounds("menu-level-0");
@@ -719,7 +720,7 @@ fn anchored_holds_require_a_full_press_on_the_same_row(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn menu_can_consume_the_press_that_dismisses_it(cx: &mut TestAppContext) {
-    let ((menu, log), _, cx) = host(
+    let ((menu, log), _, ref mut cx) = host(
         cx,
         |window, cx| (cx.new(|cx| ContextMenu::new(window, cx)), Log::default()),
         |(menu, log), _, _| {
@@ -739,7 +740,7 @@ fn menu_can_consume_the_press_that_dismisses_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn menu_backdrop_blocks_hover_only_while_drawn(cx: &mut TestAppContext) {
-    let ((menu, log), _, cx) = host(
+    let ((menu, log), _, ref mut cx) = host(
         cx,
         |window, cx| (cx.new(|cx| ContextMenu::new(window, cx)), Log::default()),
         |(menu, log), _, _| {
@@ -761,7 +762,7 @@ fn menu_backdrop_blocks_hover_only_while_drawn(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn menu_rounds_after_placement_when_requested(cx: &mut TestAppContext) {
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let log = Log::default();
     open_at(&menu, 100.25, 120.5, edit(&log).round_offset(), cx);
     assert_eq!(cx.bounds("menu-level-0").origin, at(100., 121.));
@@ -769,7 +770,7 @@ fn menu_rounds_after_placement_when_requested(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn menu_keydown_cancels_a_pointer_confirmation(cx: &mut TestAppContext) {
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let log = Log::default();
     let duration = Duration::from_millis(400);
     let options = ContextMenuOptions::new([item(&log, "Clear").hold_to_confirm(duration).into()])
@@ -778,9 +779,9 @@ fn menu_keydown_cancels_a_pointer_confirmation(cx: &mut TestAppContext) {
     let at = cx.bounds("menu-Clear").center();
     let left = gpui::MouseButton::Left;
     let advance = |cx: &mut VisualTestContext, elapsed| {
-        cx.executor().advance_clock(elapsed);
-        cx.update(|window, cx| window.simulate_next_frame(cx));
-        cx.run_until_parked();
+        cx.advance_clock(elapsed);
+        cx.update(|window, cx| window.run_next_frame_callbacks(cx));
+        cx.run_until_parked_with_frame();
     };
     cx.simulate_mouse_down(at, left, Modifiers::none());
     let almost = duration - Duration::from_millis(1);
@@ -800,7 +801,7 @@ fn menu_keydown_cancels_a_pointer_confirmation(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn menu_keys_focus_and_cycle_enabled_items(cx: &mut TestAppContext) {
-    let (menu, _, cx) = page(cx);
+    let (menu, _, ref mut cx) = page(cx);
     let log = Log::default();
     for (keys, expected) in [
         ("enter", "First"),

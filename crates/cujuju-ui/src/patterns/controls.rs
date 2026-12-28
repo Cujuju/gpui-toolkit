@@ -159,7 +159,7 @@ mod tests {
 
     #[gpui::test]
     fn buttons_report_only_the_states_they_have(cx: &mut TestAppContext) {
-        let (_, cx) = cx.add_window_view(|_, _| Buttons);
+        let (_, ref mut cx) = cx.add_window_view(|_, _| Buttons);
         let (tree, nodes) = capture(cx);
         for (label, disabled, toggled) in [
             ("Undo", true, None),

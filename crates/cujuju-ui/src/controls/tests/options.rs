@@ -21,7 +21,7 @@ fn update<S>(view: &Entity<Harness<S>>, cx: &mut VisualTestContext, change: impl
         change(&mut view.state);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
@@ -32,13 +32,13 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> 
 fn hover(cx: &mut VisualTestContext, selector: &'static str) {
     let position = center(cx, selector);
     cx.simulate_mouse_move(position, None, Modifiers::none());
-    cx.executor().advance_clock(HINT_TIME);
-    cx.run_until_parked();
+    cx.advance_clock(HINT_TIME);
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn row_buttons_have_their_own_hints(cx: &mut TestAppContext) {
-    let (_, cx) = open(cx, (), |_, _, _| {
+    let (_, ref mut cx) = open(cx, (), |_, _, _| {
         let row = editable_list_row("r", "a")
             .info("Details")
             .on_rename(|_, _, _| Task::ready(true))
@@ -63,7 +63,7 @@ fn row_buttons_have_their_own_hints(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_open_number_says_that_it_confirms(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
-    let (_, cx) = open(cx, (), |_, _, _| {
+    let (_, ref mut cx) = open(cx, (), |_, _, _| {
         number_picker("n", "Size", 5., spec(), |_, _, _| {})
             .collapsible()
             .into_any_element()
@@ -83,7 +83,7 @@ fn menu_keys_open_the_menu_of_a_row(cx: &mut TestAppContext) {
             cx.update(rtl);
         }
         let log = Log::<Point<Pixels>>::default();
-        let (view, cx) = open(cx, (false, log.clone()), |(busy, log), _, _| {
+        let (view, ref mut cx) = open(cx, (false, log.clone()), |(busy, log), _, _| {
             let log = log.clone();
             let row = editable_list_row("r", "a")
                 .busy(*busy)
@@ -132,7 +132,7 @@ fn days_can_be_unknown_for_a_valid_date(cx: &mut TestAppContext) {
         (Expiration::new("2026-01-16").dte(None), None),
     ] {
         let log = Log::<Option<i64>>::default();
-        let (_, cx) = open(cx, (entry, log.clone()), |(entry, log), _, _| {
+        let (_, ref mut cx) = open(cx, (entry, log.clone()), |(entry, log), _, _| {
             let log = log.clone();
             dates(entry.clone())
                 .render_row(move |row, _, _| {
@@ -151,7 +151,7 @@ fn days_can_be_unknown_for_a_valid_date(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_custom_date_row_can_be_named(cx: &mut TestAppContext) {
-    let (_, cx) = open(cx, (), |_, _, _| {
+    let (_, ref mut cx) = open(cx, (), |_, _, _| {
         dates(Expiration::new("2026-01-16"))
             .render_row(|_, _, _| div().child("Weekly").into_any_element())
             .row_label(|item, days| format!("Weekly {} in {}", item.date, days.unwrap()).into())
@@ -207,7 +207,7 @@ fn open_fields_follow_a_changed_name(cx: &mut TestAppContext) {
     ];
     for (index, (fields, opens, prefix)) in cases.into_iter().enumerate() {
         let state = (fields, SharedString::from("Before"));
-        let (view, cx) = open(cx, state, |(fields, name), _, _| fields(name));
+        let (view, ref mut cx) = open(cx, state, |(fields, name), _, _| fields(name));
         if let Some(button) = opens {
             click(cx, button);
         }
@@ -228,7 +228,7 @@ fn open_fields_follow_a_changed_name(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_owner_sets_the_gap_of_a_pop_out(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
-    let (view, cx) = open(cx, None::<Pixels>, |gap, _, _| {
+    let (view, ref mut cx) = open(cx, None::<Pixels>, |gap, _, _| {
         let number = number_picker("n", "Size", 5., spec(), |_, _, _| {})
             .collapsible()
             .open(true);
@@ -268,7 +268,7 @@ struct Placed {
     log: Log<String>,
 }
 
-fn placed(cx: &mut TestAppContext) -> (Entity<Harness<Placed>>, &mut VisualTestContext) {
+fn placed(cx: &mut TestAppContext) -> (Entity<Harness<Placed>>, VisualTestContext) {
     let state = Placed {
         placement: Placement::BelowStart,
         keeps: false,
@@ -305,7 +305,7 @@ fn a_list_opens_on_the_side_its_owner_prefers(cx: &mut TestAppContext) {
         if right_to_left {
             cx.update(rtl);
         }
-        let (view, cx) = placed(cx);
+        let (view, ref mut cx) = placed(cx);
         for placement in Placement::ALL {
             update(&view, cx, |state| state.placement = placement);
             let (trigger, panel) = (bounds(cx, "trigger"), bounds(cx, "list-panel"));
@@ -333,12 +333,12 @@ fn a_list_opens_on_the_side_its_owner_prefers(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_owner_can_keep_a_list_open_on_a_press(cx: &mut TestAppContext) {
-    let (view, cx) = placed(cx);
+    let (view, ref mut cx) = placed(cx);
     let outside = point(px(20.), px(500.));
     for keeps in [false, true] {
         update(&view, cx, |state| state.keeps = keeps);
         cx.simulate_click(outside, Modifiers::none());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let log = view.read_with(cx, |view, _| view.state.log.take());
         let expected: &[&str] = if keeps {
             &["20px"]
@@ -356,7 +356,7 @@ fn the_owner_can_keep_a_list_open_on_a_press(cx: &mut TestAppContext) {
 fn pop_outs_keep_their_gap_near_the_edges(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     let state = (px(0.), false);
-    let (view, cx) = open(cx, state, |(top, above), _, _| {
+    let (view, ref mut cx) = open(cx, state, |(top, above), _, _| {
         let number = number_picker("n", "Size", 5., spec(), |_, _, _| {})
             .collapsible()
             .open(true);
@@ -403,7 +403,7 @@ fn the_owner_does_not_hear_its_own_search_text(cx: &mut TestAppContext) {
     for (text, shown) in texts.into_iter().flat_map(|it| [(it, true), (it, false)]) {
         let log = Log::<String>::default();
         let state = (("Tags", "seed"), shown, log.clone());
-        let (view, cx) = open(cx, state, |state, _, _| {
+        let (view, ref mut cx) = open(cx, state, |state, _, _| {
             let ((title, text), shown, log) = state.clone();
             chip_flyout("c", title, Default::default(), [], |_, _, _| {})
                 .open(shown)
@@ -425,7 +425,7 @@ fn the_owner_does_not_hear_its_own_search_text(cx: &mut TestAppContext) {
 #[gpui::test]
 fn placeholders_follow_the_owner(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
-    let (view, cx) = open(cx, false, |changed, _, _| {
+    let (view, ref mut cx) = open(cx, false, |changed, _, _| {
         let placeholder = if *changed {
             "New folder"
         } else {

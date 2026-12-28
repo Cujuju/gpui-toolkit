@@ -244,24 +244,26 @@ mod tests {
 
     #[gpui::test]
     fn shifted_symbols_match_only_when_shift_is_held(cx: &mut TestAppContext) {
-        let cx = cx.add_empty_window();
-        cx.update(|w, _| {
-            for (name, symbol) in [("plus", "+"), ("?", "?")] {
-                let stroke = Keystroke {
-                    key: symbol.into(),
-                    key_char: Some(symbol.into()),
-                    ..Default::default()
-                };
-                let key = Hotkey::new(&format!("shift+{name}"));
-                w.set_modifiers(gpui::Modifiers::none());
+        let cx = &mut cx.add_empty_window();
+        for (name, symbol) in [("plus", "+"), ("?", "?")] {
+            let stroke = Keystroke {
+                key: symbol.into(),
+                key_char: Some(symbol.into()),
+                ..Default::default()
+            };
+            let key = Hotkey::new(&format!("shift+{name}"));
+            cx.simulate_modifiers_change(gpui::Modifiers::none());
+            cx.update(|w, _| {
                 assert!(!key.handle(&stroke, true, false, w));
-                w.set_modifiers(gpui::Modifiers::shift());
+            });
+            cx.simulate_modifiers_change(gpui::Modifiers::shift());
+            cx.update(|w, _| {
                 assert!(key.handle(&stroke, true, false, w));
                 assert!(!Hotkey::new(name).handle(&stroke, true, false, w));
                 assert!(
                     !Hotkey::new(&format!("ctrl+shift+{name}")).handle(&stroke, true, false, w)
                 );
-            }
-        });
+            });
+        }
     }
 }

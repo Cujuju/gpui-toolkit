@@ -6,7 +6,7 @@ use crate::{hooks::FocusScrollExt, theme::theme};
 use cujuju_core::collapsible::{CollapsibleChange, CollapsibleState};
 use gpui::{
     AnyElement, App, ElementId, Entity, FocusHandle, FontWeight, Pixels, Role, SharedString,
-    Transformation, WeakFocusHandle, Window, div, percentage, prelude::*, px, rgb,
+    Transformation, WeakFocusHandle, Window, div, prelude::*, px, rgb, turns,
 };
 use std::rc::Rc;
 
@@ -364,7 +364,7 @@ impl RenderOnce for Collapsible {
                     };
                 icon(DISCLOSURE, ARROW_SIZE)
                     .text_color(arrow_color)
-                    .with_transformation(Transformation::rotate(percentage(turn)))
+                    .with_transformation(Transformation::rotate(turns(turn)))
                     .into_any_element()
             }
         };

@@ -26,12 +26,12 @@ fn timers_flush_cancel_dispose_and_supersede(cx: &mut TestAppContext) {
         Debounce::default().call(DELAY, cx, record(3));
         d.call(DELAY, cx, record(4));
     });
-    cx.executor().advance_clock(DELAY / 2);
+    cx.advance_clock(DELAY / 2);
     cx.update(|cx| d.call(DELAY, cx, record(5)));
-    cx.executor().advance_clock(DELAY / 2);
+    cx.advance_clock(DELAY / 2);
     assert_eq!(calls.get(), 2);
-    cx.executor().advance_clock(DELAY);
-    cx.run_until_parked();
+    cx.advance_clock(DELAY);
+    cx.run_until_parked_with_frame();
     assert_eq!(calls.get(), 5);
     assert!(!d.is_pending());
 
@@ -40,8 +40,8 @@ fn timers_flush_cancel_dispose_and_supersede(cx: &mut TestAppContext) {
         value.update(cx, |s, cx| s.set(i, DELAY, cx));
     }
     value.read_with(cx, |s, _| assert_eq!(s.value, 0));
-    cx.executor().advance_clock(DELAY);
-    cx.run_until_parked();
+    cx.advance_clock(DELAY);
+    cx.run_until_parked_with_frame();
     value.read_with(cx, |s, _| assert_eq!(s.value, 2));
 }
 
@@ -68,14 +68,14 @@ fn latest_result_wins_auto_reset_keeps_value_manual_reset_invalidates(cx: &mut T
         a.run(async { Ok(2) }, cx).detach();
         assert_eq!(a.status, Status::Loading);
     });
-    cx.run_until_parked();
-    cx.executor().advance_clock(DELAY);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
+    cx.advance_clock(DELAY);
+    cx.run_until_parked_with_frame();
     action.read_with(cx, |a, _| {
         assert_eq!((a.status, a.result), (Status::Done, Some(2)))
     });
-    cx.executor().advance_clock(DELAY);
-    cx.run_until_parked();
+    cx.advance_clock(DELAY);
+    cx.run_until_parked_with_frame();
     action.read_with(cx, |a, _| {
         assert_eq!((a.status, a.result), (Status::Idle, Some(2)))
     });
@@ -84,12 +84,12 @@ fn latest_result_wins_auto_reset_keeps_value_manual_reset_invalidates(cx: &mut T
             a.reset_on_error = reset;
             a.run(async { Err(()) }, cx).detach();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         action.read_with(cx, |a, _| {
             assert_eq!((a.status, a.error), (Status::Error, Some(())))
         });
-        cx.executor().advance_clock(DELAY * 2);
-        cx.run_until_parked();
+        cx.advance_clock(DELAY * 2);
+        cx.run_until_parked_with_frame();
         action.read_with(cx, |a, _| {
             assert_eq!(a.status, if reset { Status::Idle } else { Status::Error })
         });
@@ -98,7 +98,7 @@ fn latest_result_wins_auto_reset_keeps_value_manual_reset_invalidates(cx: &mut T
         a.run(async { Ok(3) }, cx).detach();
         a.reset(cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     action.read_with(cx, |a, _| {
         assert_eq!((a.status, a.result, a.error), (Status::Idle, None, None))
     });
@@ -229,8 +229,8 @@ impl Render for Layers {
 
 #[gpui::test]
 fn nested_ownership_editor_veto_and_transparent_hints(cx: &mut TestAppContext) {
-    let (v, cx) = cx.add_window_view(Layers::new);
-    cx.run_until_parked();
+    let (v, ref mut cx) = cx.add_window_view(Layers::new);
+    cx.run_until_parked_with_frame();
     cx.simulate_keystrokes("escape");
     v.update(cx, |s, _| {
         assert_eq!(s.attempts, 0);
@@ -271,8 +271,8 @@ fn nested_ownership_editor_veto_and_transparent_hints(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn frame_supersession_disposal_and_visibility(cx: &mut TestAppContext) {
-    let (v, cx) = cx.add_window_view(Layers::new);
-    cx.run_until_parked();
+    let (v, ref mut cx) = cx.add_window_view(Layers::new);
+    cx.run_until_parked_with_frame();
     let calls = Rc::new(Cell::new(0));
     let set = calls.clone();
     cx.update(|w, cx| {
@@ -281,14 +281,14 @@ fn frame_supersession_disposal_and_visibility(cx: &mut TestAppContext) {
         frame.schedule(w, move |_, _| set.set(1));
         AfterFrame::default().schedule(w, |_, _| panic!("disposed"));
         assert_eq!(calls.get(), 0);
-        w.simulate_next_frame(cx);
+        w.run_next_frame_callbacks(cx);
         assert_eq!(calls.get(), 1);
     });
     cx.simulate_visibility_change(WindowVisibility::Hidden);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.update(|w, _| assert!(!w.is_visible()));
     cx.simulate_visibility_change(WindowVisibility::Visible);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     v.read_with(cx, |s, _| assert!(s.visible));
 }
 
@@ -366,7 +366,7 @@ fn follow_focus_scrolls_nested_areas_for_keyboard_only(cx: &mut TestAppContext) 
             gpui::KeyBinding::new("shift-tab", TabPrev, None),
         ]);
     });
-    let (view, cx) = cx.add_window_view(|w, cx| {
+    let (view, ref mut cx) = cx.add_window_view(|w, cx| {
         let focus = cx.focus_handle();
         w.focus(&focus, cx);
         Nested {
@@ -375,7 +375,7 @@ fn follow_focus_scrolls_nested_areas_for_keyboard_only(cx: &mut TestAppContext) 
             inner: gpui::ScrollHandle::new(),
         }
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     // Pointer clicks on a partially clipped control must not trigger focus scrolling.
     let outer_bounds = cx.debug_bounds("outer").unwrap();
@@ -383,7 +383,7 @@ fn follow_focus_scrolls_nested_areas_for_keyboard_only(cx: &mut TestAppContext) 
     assert!(partial.top() < outer_bounds.bottom() && partial.bottom() > outer_bounds.bottom());
     let click_at = gpui::point(partial.center().x, partial.top() + px(5.));
     cx.simulate_click(click_at, gpui::Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     view.read_with(cx, |s, _| {
         assert_eq!(s.outer.offset().y, px(0.));
         assert_eq!(s.inner.offset().y, px(0.));
@@ -396,7 +396,7 @@ fn follow_focus_scrolls_nested_areas_for_keyboard_only(cx: &mut TestAppContext) 
     // Tab to row 5: both inner and outer scroll areas shift so row 5 is inside both.
     for _ in 0..6 {
         cx.simulate_keystrokes("tab");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
     let inner_bounds = cx.debug_bounds("inner").unwrap();
     let after = cx.debug_bounds("row-5").unwrap();
@@ -408,13 +408,13 @@ fn follow_focus_scrolls_nested_areas_for_keyboard_only(cx: &mut TestAppContext) 
         s.outer.set_offset(gpui::point(px(0.), px(0.)));
     });
     cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     view.read_with(cx, |s, _| assert_eq!(s.outer.offset().y, px(0.)));
 
     // Shift+Tab back to top restores top inside the outer viewport.
     for _ in 0..7 {
         cx.simulate_keystrokes("shift-tab");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
     let top_after = cx.debug_bounds("top").unwrap();
     assert!(top_after.top() >= outer_bounds.top() && top_after.bottom() <= outer_bounds.bottom());

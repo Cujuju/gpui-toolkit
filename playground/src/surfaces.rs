@@ -884,27 +884,23 @@ impl Render for BlurWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{
-        AnyWindowHandle, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext,
-    };
+    use gpui::{AnyWindowHandle, Modifiers, TestAppContext, VisualTestContext};
 
     fn click(cx: &mut VisualTestContext, selector: &'static str) {
         let center = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(center, Modifiers::none());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
 
     fn press(cx: &mut VisualTestContext, key: &'static str) {
         cx.simulate_keystrokes(key);
-        let keystroke = Keystroke::parse(key).unwrap();
-        cx.simulate_event(KeyUpEvent { keystroke });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
 
     fn focused_a11y_label(cx: &mut VisualTestContext) -> Option<String> {
         cx.simulate_accessibility_activation();
-        cx.refresh().unwrap();
-        cx.run_until_parked();
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked_with_frame();
         let json = cx
             .update(|window, _| window.debug_a11y_tree_json())
             .expect("accessibility is active");
@@ -922,11 +918,11 @@ mod tests {
         cx: &mut TestAppContext,
     ) -> (AnyWindowHandle, AnyWindowHandle, VisualTestContext) {
         cx.update(crate::bind_keys);
-        let (_, main_cx) = cx.add_window_view(Surfaces::new);
+        let (_, ref mut main_cx) = cx.add_window_view(Surfaces::new);
         let main_window = main_cx.window_handle();
-        main_cx.run_until_parked();
+        main_cx.run_until_parked_with_frame();
         click(main_cx, "open-blur");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let glass_window = cx
             .windows()
             .into_iter()
@@ -934,15 +930,15 @@ mod tests {
             .expect("Glass window opened");
         let mut glass_cx = VisualTestContext::from_window(glass_window, cx);
         glass_cx.update(|window, _| window.activate_window());
-        glass_cx.run_until_parked();
+        glass_cx.run_until_parked_with_frame();
         (main_window, glass_window, glass_cx)
     }
 
     #[gpui::test]
     fn overlays_escape_the_clipped_page_and_close_in_order(cx: &mut TestAppContext) {
         cx.update(crate::bind_keys);
-        let (page, cx) = cx.add_window_view(Surfaces::new);
-        cx.run_until_parked();
+        let (page, ref mut cx) = cx.add_window_view(Surfaces::new);
+        cx.run_until_parked_with_frame();
         let (outer, nested) = page.read_with(cx, |s, _| (s.outer.clone(), s.nested.clone()));
         let open = |state: &Entity<PopoverState>, cx: &mut VisualTestContext| {
             state.read_with(cx, |state, _| state.is_open())
@@ -978,7 +974,7 @@ mod tests {
         }
 
         cx.update(crate::bind_keys);
-        let (_, cx) = cx.add_window_view(|window, cx| {
+        let (_, ref mut cx) = cx.add_window_view(|window, cx| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
             Host {
@@ -988,7 +984,7 @@ mod tests {
         });
         cx.update(|window, _| window.activate_window());
         cx.simulate_resize(gpui::size(px(1008.), px(500.)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         // Clipped row 10 starts outside its nested scroll list before Tab.
         let list_before = cx.debug_bounds("clipped-list").unwrap();
@@ -1000,7 +996,7 @@ mod tests {
         let mut first_stop = None;
         for _ in 0..TAB_STOPS {
             cx.simulate_keystrokes("tab");
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let focused = cx.update(|w, cx| w.focused(cx).map(|f| f.downgrade()));
             if first_stop.is_none() {
                 first_stop = focused.clone();
@@ -1032,10 +1028,10 @@ mod tests {
     fn plain_tooltip_triggers_expose_visible_names_and_descriptions(cx: &mut TestAppContext) {
         const QUOTE: &str = "Bid: 101.20. Ask: 101.40. Volume: 18,204";
         cx.update(crate::bind_keys);
-        let (_, cx) = cx.add_window_view(Surfaces::new);
+        let (_, ref mut cx) = cx.add_window_view(Surfaces::new);
         cx.simulate_accessibility_activation();
         cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let tree = cx
             .update(|window, _| window.debug_a11y_tree_json())
             .unwrap();
@@ -1076,9 +1072,9 @@ mod tests {
             }
         }
         cx.update(crate::bind_keys);
-        let (host, cx) =
+        let (host, ref mut cx) =
             cx.add_window_view(|window, cx| Host(Some(cx.new(|cx| Surfaces::new(window, cx)))));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let page = host.read_with(cx, |host, _| host.0.clone().unwrap().downgrade());
         click(cx, "open-popover");
         cx.update(|window, cx| {
@@ -1088,31 +1084,31 @@ mod tests {
             })
             .unwrap()
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         host.update(cx, |host, cx| {
             host.0 = None;
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         // GPUI keeps the last frame's listeners until the frame after it.
         cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(page.upgrade().is_none());
     }
 
     #[gpui::test]
     fn failed_deletion_can_be_retried(cx: &mut TestAppContext) {
         cx.update(crate::bind_keys);
-        let (page, cx) = cx.add_window_view(Surfaces::new);
+        let (page, ref mut cx) = cx.add_window_view(Surfaces::new);
         let dialog = page.read_with(cx, |s, _| s.dialog.clone());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.update(|window, cx| page.update(cx, |s, cx| s.confirm(true, window, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         for still_open in [true, false] {
             click(cx, "alert-dialog-confirm");
             assert!(dialog.read_with(cx, |d, _| d.is_pending()));
-            cx.executor().advance_clock(SIMULATED_WORK);
-            cx.run_until_parked();
+            cx.advance_clock(SIMULATED_WORK);
+            cx.run_until_parked_with_frame();
             assert_eq!(dialog.read_with(cx, |d, _| d.is_open()), still_open);
         }
     }
@@ -1136,25 +1132,25 @@ mod tests {
         assert_eq!(backdrop(&mut glass_cx), initial);
 
         glass_cx.simulate_keystrokes("tab");
-        glass_cx.run_until_parked();
+        glass_cx.run_until_parked_with_frame();
         assert_eq!(focused_a11y_label(&mut glass_cx).as_deref(), Some("Blur"));
 
         press(&mut glass_cx, "space");
         assert_eq!(backdrop(&mut glass_cx), GlassBackdrop::Opaque);
 
         glass_cx.simulate_keystrokes("tab");
-        glass_cx.run_until_parked();
+        glass_cx.run_until_parked_with_frame();
         assert_eq!(focused_a11y_label(&mut glass_cx).as_deref(), Some("Close"));
 
         glass_cx.simulate_keystrokes("shift-tab");
-        glass_cx.run_until_parked();
+        glass_cx.run_until_parked_with_frame();
         assert_eq!(focused_a11y_label(&mut glass_cx).as_deref(), Some("Blur"));
 
         press(&mut glass_cx, "enter");
         assert_eq!(backdrop(&mut glass_cx), initial);
 
         glass_cx.simulate_keystrokes("tab");
-        glass_cx.run_until_parked();
+        glass_cx.run_until_parked_with_frame();
         assert_eq!(focused_a11y_label(&mut glass_cx).as_deref(), Some("Close"));
 
         press(&mut glass_cx, "space");
@@ -1165,7 +1161,7 @@ mod tests {
     fn glass_window_close_activates_with_enter(cx: &mut TestAppContext) {
         let (main_window, _, mut glass_cx) = open_glass_window(cx);
         glass_cx.simulate_keystrokes("shift-tab");
-        glass_cx.run_until_parked();
+        glass_cx.run_until_parked_with_frame();
         assert_eq!(focused_a11y_label(&mut glass_cx).as_deref(), Some("Close"));
 
         press(&mut glass_cx, "enter");

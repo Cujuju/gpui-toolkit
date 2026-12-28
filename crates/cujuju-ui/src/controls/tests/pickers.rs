@@ -14,10 +14,10 @@ struct Select {
     log: Log<String>,
 }
 
-fn select<'a>(
-    cx: &'a mut TestAppContext,
+fn select(
+    cx: &mut TestAppContext,
     value: &'static str,
-) -> (Entity<Harness<Select>>, &'a mut VisualTestContext) {
+) -> (Entity<Harness<Select>>, VisualTestContext) {
     let options = vec![
         ("day", "Day", false),
         ("gtc", "Good till cancelled", false),
@@ -64,7 +64,7 @@ fn picked(view: &Entity<Harness<Select>>, cx: &mut VisualTestContext) -> Vec<Str
 
 #[gpui::test]
 fn select_moves_past_disabled_options_and_returns_focus(cx: &mut TestAppContext) {
-    let (view, cx) = select(cx, "gtc");
+    let (view, ref mut cx) = select(cx, "gtc");
     focus_next(cx);
     let trigger = cx.update(|window, cx| window.focused(cx));
     assert!(trigger.is_some());
@@ -97,7 +97,7 @@ fn select_moves_past_disabled_options_and_returns_focus(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn select_typeahead_builds_a_prefix_then_starts_over(cx: &mut TestAppContext) {
-    let (view, cx) = select(cx, "day");
+    let (view, ref mut cx) = select(cx, "day");
     focus_next(cx);
     press(cx, "enter");
     cx.simulate_input("GOOD");
@@ -105,7 +105,7 @@ fn select_typeahead_builds_a_prefix_then_starts_over(cx: &mut TestAppContext) {
     assert_eq!(picked(&view, cx), ["gtc"]);
     press(cx, "enter");
     cx.simulate_input("g");
-    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.advance_clock(Duration::from_millis(600));
     cx.simulate_input("i");
     press(cx, "enter");
     assert_eq!(picked(&view, cx), ["ioc"]);
@@ -113,12 +113,12 @@ fn select_typeahead_builds_a_prefix_then_starts_over(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn select_works_with_the_pointer(cx: &mut TestAppContext) {
-    let (view, cx) = select(cx, "day");
+    let (view, ref mut cx) = select(cx, "day");
     let trigger = cx.update(|window, _| window.viewport_size());
     assert!(trigger.width > px(0.));
     let at = gpui::point(px(60.), px(54.));
     cx.simulate_click(at, Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
     assert!(is_open(cx, "option-day"));
     click(cx, "option-gtd");
     assert!(picked(&view, cx).is_empty(), "disabled options do nothing");
@@ -129,26 +129,26 @@ fn select_works_with_the_pointer(cx: &mut TestAppContext) {
     press(cx, "enter");
     assert_eq!(picked(&view, cx), ["ioc"]);
     cx.simulate_click(at, Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
     click(cx, "option-gtc");
     assert_eq!(picked(&view, cx), ["gtc"]);
     assert!(!is_open(cx, "option-day"));
     // A second click on the trigger closes, and so does one outside.
     cx.simulate_click(at, Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
     cx.simulate_click(at, Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
     assert!(!is_open(cx, "option-day"));
     cx.simulate_click(at, Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
     cx.simulate_click(gpui::point(px(700.), px(500.)), Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
     assert!(!is_open(cx, "option-day"));
 }
 
 #[gpui::test]
 fn select_adapts_to_changes_while_open(cx: &mut TestAppContext) {
-    let (view, cx) = select(cx, "ioc");
+    let (view, ref mut cx) = select(cx, "ioc");
     focus_next(cx);
     press(cx, "enter");
     view.update(cx, |view, cx| {
@@ -156,13 +156,14 @@ fn select_adapts_to_changes_while_open(cx: &mut TestAppContext) {
         view.state.options[0].2 = true;
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     press(cx, "enter");
     assert_eq!(picked(&view, cx), ["gtc"]);
     // Leaving with Tab closes it.
     press(cx, "enter");
     assert!(is_open(cx, "option-gtc"));
     focus_next(cx);
+    cx.run_frame();
     assert!(!is_open(cx, "option-gtc"));
     cx.update(|window, cx| window.focus_prev(cx));
     press(cx, "enter");
@@ -170,7 +171,7 @@ fn select_adapts_to_changes_while_open(cx: &mut TestAppContext) {
         view.state.disabled = true;
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     assert!(!is_open(cx, "option-gtc"));
     // With nothing to choose it does not open.
     view.update(cx, |view, cx| {
@@ -181,7 +182,7 @@ fn select_adapts_to_changes_while_open(cx: &mut TestAppContext) {
             .for_each(|option| option.2 = true);
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     press(cx, "enter");
     assert!(!is_open(cx, "option-gtc"));
 }
@@ -194,11 +195,11 @@ struct Dates {
     log: Log<String>,
 }
 
-fn dates<'a>(
-    cx: &'a mut TestAppContext,
+fn dates(
+    cx: &mut TestAppContext,
     value: Option<&'static str>,
     open_state: Option<bool>,
-) -> (Entity<Harness<Dates>>, &'a mut VisualTestContext) {
+) -> (Entity<Harness<Dates>>, VisualTestContext) {
     let items = vec![
         Expiration::new("2026-01-16").note("Weekly"),
         Expiration::new("2026-01-23").state(ExpirationState::Disabled),
@@ -247,7 +248,7 @@ fn events(view: &Entity<Harness<Dates>>, cx: &mut VisualTestContext) -> Vec<Stri
 
 #[gpui::test]
 fn date_picker_starts_without_a_cursor_and_keeps_owner_order(cx: &mut TestAppContext) {
-    let (view, cx) = dates(cx, None, None);
+    let (view, ref mut cx) = dates(cx, None, None);
     focus_next(cx);
     press(cx, "enter");
     // Enter with no active row is owned but picks nothing.
@@ -266,7 +267,7 @@ fn date_picker_starts_without_a_cursor_and_keeps_owner_order(cx: &mut TestAppCon
 
 #[gpui::test]
 fn date_picker_refuses_a_disabled_selection_and_closes_when_disabled(cx: &mut TestAppContext) {
-    let (view, cx) = dates(cx, Some("2026-01-23"), None);
+    let (view, ref mut cx) = dates(cx, Some("2026-01-23"), None);
     focus_next(cx);
     press(cx, "down");
     press(cx, "enter");
@@ -278,19 +279,19 @@ fn date_picker_refuses_a_disabled_selection_and_closes_when_disabled(cx: &mut Te
         view.state.items.insert(0, Expiration::new("2026-01-14"));
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     view.update(cx, |view, cx| {
         view.state.disabled = true;
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     assert!(!is_open(cx, "option-adjusted"));
     assert_eq!(events(&view, cx), ["open false"]);
 }
 
 #[gpui::test]
 fn date_picker_can_be_opened_by_its_owner(cx: &mut TestAppContext) {
-    let (view, cx) = dates(cx, None, Some(true));
+    let (view, ref mut cx) = dates(cx, None, Some(true));
     assert!(is_open(cx, "option-adjusted"));
     assert!(
         events(&view, cx).is_empty(),
@@ -304,25 +305,25 @@ fn date_picker_can_be_opened_by_its_owner(cx: &mut TestAppContext) {
         view.state.open = Some(false);
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     assert!(!is_open(cx, "option-adjusted"));
 }
 
 #[gpui::test]
 fn a_disabled_picker_stays_closed_and_asks_once(cx: &mut TestAppContext) {
-    let (view, cx) = dates(cx, None, Some(true));
+    let (view, ref mut cx) = dates(cx, None, Some(true));
     view.update(cx, |view, cx| {
         view.state.disabled = true;
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     assert!(!is_open(cx, "option-adjusted"));
     assert_eq!(events(&view, cx), ["open false"]);
 }
 
 #[gpui::test]
 fn the_cursor_finds_a_selection_that_arrives_late(cx: &mut TestAppContext) {
-    let (view, cx) = dates(cx, Some("late"), None);
+    let (view, ref mut cx) = dates(cx, Some("late"), None);
     focus_next(cx);
     press(cx, "down");
     view.update(cx, |view, cx| {
@@ -330,14 +331,14 @@ fn the_cursor_finds_a_selection_that_arrives_late(cx: &mut TestAppContext) {
         view.state.items.insert(0, late);
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     press(cx, "enter");
     assert_eq!(events(&view, cx), ["open true", "late", "open false"]);
 }
 
 #[gpui::test]
 fn the_active_option_is_announced(cx: &mut TestAppContext) {
-    let (_, cx) = select(cx, "day");
+    let (_, ref mut cx) = select(cx, "day");
     cx.simulate_accessibility_activation();
     focus_next(cx);
     press(cx, "down");
@@ -355,7 +356,7 @@ fn the_active_option_is_announced(cx: &mut TestAppContext) {
 #[gpui::test]
 fn custom_rows_keep_their_own_input(cx: &mut TestAppContext) {
     cx.update(crate::input::bind_input_keys);
-    let (view, cx) = open(cx, Log::<String>::default(), |log, window, cx| {
+    let (view, ref mut cx) = open(cx, Log::<String>::default(), |log, window, cx| {
         let (picked, keys) = (log.clone(), log.clone());
         let input = window.use_keyed_state("field", cx, |_, cx| {
             crate::input::TextInput::new("Note", cx)
@@ -401,7 +402,7 @@ fn custom_rows_keep_their_own_input(cx: &mut TestAppContext) {
         let at = center(cx, selector);
         cx.simulate_mouse_down(at, LEFT, Modifiers::none());
         cx.simulate_mouse_up(point(px(700.), px(600.)), LEFT, Modifiers::none());
-        cx.run_until_parked();
+        settle(cx);
         log.take();
         press(cx, "a");
         press(cx, "space");
@@ -417,7 +418,7 @@ fn custom_rows_keep_their_own_input(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_long_list_scrolls_to_the_cursor_and_typeahead_has_a_time_limit(cx: &mut TestAppContext) {
-    let (view, cx) = select(cx, "day");
+    let (view, ref mut cx) = select(cx, "day");
     view.update(cx, |view, cx| {
         let options = &mut view.state.options;
         options.push(("blue", "Blue", false));
@@ -428,7 +429,7 @@ fn a_long_list_scrolls_to_the_cursor_and_typeahead_has_a_time_limit(cx: &mut Tes
         }
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     focus_next(cx);
     press(cx, "down");
     press(cx, "end");
@@ -439,7 +440,7 @@ fn a_long_list_scrolls_to_the_cursor_and_typeahead_has_a_time_limit(cx: &mut Tes
     for (pause, then, expected) in [(499, "a", "black"), (500, "d", "day")] {
         press(cx, "down");
         cx.simulate_input("bl");
-        cx.executor().advance_clock(Duration::from_millis(pause));
+        cx.advance_clock(Duration::from_millis(pause));
         cx.simulate_input(then);
         press(cx, "enter");
         assert_eq!(picked(&view, cx), [expected]);
@@ -448,7 +449,7 @@ fn a_long_list_scrolls_to_the_cursor_and_typeahead_has_a_time_limit(cx: &mut Tes
 
 #[gpui::test]
 fn the_trigger_shows_the_icon_or_the_placeholder(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, None::<SharedString>, |value, _, _| {
+    let (view, ref mut cx) = open(cx, None::<SharedString>, |value, _, _| {
         let options = [
             SelectOption::new("a", "Alpha")
                 .icon(|| div().size(px(10.)).debug_selector(|| "icon".into())),
@@ -464,7 +465,7 @@ fn the_trigger_shows_the_icon_or_the_placeholder(cx: &mut TestAppContext) {
             view.state = Some(value.into());
             cx.notify();
         });
-        cx.run_until_parked();
+        settle(cx);
         let tree = a11y_tree(cx);
         (is_open(cx, "icon"), tree.contains("Pick one"))
     };
@@ -475,13 +476,13 @@ fn the_trigger_shows_the_icon_or_the_placeholder(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_picker_that_was_always_disabled_asks_its_owner_once(cx: &mut TestAppContext) {
-    let (view, cx) = dates(cx, None, None);
+    let (view, ref mut cx) = dates(cx, None, None);
     let set = |cx: &mut VisualTestContext, disabled, open| {
         view.update(cx, |view, cx| {
             (view.state.disabled, view.state.open) = (disabled, Some(open));
             cx.notify();
         });
-        cx.run_until_parked();
+        settle(cx);
     };
     set(cx, true, false);
     assert!(events(&view, cx).is_empty());
@@ -502,7 +503,7 @@ struct Pair {
     log: Log<String>,
 }
 
-fn pair(cx: &mut TestAppContext) -> (Entity<Harness<Pair>>, &mut VisualTestContext) {
+fn pair(cx: &mut TestAppContext) -> (Entity<Harness<Pair>>, VisualTestContext) {
     let state = Pair {
         open: [false; 2],
         shown: true,
@@ -541,13 +542,13 @@ fn set_pair(
         change(&mut view.state);
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     view.read_with(cx, |view, _| view.state.log.take())
 }
 
 #[gpui::test]
 fn the_topmost_picker_takes_keys_while_nothing_has_focus(cx: &mut TestAppContext) {
-    let (view, cx) = pair(cx);
+    let (view, ref mut cx) = pair(cx);
     set_pair(&view, cx, |pair| pair.open[0] = true);
     set_pair(&view, cx, |pair| pair.open[1] = true);
     press(cx, "down");
@@ -559,7 +560,7 @@ fn the_topmost_picker_takes_keys_while_nothing_has_focus(cx: &mut TestAppContext
 
 #[gpui::test]
 fn a_covered_picker_does_not_commit(cx: &mut TestAppContext) {
-    let (view, cx) = pair(cx);
+    let (view, ref mut cx) = pair(cx);
     focus_next(cx);
     press(cx, "enter");
     press(cx, "down");
@@ -573,7 +574,7 @@ fn a_covered_picker_does_not_commit(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_removed_open_picker_is_silent(cx: &mut TestAppContext) {
-    let (view, cx) = pair(cx);
+    let (view, ref mut cx) = pair(cx);
     set_pair(&view, cx, |pair| pair.open[0] = true);
     set_pair(&view, cx, |pair| pair.shown = false);
     set_pair(&view, cx, |_| {});
@@ -585,7 +586,7 @@ fn a_removed_open_picker_is_silent(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn focus_going_elsewhere_closes_a_list_its_owner_opened(cx: &mut TestAppContext) {
-    let (view, cx) = pair(cx);
+    let (view, ref mut cx) = pair(cx);
     set_pair(&view, cx, |pair| pair.open[1] = true);
     press(cx, "down");
     focus_next(cx);
@@ -626,8 +627,8 @@ fn a_dialog_keeps_its_keys_from_a_picker_without_focus(cx: &mut TestAppContext) 
         },
     });
     let (dialog, log) = window.read_with(cx, |view, _| view.state.clone()).unwrap();
-    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
-    cx.run_until_parked();
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    settle(cx);
     dialog.update_in(cx, |dialog, window, cx| {
         dialog.open(AlertDialogOptions::new("Sure?"), window, cx);
         window.blur(cx);
@@ -639,7 +640,7 @@ fn a_dialog_keeps_its_keys_from_a_picker_without_focus(cx: &mut TestAppContext) 
     assert!(log.take().is_empty());
     dialog.update_in(cx, |dialog, window, cx| dialog.close(window, cx));
     cx.update(|window, cx| window.blur(cx));
-    cx.run_until_parked();
+    settle(cx);
     press(cx, "down");
     press(cx, "enter");
     assert_eq!(log.take(), ["2026-01-16", "open false"]);
@@ -647,7 +648,7 @@ fn a_dialog_keeps_its_keys_from_a_picker_without_focus(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn a_list_closes_with_the_panel_around_it(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, (true, Log::<String>::default()), |state, _, _| {
+    let (view, ref mut cx) = open(cx, (true, Log::<String>::default()), |state, _, _| {
         let log = state.1.clone();
         chip_flyout("tags", "Tags", Default::default(), [], |_, _, _| {})
             .open(state.0)
@@ -664,7 +665,7 @@ fn a_list_closes_with_the_panel_around_it(cx: &mut TestAppContext) {
             view.state.0 = open;
             cx.notify();
         });
-        cx.run_until_parked();
+        settle(cx);
     };
     click(cx, "letters");
     assert!(cx.debug_bounds("option-a").is_some());
@@ -743,9 +744,9 @@ fn a_press_in_a_controls_panel_keeps_the_docked_panel_around_it(cx: &mut TestApp
                 render: |dock, _, _| div().size_full().child(dock.clone()).into_any_element(),
             }
         });
-        let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
         cx.update(|window, _| window.activate_window());
-        cx.run_until_parked();
+        settle(cx);
         click(cx, "activator-a");
         if cx.debug_bounds(part).is_none() {
             click(cx, "control");
@@ -758,7 +759,7 @@ fn a_press_in_a_controls_panel_keeps_the_docked_panel_around_it(cx: &mut TestApp
             "{part} is outside the dock panel"
         );
         cx.simulate_click(inside, Modifiers::none());
-        cx.run_until_parked();
+        settle(cx);
         assert!(cx.debug_bounds("flyout-a").is_some(), "{part}");
         let changed = match part {
             "option-b" => vec!["b"],
@@ -782,7 +783,7 @@ fn a_list_its_owner_opened_returns_the_keyboard_to_its_trigger(cx: &mut TestAppC
         (vec!["escape"], vec!["1 open false"]),
         (vec!["down", "enter"], vec!["1 2026-01-16", "1 open false"]),
     ] {
-        let (view, cx) = pair(cx);
+        let (view, ref mut cx) = pair(cx);
         set_pair(&view, cx, |pair| pair.open[1] = true);
         for key in keys {
             press(cx, key);
@@ -795,13 +796,13 @@ fn a_list_its_owner_opened_returns_the_keyboard_to_its_trigger(cx: &mut TestAppC
 
 #[gpui::test]
 fn a_reopened_list_without_a_selection_starts_at_the_top(cx: &mut TestAppContext) {
-    let (view, cx) = dates(cx, None, None);
+    let (view, ref mut cx) = dates(cx, None, None);
     view.update(cx, |view, cx| {
         let item = |index| Expiration::new("2026-01-16").key(format!("date{index}"));
         view.state.items = (0..80).map(item).collect();
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     focus_next(cx);
     press(cx, "down");
     let first = center(cx, "option-date0");
@@ -816,13 +817,13 @@ fn a_reopened_list_without_a_selection_starts_at_the_top(cx: &mut TestAppContext
 fn a_pointer_choice_returns_the_keyboard_to_an_owners_list(cx: &mut TestAppContext) {
     let outside = point(px(900.), px(700.));
     for commits in [true, false] {
-        let (view, cx) = pair(cx);
+        let (view, ref mut cx) = pair(cx);
         set_pair(&view, cx, |pair| pair.open[1] = true);
         let at = center(cx, "option-2026-01-16");
         cx.simulate_mouse_down(at, LEFT, Modifiers::none());
         let up = if commits { at } else { outside };
         cx.simulate_mouse_up(up, LEFT, Modifiers::none());
-        cx.run_until_parked();
+        settle(cx);
         if !commits {
             press(cx, "escape");
         }
@@ -857,7 +858,7 @@ fn a_panel_closes_when_its_control_goes_out_of_sight(cx: &mut TestAppContext) {
                 which,
                 log: Log::default(),
             };
-            let (view, cx) = open(cx, state, |state, _, cx| {
+            let (view, ref mut cx) = open(cx, state, |state, _, cx| {
                 let view = cx.entity();
                 let close = move |cx: &mut App| {
                     view.update(cx, |view, cx| {
@@ -896,7 +897,7 @@ fn a_panel_closes_when_its_control_goes_out_of_sight(cx: &mut TestAppContext) {
                     view.state.open = Some(open);
                     cx.notify();
                 });
-                cx.run_until_parked();
+                settle(cx);
             };
             let log = view.read_with(cx, |view, _| view.state.log.clone());
             assert!(cx.debug_bounds(part).is_some(), "{part}");
@@ -925,7 +926,7 @@ fn owned(
     cx: &mut TestAppContext,
     way: Away,
     away: bool,
-) -> (Entity<Harness<Owned>>, &mut VisualTestContext) {
+) -> (Entity<Harness<Owned>>, VisualTestContext) {
     let state = Owned {
         open: true,
         disabled: false,
@@ -956,7 +957,7 @@ fn set_owned(
         change(&mut view.state);
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     view.read_with(cx, |view, _| view.state.log.take())
 }
 
@@ -964,7 +965,7 @@ fn set_owned(
 fn a_picker_out_of_view_takes_no_keys(cx: &mut TestAppContext) {
     for way in Away::ALL {
         for starts_away in [true, false] {
-            let (view, cx) = owned(cx, way, starts_away);
+            let (view, ref mut cx) = owned(cx, way, starts_away);
             set_owned(&view, cx, |state| state.away = true);
             cx.update(|window, cx| window.blur(cx));
             press(cx, "down");
@@ -992,7 +993,7 @@ fn an_owner_hears_once_that_a_hidden_list_must_close(cx: &mut TestAppContext) {
     ];
     for way in Away::ALL {
         for (index, (change, expected)) in cases.into_iter().enumerate() {
-            let (view, cx) = owned(cx, way, false);
+            let (view, ref mut cx) = owned(cx, way, false);
             let mut log = set_owned(&view, cx, change);
             log.extend(set_owned(&view, cx, |_| {}));
             assert_eq!(log, expected, "{way:?}, case {index}");
@@ -1004,7 +1005,7 @@ fn an_owner_hears_once_that_a_hidden_list_must_close(cx: &mut TestAppContext) {
 fn an_owner_that_closes_a_hidden_chip_panel_is_not_asked_to(cx: &mut TestAppContext) {
     for way in Away::ALL {
         let state = (way, false, Log::<String>::default());
-        let (view, cx) = open(cx, state, |(way, away, log), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(way, away, log), window, cx| {
             let log = log.clone();
             let panel = chip_flyout("t", "Tags", Default::default(), [], |_, _, _| {})
                 .open(!away)
@@ -1016,7 +1017,7 @@ fn an_owner_that_closes_a_hidden_chip_panel_is_not_asked_to(cx: &mut TestAppCont
             view.state.1 = true;
             cx.notify();
         });
-        cx.run_until_parked();
+        settle(cx);
         assert!(cx.debug_bounds("chip-panel").is_none());
         let log = view.read_with(cx, |view, _| view.state.2.take());
         assert!(log.is_empty(), "{way:?}: {log:?}");
@@ -1027,7 +1028,7 @@ fn an_owner_that_closes_a_hidden_chip_panel_is_not_asked_to(cx: &mut TestAppCont
 #[gpui::test]
 fn a_focused_picker_out_of_view_takes_no_keys_and_asks_once(cx: &mut TestAppContext) {
     for way in Away::ALL {
-        let (view, cx) = owned(cx, way, false);
+        let (view, ref mut cx) = owned(cx, way, false);
         set_owned(&view, cx, |state| state.open = false);
         cx.update(|window, cx| window.blur(cx));
         // The header of the section comes first.
@@ -1049,12 +1050,12 @@ fn a_focused_picker_out_of_view_takes_no_keys_and_asks_once(cx: &mut TestAppCont
 
 #[gpui::test]
 fn a_clipped_picker_that_loses_focus_later_does_not_ask_again(cx: &mut TestAppContext) {
-    let (view, cx) = owned(cx, Away::Clipped, false);
+    let (view, ref mut cx) = owned(cx, Away::Clipped, false);
     focus_next(cx);
     let log = set_owned(&view, cx, |state| state.away = true);
     assert_eq!(log, ["open false"]);
     cx.update(|window, cx| window.blur(cx));
-    cx.run_until_parked();
+    settle(cx);
     assert!(set_owned(&view, cx, |_| {}).is_empty());
 }
 
@@ -1098,7 +1099,7 @@ fn panels_take_no_clicks_while_the_section_around_them_closes(cx: &mut TestAppCo
     for (part, panel) in panels {
         for closes in [false, true] {
             let state = (panel, false, Log::<String>::default());
-            let (view, cx) = open(cx, state, |(panel, away, log), window, cx| {
+            let (view, ref mut cx) = open(cx, state, |(panel, away, log), window, cx| {
                 let panel = panel(log.clone());
                 let content = div().pt(px(80.)).child(panel);
                 Away::Closing.place(*away, |_, _| content.into_any_element(), window, cx)
@@ -1108,11 +1109,11 @@ fn panels_take_no_clicks_while_the_section_around_them_closes(cx: &mut TestAppCo
                 view.state.1 = closes;
                 cx.notify();
             });
-            cx.run_until_parked();
+            settle(cx);
             frame(cx, Duration::from_millis(20));
             assert_eq!(cx.debug_bounds(part).is_none(), closes, "{part}");
             cx.simulate_click(at, Modifiers::none());
-            cx.run_until_parked();
+            settle(cx);
             let log = view.read_with(cx, |view, _| view.state.2.take());
             assert_eq!(log.is_empty(), closes, "{part}: {log:?}");
         }
@@ -1122,7 +1123,7 @@ fn panels_take_no_clicks_while_the_section_around_them_closes(cx: &mut TestAppCo
 #[gpui::test]
 fn styled_select_measures_the_trigger_and_each_option(cx: &mut TestAppContext) {
     use gpui::StyleRefinement;
-    let (_, cx) = open(cx, (), |_, _, _| {
+    let (_, ref mut cx) = open(cx, (), |_, _, _| {
         let options = [
             SelectOption::new("short", "Short"),
             SelectOption::new("long", "Long"),
@@ -1158,7 +1159,7 @@ fn styled_select_measures_the_trigger_and_each_option(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn custom_face_keeps_select_interactions(cx: &mut TestAppContext) {
-    let (_, cx) = open(cx, (), |_, _, _| {
+    let (_, ref mut cx) = open(cx, (), |_, _, _| {
         div()
             .debug_selector(|| "face-size".into())
             .child(
@@ -1191,7 +1192,7 @@ fn custom_face_keeps_select_interactions(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn select_tracks_anchor_resize_and_consumes_only_the_dismissal(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, (220., Log::<&str>::default()), |(width, log), _, _| {
+    let (view, ref mut cx) = open(cx, (220., Log::<&str>::default()), |(width, log), _, _| {
         let outside = log.clone();
         let events = log.clone();
         div()
@@ -1234,11 +1235,11 @@ fn select_tracks_anchor_resize_and_consumes_only_the_dismissal(cx: &mut TestAppC
         view.state.0 = 280.;
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     assert_eq!(width(cx) - initial, px(60.));
     let outside = point(px(400.), px(300.));
     cx.simulate_click(outside, Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
     assert_eq!(log.take(), ["close"]);
     cx.simulate_click(outside, Modifiers::none());
     assert_eq!(log.take(), ["page"]);
@@ -1246,7 +1247,7 @@ fn select_tracks_anchor_resize_and_consumes_only_the_dismissal(cx: &mut TestAppC
 
 #[gpui::test]
 fn select_backdrop_keeps_hover_and_keyboard_choices_separate(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, Log::<String>::default(), |log, _, _| {
+    let (view, ref mut cx) = open(cx, Log::<String>::default(), |log, _, _| {
         let log = log.clone();
         select_flyout(
             "tools",
@@ -1317,7 +1318,7 @@ fn select_scrollbar_tracks_highlight_and_reserves_space(cx: &mut TestAppContext)
 }
 
 fn check_panel_scroll(cx: &mut TestAppContext, scrollbar: bool) {
-    let (_, cx) = open(cx, scrollbar, |&scrollbar, _, _| {
+    let (_, ref mut cx) = open(cx, scrollbar, |&scrollbar, _, _| {
         select_flyout(
             "settings",
             "Settings",
@@ -1361,7 +1362,7 @@ fn check_panel_scroll(cx: &mut TestAppContext, scrollbar: bool) {
     if scrollbar {
         let gutter = (row.right() + trigger.right()) / 2.;
         cx.simulate_click(point(gutter, top + px(80.)), Default::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.debug_bounds("option-0").unwrap().top() < row.top());
     }
     press(cx, "end");
@@ -1375,7 +1376,7 @@ fn check_panel_scroll(cx: &mut TestAppContext, scrollbar: bool) {
 
 #[gpui::test]
 fn custom_trigger_reports_visible_focus_only_while_closed_when_requested(cx: &mut TestAppContext) {
-    let (_, cx) = open(cx, (), |_, _, _| {
+    let (_, ref mut cx) = open(cx, (), |_, _, _| {
         select_flyout(
             "size",
             "Size",
@@ -1411,7 +1412,7 @@ fn custom_trigger_reports_visible_focus_only_while_closed_when_requested(cx: &mu
 fn menu_keys_controlled_select_uses_the_committed_value(cx: &mut TestAppContext) {
     let picked = Log::default();
     let log = picked.clone();
-    let (view, cx) = open(cx, (false, log), |(shown, log), _, cx| {
+    let (view, ref mut cx) = open(cx, (false, log), |(shown, log), _, cx| {
         let owner = cx.weak_entity();
         let page = log.clone();
         let log = log.clone();
@@ -1455,7 +1456,7 @@ fn menu_keys_controlled_select_uses_the_committed_value(cx: &mut TestAppContext)
             prefer_character_input: false,
         });
         cx.simulate_event(KeyUpEvent { keystroke });
-        cx.run_until_parked();
+        settle(cx);
         assert!(is_open(cx, "option-two"), "{key}");
     }
     click(cx, "option-off");
@@ -1482,6 +1483,6 @@ fn menu_keys_controlled_select_uses_the_committed_value(cx: &mut TestAppContext)
         view.state.0 = false;
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
     assert!(!is_open(cx, "option-two"));
 }

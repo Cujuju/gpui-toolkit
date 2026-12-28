@@ -143,7 +143,8 @@ impl Render for VirtualLog {
             .size_full()
             .overflow_hidden()
             .on_scroll(cx.listener(|s, e: &ScrollEvent, w, cx| {
-                let dy = e.delta.pixel_delta(w.line_height()).y;
+                let page = gpui::size(gpui::px(0.), gpui::px(s.log.viewport_height() as f32));
+                let dy = e.delta.pixel_delta(w.line_height(), page).y;
                 if dy == gpui::px(0.) {
                     return;
                 }

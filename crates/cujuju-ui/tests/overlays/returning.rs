@@ -29,8 +29,8 @@ pub struct Parts {
     pub log: Log,
 }
 
-pub fn parts(cx: &mut TestAppContext) -> (Parts, &mut VisualTestContext) {
-    let (parts, _, cx) = host(
+pub fn parts(cx: &mut TestAppContext) -> (Parts, VisualTestContext) {
+    let (parts, _, mut visual) = host(
         cx,
         |window, cx| Parts {
             page: cx.focus_handle(),
@@ -73,8 +73,9 @@ pub fn parts(cx: &mut TestAppContext) -> (Parts, &mut VisualTestContext) {
                 .child(part(&parts.menu_hidden).child(parts.menu.clone()))
         },
     );
+    let cx = &mut visual;
     cx.move_focus(&parts.page);
-    (parts, cx)
+    (parts, visual)
 }
 
 pub fn set(flag: &Flag, value: bool, cx: &mut VisualTestContext) {
@@ -89,12 +90,12 @@ pub fn ask(dialog: &Entity<AlertDialog>, log: &Log, cx: &mut VisualTestContext) 
         Confirm::Done
     });
     cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(options, window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 pub fn show(state: &Entity<PopoverState>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 pub fn dismiss(dialog: &Entity<AlertDialog>, cx: &mut VisualTestContext) {
@@ -113,7 +114,7 @@ fn popover_is_open(state: &Entity<PopoverState>, cx: &mut VisualTestContext) -> 
 /// GPUI does not render the view at all, so only the frames that pass show that it is hidden.
 #[gpui::test]
 fn a_dialog_that_was_never_drawn_does_not_confirm(cx: &mut TestAppContext) {
-    let ((page, dialog, _view), _, cx) = host(
+    let ((page, dialog, _view), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let dialog = cx.new(|cx| AlertDialog::new(window, cx));
@@ -136,7 +137,7 @@ fn a_dialog_that_was_never_drawn_does_not_confirm(cx: &mut TestAppContext) {
     for _ in 0..3 {
         cx.press("tab enter");
         assert!(taken(&log).is_empty() && is_open(&dialog, cx));
-        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.update(|window, cx| window.run_next_frame_callbacks(cx));
         cx.redraw();
     }
     assert!(cx.has_focus(&page));
@@ -147,7 +148,7 @@ fn many_popovers_with_nested_ones_stay_beneath_a_dialog(cx: &mut TestAppContext)
     const CHAINS: usize = 24;
     let log = Log::default();
     let presses = log.clone();
-    let ((chains, dialog), _, cx) = host(
+    let ((chains, dialog), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let mut chain = || -> [Entity<PopoverState>; 3] {
@@ -192,7 +193,7 @@ fn many_popovers_with_nested_ones_stay_beneath_a_dialog(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn a_returning_dialog_leaves_unrelated_surfaces_in_place(cx: &mut TestAppContext) {
-    let (parts, cx) = parts(cx);
+    let (parts, ref mut cx) = parts(cx);
     ask(&parts.first, &parts.log, cx);
     set(&parts.first_hidden, true, cx);
     set(&parts.popover_hidden, true, cx);
@@ -209,7 +210,7 @@ fn a_returning_dialog_leaves_unrelated_surfaces_in_place(cx: &mut TestAppContext
 
 #[gpui::test]
 fn focus_does_not_return_to_a_dialog_that_was_hidden(cx: &mut TestAppContext) {
-    let (parts, cx) = parts(cx);
+    let (parts, ref mut cx) = parts(cx);
     for show_again in [false, true] {
         ask(&parts.first, &parts.log, cx);
         cx.press("tab");
@@ -241,20 +242,20 @@ pub fn open_menu(parts: &Parts, cx: &mut VisualTestContext) {
             menu.open(at(200., 200.), options, window, cx);
         });
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     set(&parts.menu_hidden, false, cx);
 }
 
 pub fn close_menu(parts: &Parts, cx: &mut VisualTestContext) {
     cx.update(|window, cx| parts.menu.update(cx, |menu, cx| menu.close(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn focus_does_not_return_to_a_field_first_drawn_beneath_a_dialog(cx: &mut TestAppContext) {
     for hidden in [false, true] {
         let mut cx = cx.new_app();
-        let (parts, cx) = parts(&mut cx);
+        let (parts, ref mut cx) = parts(&mut cx);
         cx.update(|window, cx| {
             parts.popover.update(cx, |state, cx| state.open(window, cx));
             window.focus(&parts.field, cx);
@@ -263,7 +264,7 @@ fn focus_does_not_return_to_a_field_first_drawn_beneath_a_dialog(cx: &mut TestAp
                 .first
                 .update(cx, |dialog, cx| dialog.open(options, window, cx));
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.shows("field") && is_open(&parts.first, cx));
         set(&parts.popover_hidden, hidden, cx);
         dismiss(&parts.first, cx);
@@ -276,7 +277,7 @@ fn focus_does_not_return_to_a_field_first_drawn_beneath_a_dialog(cx: &mut TestAp
 fn a_menu_returns_focus_into_a_popover_that_was_hidden_meanwhile(cx: &mut TestAppContext) {
     for hides in [false, true] {
         let mut cx = cx.new_app();
-        let (parts, cx) = parts(&mut cx);
+        let (parts, ref mut cx) = parts(&mut cx);
         open_menu(&parts, cx);
         set(&parts.menu_hidden, true, cx);
         show(&parts.popover, cx);
@@ -296,7 +297,7 @@ fn a_menu_returns_focus_into_a_popover_that_was_hidden_meanwhile(cx: &mut TestAp
 fn a_menu_and_a_popover_do_not_return_focus_to_each_other(cx: &mut TestAppContext) {
     for menu_first in [false, true] {
         let mut cx = cx.new_app();
-        let (parts, cx) = parts(&mut cx);
+        let (parts, ref mut cx) = parts(&mut cx);
         open_menu(&parts, cx);
         show(&parts.popover, cx);
         cx.move_focus(&parts.field);
@@ -313,7 +314,7 @@ fn a_menu_and_a_popover_do_not_return_focus_to_each_other(cx: &mut TestAppContex
                 .popover
                 .update(cx, |state, cx| state.close(window, cx))
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         close_menu(&parts, cx);
         assert!(cx.has_focus(&parts.page), "menu first: {menu_first}");
     }
@@ -321,7 +322,7 @@ fn a_menu_and_a_popover_do_not_return_focus_to_each_other(cx: &mut TestAppContex
 
 #[gpui::test]
 fn focus_returns_to_a_popover_that_was_shown_again(cx: &mut TestAppContext) {
-    let (parts, cx) = parts(cx);
+    let (parts, ref mut cx) = parts(cx);
     show(&parts.popover, cx);
     cx.move_focus(&parts.field);
     ask(&parts.second, &parts.log, cx);
@@ -338,7 +339,7 @@ fn focus_returns_to_a_popover_that_was_shown_again(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn reopening_a_hidden_menu_leaves_focus_until_it_is_shown(cx: &mut TestAppContext) {
-    let (parts, cx) = parts(cx);
+    let (parts, ref mut cx) = parts(cx);
     let open = |name: &'static str, cx: &mut VisualTestContext| {
         let log = parts.log.clone();
         let item = MenuItem::new(name, move |_, _| note(&log, name));
@@ -352,7 +353,7 @@ fn reopening_a_hidden_menu_leaves_focus_until_it_is_shown(cx: &mut TestAppContex
                 );
             })
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     open("Copy", cx);
     set(&parts.menu_hidden, true, cx);
@@ -368,11 +369,8 @@ fn reopening_a_hidden_menu_leaves_focus_until_it_is_shown(cx: &mut TestAppContex
 }
 
 /// The panel is declared outside the part that holds its anchor.
-fn split(
-    cached: bool,
-    cx: &mut TestAppContext,
-) -> (Entity<PopoverState>, Flag, &mut VisualTestContext) {
-    let ((state, hidden, _), _, cx) = host(
+fn split(cached: bool, cx: &mut TestAppContext) -> (Entity<PopoverState>, Flag, VisualTestContext) {
+    let ((state, hidden, _), _, visual) = host(
         cx,
         |window, cx| {
             let state = cx.new(|cx| PopoverState::new(window, cx));
@@ -400,19 +398,20 @@ fn split(
                 .child(anchored_popover(state, panel))
         },
     );
-    (state, hidden, cx)
+
+    (state, hidden, visual)
 }
 
 #[gpui::test]
 fn a_popover_hides_with_the_part_that_holds_its_anchor(cx: &mut TestAppContext) {
     for cached in [false, true] {
         let mut cx = cx.new_app();
-        let (state, hidden, cx) = split(cached, &mut cx);
+        let (state, hidden, ref mut cx) = split(cached, &mut cx);
         show(&state, cx);
         assert!(cx.shows("panel"));
         // Redrawing only the page reuses a cached anchor, which is still there.
         cx.update(|_, cx| cx.notify(state.entity_id()));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(cx.shows("panel"), "cached: {cached}");
         set(&hidden, true, cx);
         assert!(!cx.shows("panel"), "cached: {cached}");
@@ -426,7 +425,7 @@ fn a_press_where_a_clipped_anchor_would_be_is_outside(cx: &mut TestAppContext) {
     // The clipping box ends at 300. Half of the first anchor can be seen, and none of the second.
     for (top, press, closes) in [(85., 295., false), (85., 305., true), (120., 330., true)] {
         let mut cx = cx.new_app();
-        let (state, _, cx) = host(
+        let (state, _, ref mut cx) = host(
             &mut cx,
             |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
             move |state, _, _| {
@@ -448,7 +447,7 @@ fn a_press_where_a_clipped_anchor_would_be_is_outside(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dialog_keeps_focus_in_the_window_it_moved_to(cx: &mut TestAppContext) {
-    let (dialog, _, cx) = host(
+    let (dialog, _, ref mut cx) = host(
         cx,
         |window, cx| cx.new(|cx| AlertDialog::new(window, cx)),
         |_, _, _| div(),
@@ -456,7 +455,7 @@ fn a_dialog_keeps_focus_in_the_window_it_moved_to(cx: &mut TestAppContext) {
     let moved = dialog.clone();
     let shown = Flag::default();
     let drawn = shown.clone();
-    let (page, _, cx) = host(
+    let (page, _, ref mut cx) = host(
         cx,
         |_, cx| cx.focus_handle(),
         move |page, _, _| {
@@ -483,7 +482,7 @@ fn a_dialog_keeps_focus_in_the_window_it_moved_to(cx: &mut TestAppContext) {
     let third = Flag::default();
     let drawn = third.clone();
     ask(&dialog, &log, cx);
-    let (page, _, cx) = host(
+    let (page, _, ref mut cx) = host(
         cx,
         |_, cx| cx.focus_handle(),
         move |page, _, _| {
@@ -504,7 +503,7 @@ fn a_dialog_keeps_focus_in_the_window_it_moved_to(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn focus_does_not_return_to_a_tooltip_panel_that_closed(cx: &mut TestAppContext) {
-    let ((page, copy, dialog), _, cx) = host(
+    let ((page, copy, dialog), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let dialog = cx.new(|cx| AlertDialog::new(window, cx));
@@ -546,7 +545,7 @@ fn focus_leaves_a_tooltip_panel_that_closes(cx: &mut TestAppContext) {
         let mut cx = cx.new_app();
         let ended = Flag::default();
         let gone = ended.clone();
-        let ((page, copy), _, cx) = host(
+        let ((page, copy), _, ref mut cx) = host(
             &mut cx,
             |_, cx| (cx.focus_handle(), cx.focus_handle()),
             move |(page, copy), _, _| {
@@ -579,7 +578,7 @@ fn focus_leaves_a_tooltip_panel_that_closes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn closing_a_tooltip_leaves_focus_elsewhere_alone(cx: &mut TestAppContext) {
-    let ((page, other), _, cx) = host(
+    let ((page, other), _, ref mut cx) = host(
         cx,
         |_, cx| (cx.focus_handle(), cx.focus_handle()),
         |(page, other), _, _| {
@@ -604,7 +603,7 @@ fn closing_a_tooltip_leaves_focus_elsewhere_alone(cx: &mut TestAppContext) {
 fn popovers_stay_open_in_a_hidden_part(cx: &mut TestAppContext) {
     for cached in [false, true] {
         let mut cx = cx.new_app();
-        let ((outer, inner, hidden, _), _, cx) = host(
+        let ((outer, inner, hidden, _), _, ref mut cx) = host(
             &mut cx,
             |window, cx| {
                 let outer = cx.new(|cx| PopoverState::new(window, cx));
@@ -653,7 +652,7 @@ fn popovers_stay_open_in_a_hidden_part(cx: &mut TestAppContext) {
 /// The panel is drawn by a cached view of its own, which does not see the anchor move.
 #[gpui::test]
 fn a_cached_panel_follows_its_anchor(cx: &mut TestAppContext) {
-    let ((state, top, _), page, cx) =
+    let ((state, top, _), page, ref mut cx) =
         host(
             cx,
             |window, cx| {
@@ -682,7 +681,7 @@ fn a_cached_panel_follows_its_anchor(cx: &mut TestAppContext) {
     let move_to = |to: f32, cx: &mut VisualTestContext| {
         top.set(to);
         page.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
+        cx.settle();
     };
     move_to(30., cx);
     assert_eq!(cx.bounds("panel").origin, start + at(0., 20.));
@@ -693,15 +692,15 @@ fn a_cached_panel_follows_its_anchor(cx: &mut TestAppContext) {
 }
 
 /// A window that draws `dialog` while the flag is set, with a page that can hold focus.
-fn window_for<'a>(
+fn window_for(
     dialog: &Entity<AlertDialog>,
     shown: bool,
-    cx: &'a mut TestAppContext,
-) -> (FocusHandle, Flag, &'a mut VisualTestContext) {
+    cx: &mut TestAppContext,
+) -> (FocusHandle, Flag, VisualTestContext) {
     let dialog = dialog.clone();
     let flag = Flag::default();
     let drawn = flag.clone();
-    let (page, _, cx) = host(
+    let (page, _, mut visual) = host(
         cx,
         |_, cx| cx.focus_handle(),
         move |page, _, _| {
@@ -711,9 +710,10 @@ fn window_for<'a>(
                 .when(drawn.get(), |page| page.child(dialog.clone()))
         },
     );
+    let cx = &mut visual;
     cx.move_focus(&page);
     set(&flag, shown, cx);
-    (page, flag, cx)
+    (page, flag, visual)
 }
 
 #[gpui::test]
@@ -724,7 +724,7 @@ fn a_pending_dialog_settles_in_the_window_it_moved_to(cx: &mut TestAppContext) {
             let dialog = cx
                 .add_empty_window()
                 .update(|window, cx| cx.new(|cx| AlertDialog::new(window, cx)));
-            let (_, shown_in_source, source) = window_for(&dialog, true, &mut cx);
+            let (_, shown_in_source, ref mut source) = window_for(&dialog, true, &mut cx);
             let options = AlertDialogOptions::new("Delete layout?").on_confirm(move |_, cx| {
                 let timer = cx.background_executor().timer(Duration::from_millis(500));
                 Confirm::Pending(cx.spawn(async move |_| {
@@ -735,12 +735,12 @@ fn a_pending_dialog_settles_in_the_window_it_moved_to(cx: &mut TestAppContext) {
             source.update(|window, cx| {
                 dialog.update(cx, |dialog, cx| dialog.open(options, window, cx))
             });
-            source.run_until_parked();
+            source.run_until_parked_with_frame();
             source.press("tab enter");
             let mut source = source.clone();
             let mut other = source.clone();
             shown_in_source.set(false);
-            let (page, _, cx) = window_for(&dialog, true, &mut other);
+            let (page, _, ref mut cx) = window_for(&dialog, true, &mut other);
             if close_source {
                 source.update(|window, _| window.remove_window());
             }
@@ -757,7 +757,7 @@ fn a_pending_dialog_settles_in_the_window_it_moved_to(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_reopened_dialog_forgets_where_an_earlier_opening_returned_focus(cx: &mut TestAppContext) {
-    let (parts, cx) = parts(cx);
+    let (parts, ref mut cx) = parts(cx);
     show(&parts.popover, cx);
     cx.move_focus(&parts.field);
     ask(&parts.second, &parts.log, cx);
@@ -775,13 +775,13 @@ fn moving_a_dialog_returns_focus_in_the_window_it_left(cx: &mut TestAppContext) 
     let dialog = cx
         .add_empty_window()
         .update(|window, cx| cx.new(|cx| AlertDialog::new(window, cx)));
-    let (source_page, in_source, source) = window_for(&dialog, true, cx);
+    let (source_page, in_source, ref mut source) = window_for(&dialog, true, cx);
     ask(&dialog, &Log::default(), source);
     assert!(!source.has_focus(&source_page));
     let mut source = source.clone();
     let mut other = source.clone();
     in_source.set(false);
-    let (page, _, cx) = window_for(&dialog, true, &mut other);
+    let (page, _, ref mut cx) = window_for(&dialog, true, &mut other);
     assert!(!cx.has_focus(&page) && is_open(&dialog, cx));
     assert!(source.has_focus(&source_page));
     cx.press("escape");
@@ -793,7 +793,7 @@ fn a_collapsed_clipping_box_hides_a_popover(cx: &mut TestAppContext) {
     // An anchor without a size only marks a place, so it stays.
     for (height, anchor, shown) in [(0., 30., false), (0., 0., true), (1., 30., true)] {
         let mut cx = cx.new_app();
-        let (state, _, cx) =
+        let (state, _, ref mut cx) =
             host(
                 &mut cx,
                 |window, cx| cx.new(|cx| PopoverState::new(window, cx)),

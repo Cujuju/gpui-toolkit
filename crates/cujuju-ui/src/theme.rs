@@ -149,7 +149,7 @@ mod tests {
 
     #[track_caller]
     fn assert_painted(window: WindowHandle<Painted>, expected: Theme, cx: &mut TestAppContext) {
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let painted = window.read_with(cx, |view, _| view.0).unwrap();
         assert_eq!(painted, Some(expected));
     }
@@ -172,7 +172,7 @@ mod tests {
     fn close(window: WindowHandle<Painted>, cx: &mut TestAppContext) {
         let closed = window.update(cx, |_, window, _| window.remove_window());
         closed.unwrap();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
 
     #[gpui::test]

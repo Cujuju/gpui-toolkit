@@ -128,19 +128,23 @@ fn log(child: Child, seen: Phases, cx: &mut Context<VirtualLog>) -> VirtualLog {
     view
 }
 
-struct Touch<'a> {
+fn pan_distance() -> f64 {
+    f64::from(PAN) - f64::from(gpui::GestureTuning::default().touch_slop)
+}
+
+struct Touch {
     x: f32,
     view: Entity<VirtualLog>,
-    cx: &'a mut VisualTestContext,
+    cx: VisualTestContext,
     seen: Phases,
     id: u64,
     y: f32,
     count: usize,
 }
 
-impl<'a> Touch<'a> {
+impl Touch {
     /// Starts away from the live edge, so corrections must preserve a reading position.
-    fn new(child: Child, cx: &'a mut TestAppContext) -> Self {
+    fn new(child: Child, cx: &mut TestAppContext) -> Self {
         let seen = Phases::default();
         let phases = seen.clone();
         let (view, cx) = cx.add_window_view(move |_, cx| log(child, phases, cx));
@@ -148,24 +152,25 @@ impl<'a> Touch<'a> {
     }
 
     /// Touches the first of two logs, whose rows hold the child.
-    fn pair(child: Child, cx: &'a mut TestAppContext) -> (Self, Entity<Pair>) {
+    fn pair(child: Child, cx: &mut TestAppContext) -> (Self, Entity<Pair>) {
         let (pair, cx) = cx.add_window_view(|_, cx| Pair {
             logs: std::array::from_fn(|_| cx.new(|cx| log(child, Phases::default(), cx))),
             first: Slot::Shown,
             alone: false,
         });
-        let view = pair.read_with(cx, |p, _| p.logs[0].clone());
+        let view = pair.read_with(&cx, |p, _| p.logs[0].clone());
         (Self::open(view, VIEW / 4., Phases::default(), cx), pair)
     }
 
-    fn open(view: Entity<VirtualLog>, x: f32, seen: Phases, cx: &'a mut VisualTestContext) -> Self {
+    fn open(view: Entity<VirtualLog>, x: f32, seen: Phases, mut cx: VisualTestContext) -> Self {
         cx.simulate_resize(size(px(VIEW), px(VIEW)));
-        cx.run_until_parked();
-        view.update(cx, |v, cx| {
+        cx.run_until_parked_with_frame();
+        cx.run_until_parked_with_frame();
+        view.update(&mut cx, |v, cx| {
             assert!(v.log.scroll_to_key(READING, Align::Center));
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         Self {
             x,
             view,
@@ -210,7 +215,7 @@ impl<'a> Touch<'a> {
             self.send(TouchPhase::Ended, 0.);
             let lifted = self.offset();
             std::thread::sleep(STILL);
-            self.cx.update(|w, cx| w.simulate_next_frame(cx));
+            self.cx.update(|w, cx| w.run_next_frame_callbacks(cx));
             if self.offset() > lifted {
                 return;
             }
@@ -219,10 +224,10 @@ impl<'a> Touch<'a> {
     }
 
     fn rest(&mut self) {
-        self.cx.executor().advance_clock(REST);
+        self.cx.advance_clock(REST);
         for _ in 0..QUIET_FRAMES {
-            self.cx.update(|w, cx| w.simulate_next_frame(cx));
-            self.cx.run_until_parked();
+            self.cx.update(|w, cx| w.run_next_frame_callbacks(cx));
+            self.cx.run_until_parked_with_frame();
         }
     }
 
@@ -230,15 +235,15 @@ impl<'a> Touch<'a> {
     fn append(&mut self) {
         self.count += APPENDED;
         let count = self.count;
-        self.view.update(self.cx, |v, cx| {
+        self.view.update(&mut self.cx, |v, cx| {
             v.log.replace(rows(0..count));
             cx.notify();
         });
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     fn read<T>(&mut self, read: impl FnOnce(&VirtualLog) -> T) -> T {
-        self.view.read_with(self.cx, |v, _| read(v))
+        self.view.read_with(&self.cx, |v, _| read(v))
     }
     fn place(&mut self) -> f64 {
         self.read(|v| v.log.bottom_of(READING).unwrap())
@@ -282,7 +287,7 @@ fn still_lift_ends_the_pan(cx: &mut TestAppContext) {
     t.pan();
     std::thread::sleep(STILL);
     t.send(TouchPhase::Ended, 0.);
-    assert_eq!(t.offset() - start, f64::from(PAN));
+    assert_eq!(t.offset() - start, pan_distance());
     t.assert_settles();
 }
 
@@ -335,7 +340,7 @@ fn correction_before_the_pan_keeps_its_travel_exact(cx: &mut TestAppContext) {
     t.rest();
     assert_eq!(t.place(), place);
     t.send(TouchPhase::Moved, PAN);
-    assert_eq!(t.place(), place - f64::from(PAN));
+    assert_eq!(t.place(), place - pan_distance());
     t.send(TouchPhase::Cancelled, 0.);
     t.assert_settles();
 }
@@ -382,17 +387,17 @@ fn child_that_captures_the_release_cannot_hide_it(cx: &mut TestAppContext) {
 }
 
 fn place(pair: &Entity<Pair>, first: Slot, t: &mut Touch) {
-    pair.update(t.cx, |p, cx| {
+    pair.update(&mut t.cx, |p, cx| {
         p.first = first;
         cx.notify();
     });
-    t.cx.run_until_parked();
+    t.cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn log_that_misses_the_release_settles_when_it_returns(cx: &mut TestAppContext) {
     let (mut t, pair) = Touch::pair(Child::Plain, cx);
-    pair.update(t.cx, |p, _| p.alone = true);
+    pair.update(&mut t.cx, |p, _| p.alone = true);
     for away in [Slot::Unmounted, Slot::Hidden] {
         t.pan();
         place(&pair, away, &mut t);
@@ -432,76 +437,76 @@ fn stray_mouse_move_does_not_release_a_pan(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_touch_ending_elsewhere_does_not_release_the_mouse(cx: &mut TestAppContext) {
     let (mut t, pair) = Touch::pair(Child::Plain, cx);
-    let second = pair.read_with(t.cx, |p, _| p.logs[1].clone());
+    let second = pair.read_with(&t.cx, |p, _| p.logs[1].clone());
     let held = point(px(VIEW * 3. / 4.), px(VIEW / 2.));
     t.cx.simulate_mouse_down(held, MouseButton::Left, Modifiers::none());
     t.pan();
     t.send(TouchPhase::Cancelled, 0.);
     t.rest();
-    assert!(second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+    assert!(second.read_with(&t.cx, |v, _| v.log.is_scrolling()));
     t.send(TouchPhase::Started, 0.);
     t.send(TouchPhase::Ended, 0.);
     t.rest();
     assert!(
-        second.read_with(t.cx, |v, _| v.log.is_scrolling()),
+        second.read_with(&t.cx, |v, _| v.log.is_scrolling()),
         "a tap released the mouse"
     );
     t.cx.simulate_mouse_up(held, MouseButton::Right, Modifiers::none());
     t.rest();
     assert!(
-        second.read_with(t.cx, |v, _| v.log.is_scrolling()),
+        second.read_with(&t.cx, |v, _| v.log.is_scrolling()),
         "another button released the mouse"
     );
     t.cx.simulate_mouse_up(held, MouseButton::Left, Modifiers::none());
     t.rest();
-    assert!(!second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+    assert!(!second.read_with(&t.cx, |v, _| v.log.is_scrolling()));
     t.assert_settles();
 }
 
 #[gpui::test]
 fn a_captured_tap_does_not_hide_the_mouse_release(cx: &mut TestAppContext) {
     let (mut t, pair) = Touch::pair(Child::CapturesReleases, cx);
-    let second = pair.read_with(t.cx, |p, _| p.logs[1].clone());
+    let second = pair.read_with(&t.cx, |p, _| p.logs[1].clone());
     let held = point(px(VIEW * 3. / 4.), px(VIEW / 2.));
     t.cx.simulate_mouse_down(held, MouseButton::Left, Modifiers::none());
     t.send(TouchPhase::Started, 0.);
     t.send(TouchPhase::Ended, 0.);
     t.rest();
-    assert!(second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+    assert!(second.read_with(&t.cx, |v, _| v.log.is_scrolling()));
     // The first log's rows stop this release before the second log's own listeners.
     let first = point(px(t.x), px(VIEW / 2.));
     t.cx.simulate_mouse_up(first, MouseButton::Left, Modifiers::none());
     t.rest();
-    assert!(!second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+    assert!(!second.read_with(&t.cx, |v, _| v.log.is_scrolling()));
 }
 
 #[gpui::test]
 fn a_captured_tap_does_not_release_the_mouse(cx: &mut TestAppContext) {
     let (mut t, pair) = Touch::pair(Child::CapturesPresses, cx);
-    let second = pair.read_with(t.cx, |p, _| p.logs[1].clone());
+    let second = pair.read_with(&t.cx, |p, _| p.logs[1].clone());
     // The second log's rows stop presses too, so press below them.
-    second.update(t.cx, |v, cx| {
+    second.update(&mut t.cx, |v, cx| {
         v.log.replace(rows(0..1));
         cx.notify();
     });
-    t.cx.run_until_parked();
+    t.cx.run_until_parked_with_frame();
     let held = point(px(VIEW * 3. / 4.), px(VIEW / 2.));
     t.cx.simulate_mouse_down(held, MouseButton::Left, Modifiers::none());
-    assert!(second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+    assert!(second.read_with(&t.cx, |v, _| v.log.is_scrolling()));
     t.send(TouchPhase::Started, 0.);
     t.send(TouchPhase::Ended, 0.);
     t.rest();
-    assert!(second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+    assert!(second.read_with(&t.cx, |v, _| v.log.is_scrolling()));
     t.cx.simulate_mouse_up(held, MouseButton::Left, Modifiers::none());
     t.rest();
-    assert!(!second.read_with(t.cx, |v, _| v.log.is_scrolling()));
+    assert!(!second.read_with(&t.cx, |v, _| v.log.is_scrolling()));
 }
 
 #[gpui::test]
 fn a_captured_pan_end_reaches_the_other_log(cx: &mut TestAppContext) {
     let (mut t, pair) = Touch::pair(Child::CapturesReleases, cx);
     t.x = VIEW * 3. / 4.;
-    t.view = pair.read_with(t.cx, |p, _| p.logs[1].clone());
+    t.view = pair.read_with(&t.cx, |p, _| p.logs[1].clone());
     t.pan();
     assert!(t.scrolling());
     t.send(TouchPhase::Cancelled, 0.);
@@ -537,19 +542,19 @@ fn moves_to_another_window(held: bool, cx: &mut TestAppContext) {
     let view = t.view.clone();
     // The new window paints the log before the old one drops its listeners.
     let next = t.cx.add_window(move |_, _| Host(view));
-    let cx = &mut VisualTestContext::from_window(next.into(), t.cx);
+    let cx = &mut VisualTestContext::from_window(next.into(), &t.cx);
     cx.simulate_resize(size(px(VIEW), px(VIEW)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     // The old window paints it once more, then closes without repainting the new one.
     t.cx.update(|w, _| w.refresh());
-    t.cx.run_until_parked();
+    t.cx.run_until_parked_with_frame();
     t.cx.update(|w, _| w.remove_window());
     let log = t.view;
     let settled = |cx: &mut VisualTestContext| {
-        cx.executor().advance_clock(REST);
+        cx.advance_clock(REST);
         for _ in 0..QUIET_FRAMES {
-            cx.update(|w, cx| w.simulate_next_frame(cx));
-            cx.run_until_parked();
+            cx.update(|w, cx| w.run_next_frame_callbacks(cx));
+            cx.run_until_parked_with_frame();
         }
         !log.read_with(cx, |v, _| v.log.is_scrolling())
     };
@@ -571,15 +576,15 @@ fn a_second_window_showing_the_log_keeps_the_hold(cx: &mut TestAppContext) {
     let mut t = Touch::new(Child::Plain, cx);
     let view = t.view.clone();
     let next = t.cx.add_window(move |_, _| Host(view));
-    let other = &mut VisualTestContext::from_window(next.into(), t.cx);
+    let other = &mut VisualTestContext::from_window(next.into(), &t.cx);
     other.simulate_resize(size(px(VIEW), px(VIEW)));
     let rest = |t: &mut Touch, other: &mut VisualTestContext| {
-        other.executor().advance_clock(REST);
+        other.advance_clock(REST);
         for _ in 0..QUIET_FRAMES {
-            for cx in [&mut *t.cx, &mut *other] {
-                cx.update(|w, cx| w.simulate_next_frame(cx));
+            for cx in [&mut t.cx, &mut *other] {
+                cx.update(|w, cx| w.run_next_frame_callbacks(cx));
                 cx.update(|w, _| w.refresh());
-                cx.run_until_parked();
+                cx.run_until_parked_with_frame();
             }
         }
     };
@@ -597,17 +602,17 @@ fn a_shared_log_settles_when_its_scrolling_window_hides(cx: &mut TestAppContext)
     let mut t = Touch::new(Child::Plain, cx);
     let view = t.view.clone();
     let next = t.cx.add_window(move |_, _| Host(view));
-    let other = &mut VisualTestContext::from_window(next.into(), t.cx);
+    let other = &mut VisualTestContext::from_window(next.into(), &t.cx);
     other.simulate_resize(size(px(VIEW), px(VIEW)));
     t.pan();
     t.send(TouchPhase::Cancelled, 0.);
     assert!(t.scrolling());
     t.cx.simulate_visibility_change(WindowVisibility::Hidden);
     // A hidden window runs no frames.
-    other.executor().advance_clock(REST);
+    other.advance_clock(REST);
     for _ in 0..QUIET_FRAMES {
-        other.update(|w, cx| w.simulate_next_frame(cx));
-        other.run_until_parked();
+        other.update(|w, cx| w.run_next_frame_callbacks(cx));
+        other.run_until_parked_with_frame();
     }
     assert!(!t.scrolling());
 }
@@ -617,7 +622,7 @@ fn a_hidden_window_does_not_take_over_the_frames(cx: &mut TestAppContext) {
     let mut t = Touch::new(Child::Plain, cx);
     let view = t.view.clone();
     let next = t.cx.add_window(|_, _| Empty);
-    let other = &mut VisualTestContext::from_window(next.into(), t.cx);
+    let other = &mut VisualTestContext::from_window(next.into(), &t.cx);
     other.simulate_visibility_change(WindowVisibility::Hidden);
     t.pan();
     t.send(TouchPhase::Cancelled, 0.);
@@ -646,8 +651,9 @@ fn a_drag_that_ends_outside_the_app_releases_the_mouse(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_tap_lets_go_of_a_held_row(cx: &mut TestAppContext) {
     let mut t = Touch::new(Child::Plain, cx);
-    t.view
-        .update(t.cx, |v, _| assert!(v.log.hold_row(READING, Align::Center)));
+    t.view.update(&mut t.cx, |v, _| {
+        assert!(v.log.hold_row(READING, Align::Center))
+    });
     assert!(t.read(|v| v.log.holding().is_some()));
     t.send(TouchPhase::Started, 0.);
     t.send(TouchPhase::Ended, 0.);

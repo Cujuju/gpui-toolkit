@@ -20,7 +20,7 @@ pub(crate) fn touch(phase: TouchPhase, position: Point<Pixels>, cx: &mut VisualT
         position,
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn tap(position: Point<Pixels>, cx: &mut VisualTestContext) {
@@ -28,16 +28,17 @@ fn tap(position: Point<Pixels>, cx: &mut VisualTestContext) {
     touch(TouchPhase::Ended, position, cx);
 }
 
-fn asked(cx: &mut TestAppContext) -> (Stage, &mut VisualTestContext) {
-    let (stage, cx) = stage(stacks(0, 0), cx);
+fn asked(cx: &mut TestAppContext) -> (Stage, VisualTestContext) {
+    let (stage, mut visual) = stage(stacks(0, 0), cx);
+    let cx = &mut visual;
     stage.ask(cx);
-    cx.run_until_parked();
-    (stage, cx)
+    cx.run_until_parked_with_frame();
+    (stage, visual)
 }
 
 #[gpui::test]
 fn a_tap_acts_on_the_button_it_began_on(cx: &mut TestAppContext) {
-    let (stage, cx) = asked(cx);
+    let (stage, ref mut cx) = asked(cx);
     let (confirm, cancel) = (cx.bounds(CONFIRM).center(), cx.bounds(CANCEL).center());
     touch(TouchPhase::Started, confirm, cx);
     assert!(stage.asks(cx));
@@ -45,14 +46,14 @@ fn a_tap_acts_on_the_button_it_began_on(cx: &mut TestAppContext) {
     assert_eq!(taken(&stage.pressed), ["confirmed"]);
     assert!(!stage.asks(cx));
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     tap(cancel, cx);
     assert!(taken(&stage.pressed).is_empty() && !stage.asks(cx));
 }
 
 #[gpui::test]
 fn a_touch_from_an_earlier_opening_does_not_confirm(cx: &mut TestAppContext) {
-    let (stage, cx) = asked(cx);
+    let (stage, ref mut cx) = asked(cx);
     let at = cx.bounds(CONFIRM).center();
     touch(TouchPhase::Started, at, cx);
     let log = stage.pressed.clone();
@@ -66,7 +67,7 @@ fn a_touch_from_an_earlier_opening_does_not_confirm(cx: &mut TestAppContext) {
             dialog.open(again, window, cx);
         });
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(at, cx.bounds(CONFIRM).center());
     touch(TouchPhase::Ended, at, cx);
     assert!(taken(&stage.pressed).is_empty() && stage.asks(cx));
@@ -76,12 +77,12 @@ fn a_touch_from_an_earlier_opening_does_not_confirm(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_touch_that_began_on_the_page_does_not_confirm(cx: &mut TestAppContext) {
-    let (stage, cx) = asked(cx);
+    let (stage, ref mut cx) = asked(cx);
     let at = cx.bounds(CONFIRM).center();
     cx.press("escape");
     touch(TouchPhase::Started, at, cx);
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(at, cx.bounds(CONFIRM).center());
     touch(TouchPhase::Ended, at, cx);
     assert!(taken(&stage.pressed).is_empty() && stage.asks(cx));
@@ -89,7 +90,7 @@ fn a_touch_that_began_on_the_page_does_not_confirm(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_cancelled_touch_leaves_nothing_behind(cx: &mut TestAppContext) {
-    let (stage, cx) = asked(cx);
+    let (stage, ref mut cx) = asked(cx);
     let button = cx.bounds(CONFIRM);
     touch(TouchPhase::Started, button.center(), cx);
     touch(TouchPhase::Cancelled, button.center(), cx);
@@ -106,7 +107,7 @@ fn a_cancelled_touch_leaves_nothing_behind(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_touch_while_pending_does_not_retry_after_failure(cx: &mut TestAppContext) {
     const WORK: Duration = Duration::from_millis(200);
-    let (stage, cx) = stage(stacks(0, 0), cx);
+    let (stage, ref mut cx) = stage(stacks(0, 0), cx);
     let log = stage.pressed.clone();
     let options = AlertDialogOptions::new("Delete layout?")
         .on_confirm(move |_, cx| {
@@ -123,7 +124,7 @@ fn a_touch_while_pending_does_not_retry_after_failure(cx: &mut TestAppContext) {
         let dialog = &stage.dialog;
         dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let at = cx.bounds(CONFIRM).center();
     tap(at, cx);
     touch(TouchPhase::Started, at, cx);
@@ -135,14 +136,14 @@ fn a_touch_while_pending_does_not_retry_after_failure(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dialog_still_scrolls_by_touch(cx: &mut TestAppContext) {
-    let (stage, cx) = stage(stacks(0, 0), cx);
+    let (stage, ref mut cx) = stage(stacks(0, 0), cx);
     cx.simulate_resize(size(px(500.), px(200.)));
     let options = AlertDialogOptions::new("Title").description("Long text. ".repeat(200));
     cx.update(|window, cx| {
         let dialog = &stage.dialog;
         dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     // Dragging from a button scrolls nothing and presses nothing.
     let start = cx.bounds(CONFIRM).center();
     touch(TouchPhase::Started, start, cx);
@@ -185,7 +186,7 @@ impl Render for Target {
 /// The dialog keeps the end of the touch from the page.
 #[gpui::test]
 fn a_touch_drag_ends_when_a_dialog_opens(cx: &mut TestAppContext) {
-    let ((stage, target), _, cx) = host(
+    let ((stage, target), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let target = cx.new(|cx| {
@@ -211,7 +212,7 @@ fn a_touch_drag_ends_when_a_dialog_opens(cx: &mut TestAppContext) {
         assert!(state(cx).0);
         if interrupted {
             stage.ask(cx);
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert_eq!(state(cx), (false, ends));
         }
         touch(TouchPhase::Ended, at(160., 85.), cx);
@@ -222,13 +223,14 @@ fn a_touch_drag_ends_when_a_dialog_opens(cx: &mut TestAppContext) {
     }
 }
 
-fn menu(cx: &mut TestAppContext) -> (Entity<ContextMenu>, &mut VisualTestContext) {
-    let (menu, _, cx) = host(
+fn menu(cx: &mut TestAppContext) -> (Entity<ContextMenu>, VisualTestContext) {
+    let (menu, _, visual) = host(
         cx,
         |window, cx| cx.new(|cx| ContextMenu::new(window, cx)),
         |menu, _, _| div().size_full().child(menu.clone()),
     );
-    (menu, cx)
+
+    (menu, visual)
 }
 
 fn show(menu: &Entity<ContextMenu>, log: &Log, row: &'static str, cx: &mut VisualTestContext) {
@@ -240,7 +242,7 @@ fn show(menu: &Entity<ContextMenu>, log: &Log, row: &'static str, cx: &mut Visua
             menu.open(at(100., 100.), options, window, cx)
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
@@ -248,7 +250,7 @@ fn a_press_does_not_run_the_entry_that_replaced_its_own(cx: &mut TestAppContext)
     for touched in [false, true] {
         let mut cx = cx.new_app();
         let log = Log::default();
-        let (menu, cx) = menu(&mut cx);
+        let (menu, ref mut cx) = menu(&mut cx);
         show(&menu, &log, "Select", cx);
         let at = cx.bounds("menu-Select").center();
         match touched {
@@ -261,7 +263,7 @@ fn a_press_does_not_run_the_entry_that_replaced_its_own(cx: &mut TestAppContext)
             true => touch(TouchPhase::Ended, at, cx),
             false => cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default()),
         }
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(taken(&log).is_empty(), "touched: {touched}");
         match touched {
             true => tap(at, cx),
@@ -274,21 +276,21 @@ fn a_press_does_not_run_the_entry_that_replaced_its_own(cx: &mut TestAppContext)
 #[gpui::test]
 fn releasing_another_button_does_not_run_an_entry(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, cx) = menu(cx);
+    let (menu, ref mut cx) = menu(cx);
     show(&menu, &log, "Cut", cx);
     let at = cx.bounds("menu-Cut").center();
     for button in [MouseButton::Left, MouseButton::Right] {
         cx.simulate_mouse_down(at, button, Modifiers::default());
     }
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(taken(&log).is_empty() && cx.shows("menu-Cut"));
 }
 
 #[gpui::test]
 fn taps_open_a_submenu_and_run_its_entry(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, cx) = menu(cx);
+    let (menu, ref mut cx) = menu(cx);
     let entry = log.clone();
     let row = MenuItem::new("One", move |_, _| note(&entry, "One"));
     let options = ContextMenuOptions::new([Submenu::new("Recent", [row.into()]).into()]);
@@ -297,7 +299,7 @@ fn taps_open_a_submenu_and_run_its_entry(cx: &mut TestAppContext) {
             menu.open(at(100., 100.), options, window, cx)
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let at = cx.bounds("menu-Recent").center();
     tap(at, cx);
     let at = cx.bounds("menu-One").center();
@@ -308,7 +310,7 @@ fn taps_open_a_submenu_and_run_its_entry(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_tap_that_ends_on_another_control_runs_neither(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (menu, cx) = menu(cx);
+    let (menu, ref mut cx) = menu(cx);
     let action = |label: &'static str| {
         let log = log.clone();
         move |_: &mut Window, _: &mut App| note(&log, label)
@@ -327,7 +329,7 @@ fn a_tap_that_ends_on_another_control_runs_neither(cx: &mut TestAppContext) {
             menu.open(at(100., 100.), options, window, cx)
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     // Near enough for GPUI to still see a tap.
     let edges = |from: &'static str, to: &'static str, cx: &mut VisualTestContext| {
         let (from, to) = (cx.bounds(from), cx.bounds(to));
@@ -365,7 +367,7 @@ fn a_tap_that_ends_on_another_control_runs_neither(cx: &mut TestAppContext) {
 /// The page sees the second touch begin, while the dialog is hidden.
 #[gpui::test]
 fn a_touch_that_began_while_the_dialog_was_hidden_does_not_confirm(cx: &mut TestAppContext) {
-    let ((stage, hidden), _, cx) = host(
+    let ((stage, hidden), _, ref mut cx) = host(
         cx,
         |window, cx| (Stage::new(&[], window, cx), Rc::new(Cell::new(false))),
         |(stage, hidden), _, _| {
@@ -377,7 +379,7 @@ fn a_touch_that_began_while_the_dialog_was_hidden_does_not_confirm(cx: &mut Test
         },
     );
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let at = cx.bounds(CONFIRM).center();
     touch(TouchPhase::Started, at, cx);
     touch(TouchPhase::Cancelled, at, cx);
@@ -397,7 +399,7 @@ fn a_touch_that_began_while_the_dialog_was_hidden_does_not_confirm(cx: &mut Test
 
 #[gpui::test]
 fn a_touch_that_began_while_the_menu_was_hidden_runs_nothing(cx: &mut TestAppContext) {
-    let ((menu, hidden), _, cx) = host(
+    let ((menu, hidden), _, ref mut cx) = host(
         cx,
         |window, cx| {
             (
@@ -429,7 +431,7 @@ fn a_touch_that_began_while_the_menu_was_hidden_runs_nothing(cx: &mut TestAppCon
 
 #[gpui::test]
 fn a_tap_on_a_disabled_row_does_not_run_one_that_takes_its_place(cx: &mut TestAppContext) {
-    let (menu, cx) = menu(cx);
+    let (menu, ref mut cx) = menu(cx);
     let log = Log::default();
     let seen = log.clone();
     let shown = Rc::new(Cell::new(true));
@@ -442,7 +444,7 @@ fn a_tap_on_a_disabled_row_does_not_run_one_that_takes_its_place(cx: &mut TestAp
         MenuItem::new("Disabled", |_, _| {}).disabled(true).into(),
     ]);
     cx.update(|window, cx| menu.update(cx, |m, cx| m.open(at(100., 100.), options, window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let p = cx.bounds("menu-Delete").center();
     tap(p, cx);
     assert_eq!(taken(&log), ["Delete"]);

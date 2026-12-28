@@ -123,7 +123,7 @@ impl Stage {
         });
         for state in states {
             cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
         }
     }
 
@@ -156,8 +156,8 @@ impl Stage {
     }
 }
 
-pub(crate) fn stage(setup: Setup, cx: &mut TestAppContext) -> (Stage, &mut VisualTestContext) {
-    let ((stage, _), _, cx) = host(
+pub(crate) fn stage(setup: Setup, cx: &mut TestAppContext) -> (Stage, VisualTestContext) {
+    let ((stage, _), _, visual) = host(
         cx,
         |window, cx| {
             let stage = Stage::new(&vec![setup.depth; setup.chains], window, cx);
@@ -182,7 +182,8 @@ pub(crate) fn stage(setup: Setup, cx: &mut TestAppContext) -> (Stage, &mut Visua
             div().size_full().child(view).child(stage.dialog.clone())
         },
     );
-    (stage, cx)
+
+    (stage, visual)
 }
 
 fn each(mut check: impl FnMut(Setup)) {
@@ -201,10 +202,10 @@ fn each(mut check: impl FnMut(Setup)) {
 fn a_dialog_takes_its_presses_above_any_stack(cx: &mut TestAppContext) {
     each(|setup| {
         let mut cx = cx.new_app();
-        let (stage, cx) = stage(setup, &mut cx);
+        let (stage, ref mut cx) = stage(setup, &mut cx);
         stage.open_all(setup, cx);
         stage.ask(cx);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         // The backdrop takes this one.
         cx.click_at(360., 215.);
         assert!(
@@ -213,7 +214,7 @@ fn a_dialog_takes_its_presses_above_any_stack(cx: &mut TestAppContext) {
         );
         // Only the dialog redraws, so GPUI may reuse everything else.
         stage.dialog.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.click_on("alert-dialog-confirm");
         assert_eq!(taken(&stage.pressed), ["confirmed"], "{setup:?}");
         assert!(!stage.asks(cx), "{setup:?}");
@@ -224,7 +225,7 @@ fn a_dialog_takes_its_presses_above_any_stack(cx: &mut TestAppContext) {
 fn a_dialog_opened_with_the_stacks_takes_its_presses(cx: &mut TestAppContext) {
     for setup in SETUPS {
         let mut cx = cx.new_app();
-        let (stage, cx) = stage(setup, &mut cx);
+        let (stage, ref mut cx) = stage(setup, &mut cx);
         let states: Vec<_> = stage.chains.iter().flatten().cloned().collect();
         cx.update(|window, cx| {
             for state in &states {
@@ -239,7 +240,7 @@ fn a_dialog_opened_with_the_stacks_takes_its_presses(cx: &mut TestAppContext) {
                 .dialog
                 .update(cx, |dialog, cx| dialog.open(options, window, cx));
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.click_on("alert-dialog-confirm");
         assert_eq!(taken(&stage.pressed), ["confirmed"], "{setup:?}");
     }
@@ -249,14 +250,14 @@ fn a_dialog_opened_with_the_stacks_takes_its_presses(cx: &mut TestAppContext) {
 fn the_panel_painted_on_top_takes_the_press_and_stays_open(cx: &mut TestAppContext) {
     each(|setup| {
         let mut cx = cx.new_app();
-        let (stage, cx) = stage(setup, &mut cx);
+        let (stage, ref mut cx) = stage(setup, &mut cx);
         stage.open_all(setup, cx);
         // Closing one that others waited for moves them to earlier rounds.
         for close_first in [false, true] {
             if close_first && setup.chains > 1 {
                 let first = stage.chains[0][0].clone();
                 cx.update(|window, cx| first.update(cx, |state, cx| state.close(window, cx)));
-                cx.run_until_parked();
+                cx.run_until_parked_with_frame();
             }
             let point = OVER_DIALOG.center();
             let top = stage.top_at(point, cx);
@@ -276,17 +277,17 @@ fn the_panel_painted_on_top_takes_the_press_and_stays_open(cx: &mut TestAppConte
 fn the_newest_of_several_overlapping_popovers_is_on_top(cx: &mut TestAppContext) {
     for setup in [stacks(6, 2), wrapped(6, 2, 0), stacks(3, 3), stacks(2, 4)] {
         let mut cx = cx.new_app();
-        let (stage, cx) = stage(setup, &mut cx);
+        let (stage, ref mut cx) = stage(setup, &mut cx);
         let last = setup.chains - 1;
         for chain in &stage.chains[..last] {
             for state in chain {
                 cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-                cx.run_until_parked();
+                cx.run_until_parked_with_frame();
             }
         }
         let newest = &stage.chains[last][0];
         cx.update(|window, cx| newest.update(cx, |state, cx| state.open(window, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let point = OVER_DIALOG.center();
         assert_eq!(stage.top_at(point, cx), format!("{last}-0"), "{setup:?}");
         cx.click_at(point.x.into(), point.y.into());

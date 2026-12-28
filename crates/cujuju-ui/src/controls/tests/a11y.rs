@@ -30,7 +30,7 @@ fn disabled_controls_expose_accesskit_state_and_live_changes(cx: &mut TestAppCon
         disabled: true,
         log: Log::default(),
     };
-    let (view, cx) = open(cx, state, |state, _, _| {
+    let (view, ref mut cx) = open(cx, state, |state, _, _| {
         let (chip_log, seg_log, toggle_log) =
             (state.log.clone(), state.log.clone(), state.log.clone());
         div()
@@ -161,7 +161,7 @@ fn flyout_picker_and_row_controls_expose_disabled_state(cx: &mut TestAppContext)
         disabled: true,
         date_open: false,
     };
-    let (view, cx) = open(cx, state, |state, _, _| {
+    let (view, ref mut cx) = open(cx, state, |state, _, _| {
         let chips = vec![ChipOption::new("alpha", "Alpha")];
         let options = vec![
             SelectOption::new("day", "Day"),
@@ -302,7 +302,7 @@ fn text_input_exposes_disabled_state_and_live_changes(cx: &mut TestAppContext) {
         input.set_aria_label("Symbol".into(), cx);
         input
     });
-    let (_view, cx) = open(cx, input.clone(), |input, _, _| {
+    let (_view, ref mut cx) = open(cx, input.clone(), |input, _, _| {
         input.clone().into_any_element()
     });
 

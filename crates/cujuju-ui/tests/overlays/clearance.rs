@@ -19,7 +19,7 @@ fn cached(view: &Entity<Host>) -> impl IntoElement + use<> {
 
 fn open(state: &Entity<PopoverState>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn is_shown(state: &Entity<PopoverState>, cx: &mut VisualTestContext) -> bool {
@@ -51,7 +51,7 @@ fn a_dialog_covers_what_the_innermost_popover_defers(cx: &mut TestAppContext) {
     for depth in 1..=DEEPEST {
         for (reuse, guarded) in [(false, false), (false, true), (true, false), (true, true)] {
             let mut cx = cx.new_app();
-            let ((stage, _), _, cx) = host(
+            let ((stage, _), _, ref mut cx) = host(
                 &mut cx,
                 |window, cx| {
                     let stage = Stage::new(&[depth], window, cx);
@@ -73,13 +73,13 @@ fn a_dialog_covers_what_the_innermost_popover_defers(cx: &mut TestAppContext) {
             );
             stage.open_all(stacks(1, depth), cx);
             stage.ask(cx);
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             let context = format!("{depth} deep, cached: {reuse}, guarded: {guarded}");
             let shown = stage.chains[0].iter().filter(|state| is_shown(state, cx));
             assert_eq!(shown.count(), depth.min(8), "{context}");
             // Only the dialog redraws, so GPUI may reuse everything else.
             stage.dialog.update(cx, |_, cx| cx.notify());
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             cx.click_on(CONFIRM);
             assert_eq!(taken(&stage.pressed), ["confirmed"], "{context}");
             let returned = stage.chains[0].iter().all(|state| is_shown(state, cx));
@@ -93,7 +93,7 @@ fn a_dialog_covers_what_the_innermost_popover_defers(cx: &mut TestAppContext) {
 fn a_popover_newer_than_the_dialog_stays_on_top(cx: &mut TestAppContext) {
     for depth in 1..=DEEPEST {
         let mut cx = cx.new_app();
-        let ((stage, newer), _, cx) = host(
+        let ((stage, newer), _, ref mut cx) = host(
             &mut cx,
             |window, cx| {
                 let stage = Stage::new(&[depth], window, cx);
@@ -116,7 +116,7 @@ fn a_popover_newer_than_the_dialog_stays_on_top(cx: &mut TestAppContext) {
         );
         stage.open_all(stacks(1, depth), cx);
         stage.ask(cx);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         open(&newer, cx);
         let confirm = cx.bounds(CONFIRM).center();
         cx.click_at(confirm.x.into(), confirm.y.into());
@@ -132,7 +132,7 @@ fn a_dialog_covers_a_reused_view_that_moves_into_deferred_content(cx: &mut TestA
         let mut cx = cx.new_app();
         let moved = Rc::new(Cell::new(false));
         let wrap = moved.clone();
-        let ((stage, _), page, cx) = host(
+        let ((stage, _), page, ref mut cx) = host(
             &mut cx,
             |window, cx| {
                 let stage = Stage::new(&vec![depth; chains], window, cx);
@@ -152,15 +152,15 @@ fn a_dialog_covers_a_reused_view_that_moves_into_deferred_content(cx: &mut TestA
         );
         stage.open_all(stacks(chains, depth), cx);
         stage.ask(cx);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         for wrapped in [true, false, true] {
             moved.set(wrapped);
             page.update(cx, |_, cx| cx.notify());
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             cx.click_on(CONFIRM);
             assert_eq!(taken(&stage.pressed), ["confirmed"], "{chains} of {depth}");
             stage.ask(cx);
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
         }
     }
 }
@@ -169,7 +169,7 @@ fn a_dialog_covers_a_reused_view_that_moves_into_deferred_content(cx: &mut TestA
 fn the_newer_popover_stays_on_top_when_a_reused_view_moves(cx: &mut TestAppContext) {
     let moved = Rc::new(Cell::new(false));
     let wrap = moved.clone();
-    let ((older, newer, _), page, cx) = host(
+    let ((older, newer, _), page, ref mut cx) = host(
         cx,
         |window, cx| {
             let older = Stage::new(&[1], window, cx);
@@ -193,7 +193,7 @@ fn the_newer_popover_stays_on_top_when_a_reused_view_moves(cx: &mut TestAppConte
     newer.open_all(stacks(1, 1), cx);
     moved.set(true);
     page.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.click_at(480., 270.);
     assert_eq!(taken(&newer.pressed), ["0-0"]);
     assert!(taken(&older.pressed).is_empty());
@@ -206,13 +206,13 @@ fn a_reused_view_is_drawn_once_more_and_then_rests(cx: &mut TestAppContext) {
         cached: true,
         ..stacks(2, 1)
     };
-    let (stage, cx) = stage(setup, cx);
+    let (stage, ref mut cx) = stage(setup, cx);
     stage.open_all(setup, cx);
     stage.painted.borrow_mut().clear();
     stage.dialog.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(stage.painted.borrow().len(), 2);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(stage.painted.borrow().len(), 2);
 }
 
@@ -225,7 +225,7 @@ fn a_popover_deep_in_deferred_content_appears_or_stays_hidden(cx: &mut TestAppCo
                 wrappers,
                 ..wrapped(1, 1, DOCK_PRIORITY)
             };
-            let ((stage, _), _, cx) = host(
+            let ((stage, _), _, ref mut cx) = host(
                 &mut cx,
                 |window, cx| (Stage::new(&[1], window, cx), ()),
                 move |(stage, ()), _, _| {
@@ -256,7 +256,7 @@ fn a_popover_deep_in_deferred_content_appears_or_stays_hidden(cx: &mut TestAppCo
 fn a_popover_stays_hidden_once_its_wrappers_leave_no_round(cx: &mut TestAppContext) {
     let wrappers = Rc::new(Cell::new(8));
     let count = wrappers.clone();
-    let (stage, _, cx) = host(
+    let (stage, _, ref mut cx) = host(
         cx,
         |window, cx| Stage::new(&[1], window, cx),
         move |stage, _, _| {
@@ -283,7 +283,7 @@ fn a_popover_stays_hidden_once_its_wrappers_leave_no_round(cx: &mut TestAppConte
 fn a_hidden_popover_returns_once_its_view_leaves_deferred_content(cx: &mut TestAppContext) {
     let wrappers = Rc::new(Cell::new(8));
     let count = wrappers.clone();
-    let ((stage, _), page, cx) = host(
+    let ((stage, _), page, ref mut cx) = host(
         cx,
         |window, cx| {
             let stage = Stage::new(&[1], window, cx);
@@ -306,11 +306,11 @@ fn a_hidden_popover_returns_once_its_view_leaves_deferred_content(cx: &mut TestA
     );
     stage.open_all(stacks(1, 1), cx);
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!is_shown(&stage.chains[0][0], cx));
     wrappers.set(0);
     page.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(is_shown(&stage.chains[0][0], cx));
     cx.click_on(CONFIRM);
     assert_eq!(taken(&stage.pressed), ["confirmed"]);
@@ -321,7 +321,7 @@ fn a_hidden_popover_returns_once_its_view_leaves_deferred_content(cx: &mut TestA
 fn a_lone_popover_in_a_reused_view_returns_once_there_is_room(cx: &mut TestAppContext) {
     let wrappers = Rc::new(Cell::new(DEEPEST));
     let count = wrappers.clone();
-    let ((stage, _), page, cx) = host(
+    let ((stage, _), page, ref mut cx) = host(
         cx,
         |window, cx| {
             let stage = Stage::new(&[1], window, cx);
@@ -339,10 +339,10 @@ fn a_lone_popover_in_a_reused_view_returns_once_there_is_room(cx: &mut TestAppCo
         },
     );
     stage.open_all(stacks(1, 1), cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!is_shown(&stage.chains[0][0], cx));
     wrappers.set(0);
     page.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.settle();
     assert!(is_shown(&stage.chains[0][0], cx));
 }

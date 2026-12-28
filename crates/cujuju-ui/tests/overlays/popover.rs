@@ -16,7 +16,7 @@ fn state(window: &mut Window, cx: &mut App) -> State {
 
 fn open(state: &State, cx: &mut VisualTestContext) {
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn is_open(state: &State, cx: &mut VisualTestContext) -> bool {
@@ -39,8 +39,8 @@ fn single(
     cx: &mut TestAppContext,
     anchor: (f32, f32),
     configure: impl Fn(AnchoredPopover) -> AnchoredPopover + 'static,
-) -> (State, &mut VisualTestContext) {
-    let (state, _, cx) = host(cx, state, move |state, _, _| {
+) -> (State, VisualTestContext) {
+    let (state, _, mut visual) = host(cx, state, move |state, _, _| {
         div()
             .child(place(anchor.0, anchor.1, 100., 30.).child(popover_anchor(state, target())))
             .child(configure(anchored_popover(
@@ -48,8 +48,9 @@ fn single(
                 panel("panel", 180., 120.),
             )))
     });
+    let cx = &mut visual;
     open(&state, cx);
-    (state, cx)
+    (state, visual)
 }
 
 #[gpui::test]
@@ -67,7 +68,7 @@ fn every_placement_is_drawn_where_it_should_be(cx: &mut TestAppContext) {
     ];
     for (placement, (left, top)) in expected {
         let mut cx = cx.new_app();
-        let (_, cx) = single(&mut cx, (300., 200.), move |it| it.placement(placement));
+        let (_, ref mut cx) = single(&mut cx, (300., 200.), move |it| it.placement(placement));
         assert_eq!(
             corners(cx.bounds("panel")),
             (left, top, left + 180., top + 120.),
@@ -78,18 +79,18 @@ fn every_placement_is_drawn_where_it_should_be(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn stays_inside_a_window_that_shrinks(cx: &mut TestAppContext) {
-    let (_, cx) = single(cx, (690., 100.), |it| it);
+    let (_, ref mut cx) = single(cx, (690., 100.), |it| it);
     let margin = 800. - corners(cx.bounds("panel")).2;
     assert!(margin >= 4., "{margin}");
     cx.simulate_resize(size(px(760.), px(240.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let (_, _, right, bottom) = corners(cx.bounds("panel"));
     assert_eq!((right, bottom), (760. - margin, 240. - margin));
 }
 
 #[gpui::test]
 fn repositions_when_its_content_grows(cx: &mut TestAppContext) {
-    let ((state, height), view, cx) = host(
+    let ((state, height), view, ref mut cx) = host(
         cx,
         |window, cx| (state(window, cx), Rc::new(RefCell::new(100.))),
         |(state, height), _, _| {
@@ -103,7 +104,7 @@ fn repositions_when_its_content_grows(cx: &mut TestAppContext) {
     assert_eq!(cx.bounds("panel").top(), px(434.));
     *height.borrow_mut() = 300.;
     view.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let (_, top, _, bottom) = corners(cx.bounds("panel"));
     assert_eq!(bottom - top, 300.);
     assert!(bottom <= 596., "{bottom}");
@@ -113,7 +114,7 @@ fn repositions_when_its_content_grows(cx: &mut TestAppContext) {
 fn only_presses_outside_the_panel_and_anchor_dismiss(cx: &mut TestAppContext) {
     let log = Log::default();
     let reasons = log.clone();
-    let (state, cx) = single(cx, (300., 200.), move |it| {
+    let (state, ref mut cx) = single(cx, (300., 200.), move |it| {
         let reasons = reasons.clone();
         it.on_dismiss(move |reason, _, _| {
             note(
@@ -143,7 +144,7 @@ fn only_presses_outside_the_panel_and_anchor_dismiss(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_veto_keeps_it_open(cx: &mut TestAppContext) {
-    let (state, cx) = single(cx, (300., 200.), |it| {
+    let (state, ref mut cx) = single(cx, (300., 200.), |it| {
         it.veto_dismiss(|reason, _, _| match reason {
             DismissReason::OutsidePress(position) => position.x < px(100.),
             DismissReason::Escape => false,
@@ -157,7 +158,7 @@ fn a_veto_keeps_it_open(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn content_can_keep_escape_for_itself(cx: &mut TestAppContext) {
-    let ((state, editor, claims), _, cx) = host(
+    let ((state, editor, claims), _, ref mut cx) = host(
         cx,
         |window, cx| {
             (
@@ -191,7 +192,7 @@ fn content_can_keep_escape_for_itself(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_anchor_field_can_keep_escape_for_itself(cx: &mut TestAppContext) {
-    let ((state, field, claims), _, cx) = host(
+    let ((state, field, claims), _, ref mut cx) = host(
         cx,
         |window, cx| {
             (
@@ -224,9 +225,7 @@ fn an_anchor_field_can_keep_escape_for_itself(cx: &mut TestAppContext) {
 }
 
 /// `inner` opens from inside `outer`. `sibling` is separate.
-fn nested(
-    cx: &mut TestAppContext,
-) -> ((State, State, State), Entity<Host>, &mut VisualTestContext) {
+fn nested(cx: &mut TestAppContext) -> ((State, State, State), Entity<Host>, VisualTestContext) {
     host(
         cx,
         |window, cx| (state(window, cx), state(window, cx), state(window, cx)),
@@ -248,7 +247,7 @@ fn nested(
 
 #[gpui::test]
 fn nested_popovers_belong_to_the_one_they_open_from(cx: &mut TestAppContext) {
-    let ((outer, inner, _), _, cx) = nested(cx);
+    let ((outer, inner, _), _, ref mut cx) = nested(cx);
     open(&outer, cx);
     open(&inner, cx);
     // Part of the inner panel lies outside the outer one.
@@ -274,7 +273,7 @@ fn nested_popovers_belong_to_the_one_they_open_from(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_press_in_a_sibling_dismisses(cx: &mut TestAppContext) {
-    let ((outer, _, sibling), _, cx) = nested(cx);
+    let ((outer, _, sibling), _, ref mut cx) = nested(cx);
     open(&outer, cx);
     open(&sibling, cx);
     cx.click_on("sibling");
@@ -283,7 +282,7 @@ fn a_press_in_a_sibling_dismisses(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn escape_follows_opening_order_rather_than_tree_order(cx: &mut TestAppContext) {
-    let ((outer, _, sibling), _, cx) = nested(cx);
+    let ((outer, _, sibling), _, ref mut cx) = nested(cx);
     open(&outer, cx);
     open(&sibling, cx);
     cx.simulate_keystrokes("escape");
@@ -293,24 +292,24 @@ fn escape_follows_opening_order_rather_than_tree_order(cx: &mut TestAppContext) 
 #[gpui::test]
 fn escape_follows_opening_order_within_one_update(cx: &mut TestAppContext) {
     // `sibling` is drawn first but opened last, before either has been drawn.
-    let ((outer, _, sibling), _, cx) = nested(cx);
+    let ((outer, _, sibling), _, ref mut cx) = nested(cx);
     cx.update(|window, cx| {
         outer.update(cx, |state, cx| state.open(window, cx));
         sibling.update(cx, |state, cx| state.open(window, cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.simulate_keystrokes("escape");
     assert!(is_open(&outer, cx) && !is_open(&sibling, cx));
 }
 
 #[gpui::test]
 fn closing_a_popover_closes_what_was_opened_from_it(cx: &mut TestAppContext) {
-    let ((outer, inner, sibling), _, cx) = nested(cx);
+    let ((outer, inner, sibling), _, ref mut cx) = nested(cx);
     for state in [&sibling, &outer, &inner] {
         open(state, cx);
     }
     cx.update(|window, cx| outer.update(cx, |state, cx| state.close(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!is_open(&outer, cx) && !is_open(&inner, cx) && is_open(&sibling, cx));
     // The closed child holds no Escape, and the parent reopens without it.
     open(&outer, cx);
@@ -321,7 +320,7 @@ fn closing_a_popover_closes_what_was_opened_from_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn reopening_at_once_starts_without_the_nested_popover(cx: &mut TestAppContext) {
-    let ((outer, inner, _), _, cx) = nested(cx);
+    let ((outer, inner, _), _, ref mut cx) = nested(cx);
     open(&outer, cx);
     open(&inner, cx);
     cx.update(|window, cx| {
@@ -330,7 +329,7 @@ fn reopening_at_once_starts_without_the_nested_popover(cx: &mut TestAppContext) 
             state.open(window, cx);
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(is_open(&outer, cx) && !is_open(&inner, cx));
 }
 
@@ -341,7 +340,7 @@ fn separate_child(
 ) -> (
     (Rc<RefCell<Option<State>>>, State, FocusHandle, FocusHandle),
     Entity<Host>,
-    &mut VisualTestContext,
+    VisualTestContext,
 ) {
     host(
         cx,
@@ -374,7 +373,7 @@ fn separate_child(
 
 #[gpui::test]
 fn a_child_drawn_elsewhere_closes_with_its_parent(cx: &mut TestAppContext) {
-    let ((slot, child, page, field), _, cx) = separate_child(cx);
+    let ((slot, child, page, field), _, ref mut cx) = separate_child(cx);
     let parent = slot.borrow().clone().unwrap();
     cx.move_focus(&page);
     open(&parent, cx);
@@ -390,7 +389,7 @@ fn a_child_drawn_elsewhere_closes_with_its_parent(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn removing_an_open_popover_closes_its_child(cx: &mut TestAppContext) {
-    let ((slot, child, ..), _, cx) = separate_child(cx);
+    let ((slot, child, ..), _, ref mut cx) = separate_child(cx);
     let parent = slot.borrow().clone().unwrap();
     open(&parent, cx);
     open(&child, cx);
@@ -403,7 +402,7 @@ fn removing_an_open_popover_closes_its_child(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn focus_returns_unless_the_user_moved_it(cx: &mut TestAppContext) {
-    let ((state, trigger, field, other), _, cx) = host(
+    let ((state, trigger, field, other), _, ref mut cx) = host(
         cx,
         |window, cx| {
             (
@@ -444,7 +443,7 @@ fn focus_returns_unless_the_user_moved_it(cx: &mut TestAppContext) {
 fn on_shown_runs_once_for_each_opening(cx: &mut TestAppContext) {
     let log = Log::default();
     let shown = log.clone();
-    let (state, cx) = single(cx, (300., 200.), move |it| {
+    let (state, ref mut cx) = single(cx, (300., 200.), move |it| {
         let shown = shown.clone();
         it.on_shown(move |_, _| note(&shown, "shown"))
     });
@@ -460,13 +459,13 @@ fn on_shown_runs_once_for_each_opening(cx: &mut TestAppContext) {
             state.close(window, cx);
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(taken(&log).is_empty());
 }
 
 #[gpui::test]
 fn hides_with_its_nested_popover_while_the_anchor_is_clipped(cx: &mut TestAppContext) {
-    let ((outer, inner, dialog), _, cx) = host(
+    let ((outer, inner, dialog), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let dialog = cx.new(|cx| AlertDialog::new(window, cx));
@@ -515,7 +514,7 @@ fn hides_with_its_nested_popover_while_the_anchor_is_clipped(cx: &mut TestAppCon
             dialog.open(AlertDialogOptions::new("Delete?"), window, cx);
         });
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.shows("alert-dialog"));
     cx.press("escape");
     assert!(is_open(&inner, cx) && !cx.shows("alert-dialog"));
@@ -528,7 +527,7 @@ fn hides_with_its_nested_popover_while_the_anchor_is_clipped(cx: &mut TestAppCon
 
 #[gpui::test]
 fn ignores_a_press_inside_a_dialog_above_it(cx: &mut TestAppContext) {
-    let ((state, dialog), _, cx) = host(
+    let ((state, dialog), _, ref mut cx) = host(
         cx,
         |window, cx| (state(window, cx), cx.new(|cx| AlertDialog::new(window, cx))),
         |(state, dialog), _, _| {
@@ -544,7 +543,7 @@ fn ignores_a_press_inside_a_dialog_above_it(cx: &mut TestAppContext) {
             dialog.open(AlertDialogOptions::new("Delete?"), window, cx)
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.click_at(20., 20.);
     assert!(is_open(&state, cx));
     cx.simulate_keystrokes("escape");
@@ -565,7 +564,7 @@ impl Render for Card {
 
 #[gpui::test]
 fn opens_and_closes_inside_a_cached_view(cx: &mut TestAppContext) {
-    let ((state, _), _, cx) = host(
+    let ((state, _), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let state = state(window, cx);
@@ -579,13 +578,13 @@ fn opens_and_closes_inside_a_cached_view(cx: &mut TestAppContext) {
     open(&state, cx);
     assert!(cx.shows("panel"));
     cx.update(|window, cx| state.update(cx, |state, cx| state.close(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!cx.shows("panel"));
 }
 
 #[gpui::test]
 fn hides_when_its_anchor_is_removed(cx: &mut TestAppContext) {
-    let ((state, row), _, cx) = host(
+    let ((state, row), _, ref mut cx) = host(
         cx,
         |window, cx| (state(window, cx), Rc::new(std::cell::Cell::new(true))),
         |(state, row), _, _| {
@@ -633,7 +632,7 @@ impl Render for Nest {
 fn a_dialog_covers_popovers_in_a_cached_view(cx: &mut TestAppContext) {
     let log = Log::default();
     let presses = log.clone();
-    let ((outer, inner, _, dialog), _, cx) = host(
+    let ((outer, inner, _, dialog), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let (outer, inner) = (state(window, cx), state(window, cx));
@@ -661,13 +660,13 @@ fn a_dialog_covers_popovers_in_a_cached_view(cx: &mut TestAppContext) {
         let options = AlertDialogOptions::new("Delete?");
         dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let spot = cx.bounds("inner").center();
     for _ in 0..3 {
         cx.click_at(spot.x.into(), spot.y.into());
         assert!(taken(&log).is_empty());
         // Only the dialog redraws, so GPUI reuses the other view.
         dialog.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
 }

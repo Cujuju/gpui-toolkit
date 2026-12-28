@@ -31,7 +31,7 @@ fn a_dialog_suspends_what_cannot_go_beneath_it(cx: &mut TestAppContext) {
                 cached,
                 ..stacks(1, depth)
             };
-            let (stage, cx) = stage(setup, &mut cx);
+            let (stage, ref mut cx) = stage(setup, &mut cx);
             let chain = stage.chains[0].clone();
             stage.open_all(setup, cx);
             assert_eq!(shown(&chain, cx), depth, "{setup:?}");
@@ -46,13 +46,13 @@ fn a_dialog_suspends_what_cannot_go_beneath_it(cx: &mut TestAppContext) {
             // The first frame with the dialog must be right already.
             cx.redraw();
             assert_eq!(shown(&chain, cx), beneath, "{setup:?}");
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert_eq!(shown(&chain, cx), beneath, "{setup:?}");
             assert!(all_open(&chain, cx), "{setup:?}");
 
             // Cancelling brings the rest back, with focus where it was.
             cx.press("enter");
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert!(!stage.asks(cx), "{setup:?}");
             assert_eq!(shown(&chain, cx), depth, "{setup:?}");
             assert_eq!(
@@ -62,11 +62,11 @@ fn a_dialog_suspends_what_cannot_go_beneath_it(cx: &mut TestAppContext) {
             );
 
             stage.ask(cx);
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             cx.click_on(CONFIRM);
             assert_eq!(taken(&stage.pressed), ["confirmed"], "{setup:?}");
             stage.ask(cx);
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             cx.press("tab enter");
             assert_eq!(taken(&stage.pressed), ["confirmed"], "{setup:?}");
         }
@@ -76,20 +76,20 @@ fn a_dialog_suspends_what_cannot_go_beneath_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_suspended_popover_takes_no_keys_and_may_go_away(cx: &mut TestAppContext) {
     let setup = stacks(1, 9);
-    let (stage, cx) = stage(setup, cx);
+    let (stage, ref mut cx) = stage(setup, cx);
     stage.open_all(setup, cx);
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let last = &stage.chains[0][8];
     cx.update(|window, cx| last.update(cx, |state, cx| state.close(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     // Escape closes the dialog, then the topmost popover that is left.
     cx.press("escape");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!stage.asks(cx));
     assert_eq!(shown(&stage.chains[0], cx), 8);
     cx.press("escape");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(shown(&stage.chains[0], cx), 7);
 }
 
@@ -97,7 +97,7 @@ fn a_suspended_popover_takes_no_keys_and_may_go_away(cx: &mut TestAppContext) {
 fn surfaces_opened_at_once_all_appear_when_there_is_room(cx: &mut TestAppContext) {
     for setup in [stacks(2, 4), stacks(1, 8), wrapped(3, 4, 0)] {
         let mut cx = cx.new_app();
-        let (stage, cx) = stage(setup, &mut cx);
+        let (stage, ref mut cx) = stage(setup, &mut cx);
         let options = AlertDialogOptions::new("Delete layout?");
         cx.update(|window, cx| {
             for state in stage.chains.iter().flatten() {
@@ -107,7 +107,7 @@ fn surfaces_opened_at_once_all_appear_when_there_is_room(cx: &mut TestAppContext
                 .dialog
                 .update(cx, |dialog, cx| dialog.open(options, window, cx));
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         for chain in stage.chains.iter() {
             assert_eq!(shown(chain, cx), setup.depth, "{setup:?}");
         }
@@ -130,12 +130,12 @@ fn deep_stacks_never_exceed_the_rounds_gpui_has(cx: &mut TestAppContext) {
                 at_once,
                 ..wrapped(chains, depth, priority)
             };
-            let (stage, cx) = stage(setup, &mut cx);
+            let (stage, ref mut cx) = stage(setup, &mut cx);
             stage.open_all(setup, cx);
             let fits = depth.min(10 - wrappers);
             assert_eq!(shown(&stage.chains[0], cx), fits, "{setup:?}");
             stage.ask(cx);
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             cx.click_on(CONFIRM);
             assert_eq!(taken(&stage.pressed), ["confirmed"], "{setup:?}");
         }
@@ -144,7 +144,7 @@ fn deep_stacks_never_exceed_the_rounds_gpui_has(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dialog_covers_what_a_popover_defers_itself(cx: &mut TestAppContext) {
-    let ((state, stage), _, cx) = host(
+    let ((state, stage), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let state = cx.new(|cx| PopoverState::new(window, cx));
@@ -167,9 +167,9 @@ fn a_dialog_covers_what_a_popover_defers_itself(cx: &mut TestAppContext) {
         },
     );
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.click_on(CONFIRM);
     assert_eq!(taken(&stage.pressed), ["confirmed"]);
 }
@@ -178,7 +178,7 @@ fn a_dialog_covers_what_a_popover_defers_itself(cx: &mut TestAppContext) {
 fn hidden_stacks_leave_their_rounds_to_others(cx: &mut TestAppContext) {
     let hidden = Rc::new([Cell::new(false), Cell::new(false)]);
     let hide = hidden.clone();
-    let ((first, second), _, cx) = host(
+    let ((first, second), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let first = Stage::new(&[4], window, cx);
@@ -200,7 +200,7 @@ fn hidden_stacks_leave_their_rounds_to_others(cx: &mut TestAppContext) {
     );
     first.open_all(stacks(1, 4), cx);
     first.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     hidden[0].set(true);
     cx.redraw();
     second.open_all(stacks(1, 6), cx);
@@ -208,7 +208,7 @@ fn hidden_stacks_leave_their_rounds_to_others(cx: &mut TestAppContext) {
     cx.redraw();
     hidden[0].set(false);
     cx.redraw();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(shown(&first.chains[0], cx), 4);
     assert_eq!(shown(&second.chains[0], cx), 0);
     cx.click_on(CONFIRM);
@@ -217,27 +217,27 @@ fn hidden_stacks_leave_their_rounds_to_others(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_partly_clipped_confirm_does_nothing(cx: &mut TestAppContext) {
-    let (stage, cx) = stage(stacks(0, 0), cx);
+    let (stage, ref mut cx) = stage(stacks(0, 0), cx);
     let normal = size(px(WINDOW.0), px(WINDOW.1));
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.press("tab");
     // At 320 by 30 a few pixels of the button are inside the window.
     for clipped in [size(px(320.), px(30.)), size(px(30.), px(20.))] {
         cx.simulate_resize(clipped);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.press("enter");
         cx.press("space");
         assert!(taken(&stage.pressed).is_empty() && stage.asks(cx));
     }
     cx.simulate_resize(size(px(320.), px(30.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let button = cx.bounds(CONFIRM);
     cx.click_at(button.center().x.into(), f32::from(button.top()) + 1.);
     assert!(taken(&stage.pressed).is_empty() && stage.asks(cx));
 
     cx.simulate_resize(normal);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.press("enter");
     assert_eq!(taken(&stage.pressed), ["confirmed"]);
 }
@@ -247,7 +247,7 @@ fn a_partly_clipped_confirm_does_nothing(cx: &mut TestAppContext) {
 fn focus_skips_a_suspended_popover_that_left_the_page(cx: &mut TestAppContext) {
     let removed = Rc::new(Cell::new(false));
     let remove = removed.clone();
-    let ((stage, page), _, cx) = host(
+    let ((stage, page), _, ref mut cx) = host(
         cx,
         |window, cx| (Stage::new(&[10], window, cx), cx.focus_handle()),
         move |(stage, page), _, _| {
@@ -263,24 +263,24 @@ fn focus_skips_a_suspended_popover_that_left_the_page(cx: &mut TestAppContext) {
     let last = stage.chains[0][9].clone();
     cx.update(|window, cx| window.focus(&last.focus_handle(cx), cx));
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     removed.set(true);
     cx.redraw();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.press("enter");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!stage.asks(cx));
     assert!(cx.update(|window, _| page.is_focused(window)));
 }
 
 #[gpui::test]
 fn confirm_works_at_fractional_window_sizes(cx: &mut TestAppContext) {
-    let (stage, cx) = stage(stacks(0, 0), cx);
+    let (stage, ref mut cx) = stage(stacks(0, 0), cx);
     for step in 0..40 {
         let extra = step as f32 * 0.37;
         cx.simulate_resize(size(px(320.1 + extra), px(200.3 + extra)));
         stage.ask(cx);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.press("tab enter");
         assert_eq!(taken(&stage.pressed), ["confirmed"], "{extra}");
     }

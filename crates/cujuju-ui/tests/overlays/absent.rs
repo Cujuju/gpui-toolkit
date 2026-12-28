@@ -11,7 +11,7 @@ use std::cell::Cell;
 /// Draws two frames, after which focus has left what is still absent.
 fn next_frames(cx: &mut VisualTestContext) {
     for _ in 0..2 {
-        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.update(|window, cx| window.run_next_frame_callbacks(cx));
         cx.redraw();
     }
 }
@@ -22,13 +22,13 @@ fn open_dialog(
     cx: &mut VisualTestContext,
 ) {
     cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(options, window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn close_popover(parts: &Parts, cx: &mut VisualTestContext) {
     let popover = &parts.popover;
     cx.update(|window, cx| popover.update(cx, |popover, cx| popover.close(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn has_panel_focus(parts: &Parts, cx: &mut VisualTestContext) -> bool {
@@ -42,7 +42,7 @@ fn has_panel_focus(parts: &Parts, cx: &mut VisualTestContext) -> bool {
 fn a_popover_gets_focus_for_a_field_it_no_longer_has(cx: &mut TestAppContext) {
     for (returns, closes) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut cx = cx.new_app();
-        let (parts, cx) = parts(&mut cx);
+        let (parts, ref mut cx) = parts(&mut cx);
         show(&parts.popover, cx);
         cx.move_focus(&parts.field);
         ask(&parts.first, &parts.log, cx);
@@ -63,7 +63,7 @@ fn a_popover_gets_focus_for_a_field_it_no_longer_has(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn confirming_can_remove_the_field_that_had_focus(cx: &mut TestAppContext) {
-    let (parts, cx) = parts(cx);
+    let (parts, ref mut cx) = parts(cx);
     show(&parts.popover, cx);
     cx.move_focus(&parts.field);
     let removed = parts.field_removed.clone();
@@ -93,7 +93,7 @@ fn a_popover_that_closes_passes_on_focus_for_an_absent_field(cx: &mut TestAppCon
         for removed in [false, true] {
             for closes in [Closes::Earlier, Closes::Meanwhile, Closes::Later] {
                 let mut cx = cx.new_app();
-                let (parts, cx) = parts(&mut cx);
+                let (parts, ref mut cx) = parts(&mut cx);
                 show(&parts.popover, cx);
                 cx.move_focus(&parts.field);
                 let popover = parts.popover.clone();
@@ -131,7 +131,7 @@ fn a_popover_that_closes_passes_on_focus_for_an_absent_field(cx: &mut TestAppCon
 fn a_dialog_opened_by_a_closing_one_returns_focus_to_the_popover(cx: &mut TestAppContext) {
     for closes in [false, true] {
         let mut cx = cx.new_app();
-        let (parts, cx) = parts(&mut cx);
+        let (parts, ref mut cx) = parts(&mut cx);
         show(&parts.popover, cx);
         cx.move_focus(&parts.field);
         let second = parts.second.clone();
@@ -156,7 +156,7 @@ fn a_dialog_opened_by_a_closing_one_returns_focus_to_the_popover(cx: &mut TestAp
 
 #[gpui::test]
 fn a_field_drawn_once_the_dialog_has_closed_keeps_focus(cx: &mut TestAppContext) {
-    let (parts, cx) = parts(cx);
+    let (parts, ref mut cx) = parts(cx);
     show(&parts.popover, cx);
     cx.move_focus(&parts.field);
     ask(&parts.first, &parts.log, cx);
@@ -169,7 +169,7 @@ fn a_field_drawn_once_the_dialog_has_closed_keeps_focus(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn focus_leaves_a_page_field_that_was_removed(cx: &mut TestAppContext) {
-    let ((dialog, field, removed), _, cx) = host(
+    let ((dialog, field, removed), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let dialog = cx.new(|cx| AlertDialog::new(window, cx));
@@ -192,7 +192,7 @@ fn focus_leaves_a_page_field_that_was_removed(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_field_hidden_before_its_first_frame_does_not_get_focus(cx: &mut TestAppContext) {
-    let (parts, cx) = parts(cx);
+    let (parts, ref mut cx) = parts(cx);
     parts.popover_hidden.set(true);
     cx.update(|window, cx| {
         parts.popover.update(cx, |state, cx| state.open(window, cx));
@@ -201,7 +201,7 @@ fn a_field_hidden_before_its_first_frame_does_not_get_focus(cx: &mut TestAppCont
         let dialog = &parts.first;
         dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!cx.shows("field") && is_open(&parts.first, cx));
     dismiss(&parts.first, cx);
     next_frames(cx);
@@ -214,7 +214,7 @@ fn a_dialog_and_a_popover_do_not_return_focus_to_each_other(cx: &mut TestAppCont
     for restores in [false, true] {
         for popover_first in [false, true] {
             let mut cx = cx.new_app();
-            let (parts, cx) = parts(&mut cx);
+            let (parts, ref mut cx) = parts(&mut cx);
             ask(&parts.first, &parts.log, cx);
             show(&parts.popover, cx);
             cx.move_focus(&parts.field);
@@ -241,7 +241,7 @@ fn a_dialog_and_a_popover_do_not_return_focus_to_each_other(cx: &mut TestAppCont
 
 #[gpui::test]
 fn a_closing_menu_does_not_hand_a_popover_its_own_field(cx: &mut TestAppContext) {
-    let (parts, cx) = parts(cx);
+    let (parts, ref mut cx) = parts(cx);
     open_menu(&parts, cx);
     set(&parts.menu_hidden, true, cx);
     cx.update(|window, cx| window.blur(cx));
