@@ -148,6 +148,11 @@ your view. Render dialogs and context menus as children of the root view.
 with `Theme::apply_to`. Detached dock panels follow their dock's window. Native notice windows use
 the app's theme unless `appearance.palette` is set.
 
+Hosts managing their own popup window can render `Queue::tray_items()` with
+[`notices::Tray::card`](crates/cujuju-ui/src/notices/tray.rs). Supply content, colors,
+a live hit-region callback and an open handler. The host owns delivery acknowledgement
+and advances the queue. The card handles the timer bar, fades and animation frames.
+
 Use [`button` or `button_from`](crates/cujuju-ui/src/controls/button.rs) for a named target
 with host text or icons. Attach the callback before `into_div()` to respect the disabled state.
 Set each hover or focus style in one place. When tracking an explicit GPUI focus handle, set

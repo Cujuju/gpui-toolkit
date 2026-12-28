@@ -46,11 +46,16 @@ impl Queue {
     pub fn prefer_reduced_motion(&mut self, reduced: bool) {
         self.prefers_reduced_motion = reduced;
     }
-    fn animates(&self) -> bool {
+    pub fn animates(&self) -> bool {
         !self.config.reduced_motion && !self.prefers_reduced_motion
     }
     pub fn items(&self) -> &[Item] {
         &self.items
+    }
+    /// Hidden count and the visible tail, including cards fading out in place.
+    pub fn tray_items(&self) -> (usize, &[Item]) {
+        let hidden = self.items.len().saturating_sub(self.config.tray_visible);
+        (hidden, &self.items[hidden..])
     }
     pub fn events(&mut self) -> impl Iterator<Item = Event> + '_ {
         self.events.drain(..)

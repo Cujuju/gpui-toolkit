@@ -232,12 +232,12 @@ impl NoticeCenter {
             Style::Top if self.morph.visible() => vec![Panel::Top],
             Style::Console if !items.is_empty() => vec![Panel::Console],
             Style::Tray => {
-                let hidden = items.len().saturating_sub(config.tray_visible);
+                let (hidden, visible) = self.queue.tray_items();
                 let mut panels = Vec::new();
                 if hidden > 0 {
                     panels.push(Panel::Fold);
                 }
-                panels.extend(items[hidden..].iter().map(|i| Panel::Card(i.notice.id)));
+                panels.extend(visible.iter().map(|i| Panel::Card(i.notice.id)));
                 if top {
                     panels.reverse();
                 }
@@ -277,13 +277,7 @@ impl NoticeCenter {
         let child = match panel {
             Panel::Fold => self
                 .clear_row(
-                    format!(
-                        "{} earlier",
-                        self.queue
-                            .items()
-                            .len()
-                            .saturating_sub(self.queue.config().tray_visible)
-                    ),
+                    format!("{} earlier", self.queue.tray_items().0),
                     "Clear all",
                     t,
                     cx,
