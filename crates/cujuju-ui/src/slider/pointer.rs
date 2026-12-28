@@ -84,13 +84,17 @@ impl SliderState {
         });
         state.update(cx, |s, _| {
             s.keys = keys;
-            s.drag.press(true);
             s.listener = listener;
-            if let Some(id) = s.hitbox {
-                s.drag.capture(id, window);
-            }
+            s.capture(window);
         });
         Self::preview(state, change, x, window, cx);
+    }
+
+    pub fn capture(&mut self, window: &mut Window) {
+        self.drag.press(true);
+        if let Some(id) = self.hitbox {
+            self.drag.capture(id, window);
+        }
     }
 
     fn preview(
@@ -110,8 +114,24 @@ impl SliderState {
     }
 
     pub fn watch(state: Entity<Self>, change: Change, window: &mut Window) {
-        let moved = state.clone();
         let preview = change.clone();
+        Self::track(
+            state,
+            window,
+            move |state, event, window, cx| {
+                Self::preview(state, &preview, event.position.x, window, cx);
+            },
+            Some(change),
+        );
+    }
+
+    pub fn track(
+        state: Entity<Self>,
+        window: &mut Window,
+        on_move: impl Fn(&Entity<Self>, &MouseMoveEvent, &mut Window, &mut App) + 'static,
+        transaction: Option<Change>,
+    ) {
+        let moved = state.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             if phase != DispatchPhase::Capture || !moved.read(cx).drag.active() {
                 return;
@@ -119,7 +139,7 @@ impl SliderState {
             if moved.read(cx).drag.lost_capture(window) {
                 Self::cancel(&moved, DragReason::LostCapture, window, cx);
             } else if event.pressed_button == Some(MouseButton::Left) {
-                Self::preview(&moved, &preview, event.position.x, window, cx);
+                on_move(&moved, event, window, cx);
             } else {
                 Self::cancel(&moved, DragReason::LostRelease, window, cx);
             }
@@ -136,8 +156,13 @@ impl SliderState {
             } else if let Some(listener) =
                 state.update(cx, |s, _| s.finish(DragReason::Release, window))
             {
-                let value = change.pointer_value(event.position.x, state.read(cx).bounds);
-                listener(SliderDrag::Commit(value), window, cx);
+                let result = match &transaction {
+                    Some(change) => SliderDrag::Commit(
+                        change.pointer_value(event.position.x, state.read(cx).bounds),
+                    ),
+                    None => SliderDrag::Cancel,
+                };
+                listener(result, window, cx);
             }
         });
     }

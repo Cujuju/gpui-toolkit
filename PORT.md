@@ -163,6 +163,7 @@ desktop runs are in the [parity audit](docs/parity-audit.md).
 ## [4. Controls and flyouts](https://github.com/Cujuju/gpui-toolkit/issues/5)
 
 - [x] [Menu placement and hover #90](https://github.com/Cujuju/gpui-toolkit/issues/90). [Inset anchors and independent pointer and keyboard selection](crates/cujuju-ui/src/controls/tests/pickers.rs) and [hover shielding during dismissal](crates/cujuju-ui/tests/overlays/menu.rs).
+- [x] [Precision scrubbing #96](https://github.com/Cujuju/gpui-toolkit/issues/96). [Pointer capture, fractional motion, keyboard steps and accessibility](crates/cujuju-ui/tests/overlays/scrubber.rs). [Skribling recorder](https://github.com/Cujuju/Skribling/issues/284) matched all 102 macOS captures against `6141a59`.
 - [x] [Markup controls #87](https://github.com/Cujuju/gpui-toolkit/issues/87). [Mixed slider previews and cancellation](crates/cujuju-ui/tests/overlays/glass.rs), [editor tab order](crates/cujuju-ui/tests/overlays/focus.rs), [select sizing and dismissal](crates/cujuju-ui/src/controls/tests/pickers.rs), [menu presses](crates/cujuju-ui/tests/overlays/menu.rs) and [segment styles](crates/cujuju-ui/src/controls/tests/simple.rs).
 - [x] `tri-state-chip` — cycle, maintain disjoint ordered groups and preserve snapshots. [Model and tests](crates/cujuju-core/src/selection.rs)
 - [x] `tri-state-chip` — controlled glyph variant, click and keyboard activation. [Control](crates/cujuju-ui/src/controls/tri_state_chip.rs) and [interaction tests](playground/src/filters.rs)

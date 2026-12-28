@@ -15,6 +15,7 @@ mod presses;
 mod returning;
 mod room;
 mod rounds;
+mod scrubber;
 mod tooltip;
 mod touch;
 mod upstream;
