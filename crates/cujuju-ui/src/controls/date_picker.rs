@@ -398,6 +398,7 @@ impl RenderOnce for DatePicker {
             occlude_backdrop: false,
             round_offset: false,
             scroll_panel: false,
+            scrollbar: None,
             anchor_insets: Default::default(),
             independent_hover: false,
             id: self.id,

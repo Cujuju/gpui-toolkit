@@ -1131,6 +1131,7 @@ fn styled_select_measures_the_trigger_and_each_option(cx: &mut TestAppContext) {
             .debug_selector(|| "trigger".into())
             .child(
                 select_flyout("size", "Size", Some("short".into()), options, |_, _, _| {})
+                    .selected_highlight(StyleRefinement::default().h(px(48.)))
                     .with_style(SelectStyle {
                         trigger: StyleRefinement::default().h(px(34.)),
                         row: StyleRefinement::default().h(px(40.)),
@@ -1142,6 +1143,11 @@ fn styled_select_measures_the_trigger_and_each_option(cx: &mut TestAppContext) {
     });
     assert_eq!(cx.debug_bounds("trigger").unwrap().size.height, px(34.));
     focus_next(cx);
+    press(cx, "down");
+    assert_eq!(
+        cx.debug_bounds("option-short").unwrap().size.height,
+        px(48.)
+    );
     press(cx, "down");
     assert_eq!(
         cx.debug_bounds("option-short").unwrap().size.height,
@@ -1302,7 +1308,16 @@ fn select_backdrop_keeps_hover_and_keyboard_choices_separate(cx: &mut TestAppCon
 
 #[gpui::test]
 fn rounded_select_scrolls_with_panel_padding(cx: &mut TestAppContext) {
-    let (_, cx) = open(cx, (), |_, _, _| {
+    check_panel_scroll(cx, false);
+}
+
+#[gpui::test]
+fn select_scrollbar_tracks_highlight_and_reserves_space(cx: &mut TestAppContext) {
+    check_panel_scroll(cx, true);
+}
+
+fn check_panel_scroll(cx: &mut TestAppContext, scrollbar: bool) {
+    let (_, cx) = open(cx, scrollbar, |&scrollbar, _, _| {
         select_flyout(
             "settings",
             "Settings",
@@ -1310,6 +1325,7 @@ fn rounded_select_scrolls_with_panel_padding(cx: &mut TestAppContext) {
             (0..12).map(|i| SelectOption::new(i.to_string(), format!("Item {i}"))),
             |_, _, _| {},
         )
+        .match_trigger_width()
         .trigger(|_, _| {
             div()
                 .w(px(200.))
@@ -1321,7 +1337,13 @@ fn rounded_select_scrolls_with_panel_padding(cx: &mut TestAppContext) {
             ..Default::default()
         })
         .round_offset()
-        .scroll_panel()
+        .map(|select| {
+            if scrollbar {
+                select.panel_scrollbar(gpui::white())
+            } else {
+                select.scroll_panel()
+            }
+        })
         .with_style(SelectStyle {
             panel: gpui::StyleRefinement::default().max_h(px(100.)).p_0(),
             list: gpui::StyleRefinement::default().py(px(8.)),
@@ -1333,6 +1355,15 @@ fn rounded_select_scrolls_with_panel_padding(cx: &mut TestAppContext) {
     click(cx, "settings");
     let top = cx.debug_bounds("settings").unwrap().bottom() + px(4.);
     assert_eq!(cx.debug_bounds("option-0").unwrap().top(), top + px(9.));
+    let row = cx.debug_bounds("option-0").unwrap();
+    let trigger = cx.debug_bounds("settings").unwrap();
+    assert_eq!(row.right() < trigger.right() - px(1.), scrollbar);
+    if scrollbar {
+        let gutter = (row.right() + trigger.right()) / 2.;
+        cx.simulate_click(point(gutter, top + px(80.)), Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("option-0").unwrap().top() < row.top());
+    }
     press(cx, "end");
     assert_eq!(
         cx.debug_bounds("option-11").unwrap().bottom(),
