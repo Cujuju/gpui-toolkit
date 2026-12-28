@@ -374,7 +374,7 @@ Caption Panel OCR confirmed initial window and control speech), and Orca 48.1 +
 `Surfaces` tooltip triggers at `eafac5a`, tracked in
 [#58](https://github.com/Cujuju/gpui-toolkit/issues/58)). A [#116](https://github.com/Cujuju/gpui-toolkit/issues/116#issuecomment-8139375329)
 recheck on `e474829` showed the `eafac5a` Windows 10 inline notice `Pin` offset was the transient
-`250 ms` slide-in entrance animation (settled bounds match `ClientToScreenRect` at 100% and 150%
+`250 ms` slide-in entrance animation (settled bounds are inside `ClientToScreenRect` at 100% and 150%
 DPI), and [#120](https://github.com/Cujuju/gpui-toolkit/pull/120) (`d721642`) fixed the unnamed
 dock counter `div` and verified it via live UIA.
 
