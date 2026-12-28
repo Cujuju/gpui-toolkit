@@ -123,6 +123,10 @@ focus. The [Shortcuts example](playground/src/surfaces.rs) combines a custom dia
 [`VerticalScrollbar::wrap`](crates/cujuju-ui/src/controls/scrollbar.rs). Reuse a scroll handle
 across renders and mount `drag_click_guard()` at the window root.
 
+Use [`ScrollArea`](crates/cujuju-ui/src/controls/scroll_area.rs) for an arrowless horizontal
+or vertical scrollbar. Give the container a stable ID. Use `list` with a virtual list’s
+scroll handle and `overlay` when the content already has padding for the thumb.
+
 Wrap a button in [`HoldAction::target`](crates/cujuju-ui/src/controls/hold_action.rs) so that the
 pointer, Enter and Space can hold it.
 
