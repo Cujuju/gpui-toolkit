@@ -54,70 +54,90 @@ impl TextInput {
                 } else {
                     rows
                 };
-                let row = display[..cursor].bytes().filter(|b| *b == b'\n').count();
+                let width = (bounds.size.width - appearance.caret_width).max(px(0.));
+                let wrap = s.soft_wrap.then(|| super::wrap::Wrap {
+                    width: width.max(px(1.)),
+                    size: style.font_size.to_pixels(window.rem_size()),
+                    run: TextRun {
+                        len: 0,
+                        font: style.font(),
+                        color: style.color,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    },
+                });
+                let ranges = wrap.as_ref().map(|w| w.rows(&display, window));
+                let row = ranges.as_ref().map_or_else(
+                    || display[..cursor].bytes().filter(|b| *b == b'\n').count(),
+                    |r| r.partition_point(|line| line.start <= cursor) - 1,
+                );
                 let first = (row + 1).saturating_sub(rows);
-                let mut start = 0;
-                let lines = display
-                    .split('\n')
-                    .map(|text| {
-                        let offset = start;
-                        start += text.len() + 1;
-                        (offset, text)
-                    })
-                    .skip(first)
-                    .take(rows)
-                    .map(|(start, text)| {
-                        let run = TextRun {
-                            len: text.len(),
-                            font: style.font(),
-                            color: style.color,
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        };
-                        let runs = if let Some(mark) = marked
-                            .as_ref()
-                            .filter(|m| m.end > start && m.start < start + text.len())
-                        {
-                            let a = mark.start.saturating_sub(start);
-                            let b = (mark.end - start).min(text.len());
-                            vec![
-                                TextRun {
-                                    len: a,
-                                    ..run.clone()
-                                },
-                                TextRun {
-                                    len: b - a,
-                                    underline: Some(UnderlineStyle {
-                                        thickness: px(1.),
-                                        color: Some(style.color),
-                                        wavy: false,
-                                    }),
-                                    ..run.clone()
-                                },
-                                TextRun {
-                                    len: text.len() - b,
-                                    ..run
-                                },
-                            ]
-                            .into_iter()
-                            .filter(|r| r.len > 0)
-                            .collect()
-                        } else {
-                            vec![run]
-                        };
-                        let shaped = window.text_system().shape_line(
-                            text.to_owned().into(),
-                            style.font_size.to_pixels(window.rem_size()),
-                            &runs,
-                            None,
-                        );
-                        super::lines::Line { start, shaped }
-                    })
-                    .collect::<Vec<_>>();
+                let shape = |range: std::ops::Range<usize>| {
+                    let start = range.start;
+                    let text = &display[range];
+                    let run = TextRun {
+                        len: text.len(),
+                        font: style.font(),
+                        color: style.color,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let runs = if let Some(mark) = marked
+                        .as_ref()
+                        .filter(|m| m.end > start && m.start < start + text.len())
+                    {
+                        let a = mark.start.saturating_sub(start);
+                        let b = (mark.end - start).min(text.len());
+                        vec![
+                            TextRun {
+                                len: a,
+                                ..run.clone()
+                            },
+                            TextRun {
+                                len: b - a,
+                                underline: Some(UnderlineStyle {
+                                    thickness: px(1.),
+                                    color: Some(style.color),
+                                    wavy: false,
+                                }),
+                                ..run.clone()
+                            },
+                            TextRun {
+                                len: text.len() - b,
+                                ..run
+                            },
+                        ]
+                        .into_iter()
+                        .filter(|r| r.len > 0)
+                        .collect()
+                    } else {
+                        vec![run]
+                    };
+                    let shaped = window.text_system().shape_line(
+                        text.to_owned().into(),
+                        style.font_size.to_pixels(window.rem_size()),
+                        &runs,
+                        None,
+                    );
+                    super::lines::Line { start, shaped }
+                };
+                let lines: Vec<_> = match ranges {
+                    Some(ranges) => ranges
+                        .into_iter()
+                        .skip(first)
+                        .take(rows)
+                        .map(shape)
+                        .collect(),
+                    None => super::wrap::logical_rows(&display)
+                        .skip(first)
+                        .take(rows)
+                        .map(shape)
+                        .collect(),
+                };
                 let current = &lines[row - first];
                 let caret = current.shaped.x_for_index(cursor - current.start);
-                let width = (bounds.size.width - appearance.caret_width).max(px(0.));
                 let room = width - current.shaped.width();
                 let scroll = if s.plain && s.rows == 1 && room > px(0.) {
                     // A negative scroll moves short text toward the host's alignment.
@@ -163,7 +183,10 @@ impl TextInput {
                     let x = |pos| origin.x + line.shaped.x_for_index(pos - line.start);
                     let a = line.start.max(selection.start);
                     let b = (line.start + line.shaped.text.len()).min(selection.end);
-                    if focus.is_focused(window) && !disabled && a <= b {
+                    if focus.is_focused(window)
+                        && !disabled
+                        && (a < b || (selection.is_empty() && i == row - first))
+                    {
                         let (right, color) = if selection.is_empty() {
                             (
                                 x(a) + appearance.caret_width,
@@ -204,6 +227,7 @@ impl TextInput {
                 input.update(cx, |s, _| {
                     s.bounds = Some(bounds);
                     s.lines = lines;
+                    s.wrap = wrap;
                     s.scroll = scroll;
                 });
                 if !disabled {

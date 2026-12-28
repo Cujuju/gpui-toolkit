@@ -218,3 +218,108 @@ fn masked_double_click_selects_the_whole_value(cx: &mut TestAppContext) {
         });
     });
 }
+
+#[gpui::test]
+fn filtered_composition_remaps_utf16_and_preserves_line_feeds(cx: &mut TestAppContext) {
+    let (field, cx) = cx.add_window_view(|_, cx| TextInput::multiline("", 3, cx).filter_controls());
+    cx.update(|w, cx| {
+        field.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "a\t😀\r\nb", Some(4..6), w, cx);
+            assert_eq!(input.text(), "a😀\nb");
+            assert_eq!(input.selection_utf16(), 3..4);
+            assert_eq!(input.marked_text_range(w, cx), Some(0..5));
+            input.replace_text_in_range(None, "ab\tcd", w, cx);
+            assert_eq!(input.text(), "abcd");
+        })
+    });
+}
+
+#[gpui::test]
+fn visual_rows_share_caret_hit_and_navigation_offsets(cx: &mut TestAppContext) {
+    cx.update(bind_input_keys);
+    let (field, cx) = cx.add_window_view(|w, cx| {
+        let field = TextInput::multiline(
+            "alpha beta gamma delta epsilon zeta eta theta\n\n東京😀\n",
+            12,
+            cx,
+        )
+        .soft_wrap();
+        w.focus(&field.focus, cx);
+        field
+    });
+    cx.update(|w, cx| {
+        w.resize(gpui::size(px(110.), px(360.)));
+        w.bounds_changed(cx);
+        w.draw(cx).clear(cx);
+    });
+    let second = field.read_with(cx, |s, _| {
+        assert!(s.lines.len() > 4);
+        assert_eq!(
+            s.rectangles(s.editor.utf16(0..s.lines[1].start), s.bounds.unwrap())
+                .len(),
+            1
+        );
+        let bounds = s.bounds.unwrap();
+        for (i, line) in s.lines.iter().enumerate() {
+            let offset = line.start;
+            let caret = s.rectangles(s.editor.utf16(offset..offset), bounds);
+            assert_eq!(caret.len(), 1);
+            assert_eq!(
+                caret[0].top(),
+                bounds.top() + s.row_height(bounds) * i as f32
+            );
+            assert_eq!(s.hit(caret[0].origin), Some(offset));
+        }
+        s.lines[1].start
+    });
+    let origin = field.read_with(cx, |s, _| {
+        s.bounds.unwrap().origin + point(px(0.), s.row_height(s.bounds.unwrap()) * 1.5)
+    });
+    cx.simulate_click(origin, Modifiers::none());
+    cx.simulate_keystrokes("home up end");
+    field.read_with(cx, |s, _| assert_eq!(s.editor.cursor(), second - 1));
+    cx.simulate_keystrokes("home down");
+    field.read_with(cx, |s, _| assert_eq!(s.editor.cursor(), second));
+}
+
+#[gpui::test]
+fn wrapped_rtl_text_keeps_source_ranges_in_order(cx: &mut TestAppContext) {
+    let text = "שלום עולם שלום עולם שלום עולם שלום עולם";
+    let (field, cx) = cx.add_window_view(|_, cx| TextInput::multiline(text, 20, cx).soft_wrap());
+    cx.update(|w, cx| {
+        w.resize(gpui::size(px(100.), px(520.)));
+        w.bounds_changed(cx);
+        w.draw(cx).clear(cx);
+    });
+    field.read_with(cx, |s, _| {
+        assert!(s.lines.len() >= 3);
+        assert_eq!(
+            s.lines
+                .iter()
+                .map(|l| l.shaped.text.as_ref())
+                .collect::<String>(),
+            text
+        );
+    });
+}
+
+#[gpui::test]
+fn end_before_soft_break_stays_on_grapheme_boundary(cx: &mut TestAppContext) {
+    cx.update(bind_input_keys);
+    let value = "e\u{301}".repeat(32);
+    let (field, cx) = cx.add_window_view(|w, cx| {
+        let input = TextInput::multiline(&value, 12, cx).soft_wrap();
+        w.focus(&input.focus, cx);
+        input
+    });
+    cx.update(|w, cx| {
+        w.resize(gpui::size(px(100.), px(360.)));
+        w.bounds_changed(cx);
+        w.draw(cx).clear(cx);
+        field.update(cx, |s, _| s.editor.move_to(0, false));
+    });
+    cx.simulate_keystrokes("end");
+    field.read_with(cx, |s, _| {
+        assert_eq!(s.editor.cursor(), s.lines[1].start - "e\u{301}".len())
+    });
+}

@@ -7,6 +7,7 @@ mod lines;
 mod paint;
 #[cfg(test)]
 mod tests;
+mod wrap;
 use crate::{a11y::A11yDisabledExt, hooks::FocusScrollExt, theme::theme};
 use cujuju_core::editing::Editor;
 use gpui::{
@@ -110,6 +111,9 @@ pub struct TextInput {
     selecting: bool,
     masked: bool,
     submit_on_enter: bool,
+    soft_wrap: bool,
+    wrap: Option<wrap::Wrap>,
+    filter_controls: bool,
     plain: bool,
     disabled: bool,
     tab_stop: bool,
@@ -129,6 +133,9 @@ impl TextInput {
             selecting: false,
             masked: false,
             submit_on_enter: false,
+            soft_wrap: false,
+            wrap: None,
+            filter_controls: false,
             plain: false,
             style: TextInputStyle::default(),
             disabled: false,
@@ -374,7 +381,7 @@ impl Render for TextInput {
             }))
             .on_action(cx.listener(|s, _: &Paste, w, c| {
                 if let Some(text) = c.read_from_clipboard().and_then(|item| item.text()) {
-                    s.edit(w, c, |editor| editor.replace(None, &text, false, None));
+                    s.replace_input(None, &text, false, None, w, c);
                 }
             }))
             .on_action(cx.listener(|s, _: &Backspace, w, c| {
@@ -407,14 +414,17 @@ impl TextInput {
     }
     fn edge(&mut self, end: bool, extend: bool, window: &Window, cx: &mut Context<Self>) {
         let cursor = self.editor.cursor();
-        let offset = if end {
-            cursor
-                + self.text()[cursor..]
-                    .find('\n')
-                    .unwrap_or(self.text().len() - cursor)
-        } else {
-            self.text()[..cursor].rfind('\n').map_or(0, |i| i + 1)
-        };
+        let offset =
+            if let Some(target) = self.visual_target(if end { "end" } else { "home" }, window) {
+                target
+            } else if end {
+                cursor
+                    + self.text()[cursor..]
+                        .find('\n')
+                        .unwrap_or(self.text().len() - cursor)
+            } else {
+                self.text()[..cursor].rfind('\n').map_or(0, |i| i + 1)
+            };
         self.editor.move_to(offset, extend);
         self.selection_changed(window, cx);
     }
