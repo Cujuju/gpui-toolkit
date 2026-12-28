@@ -27,7 +27,11 @@ impl ScrubDrag {
         let max = max.max(min);
         Self {
             x,
-            value: min + fraction.clamp(0., 1.) * (max - min),
+            value: if fraction >= 1. {
+                max
+            } else {
+                (min + fraction.max(0.) * (max - min)).min(max)
+            },
             min,
             max,
         }
@@ -40,7 +44,7 @@ impl ScrubDrag {
     }
 
     pub fn value(&self, step: f64) -> f64 {
-        if self.value >= self.max || step <= 0. {
+        if self.value >= self.max || !step.is_finite() || step <= 0. {
             return self.value;
         }
         (self.min + ((self.value - self.min) / step).round() * step).min(self.max)
@@ -56,12 +60,13 @@ pub fn scrub_key(key: &str, value: f64, range: RangeInclusive<f64>, step: f64) -
     }
     let index = ((value - min) / step).round();
     let nearest = min + index * step;
+    // A decimal grid point can differ from its literal by one representable value.
     let next = match key {
         "home" => min,
         "end" => max,
-        "left" | "down" if nearest < value => nearest,
+        "left" | "down" if nearest < value.next_down() => nearest,
         "left" | "down" => min + (index - 1.) * step,
-        "right" | "up" if nearest > value => nearest,
+        "right" | "up" if nearest > value.next_up() => nearest,
         "right" | "up" => min + (index + 1.) * step,
         _ => return None,
     };
@@ -71,6 +76,17 @@ pub fn scrub_key(key: &str, value: f64, range: RangeInclusive<f64>, step: f64) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decimal_steps_advance_past_rounding_drift() {
+        assert_eq!(scrub_key("right", 0.3, 0. ..=1., 0.1), Some(0.4));
+        assert_eq!(scrub_key("left", 0.45, 0. ..=1., 0.15), Some(0.3));
+    }
+
+    #[test]
+    fn right_edge_is_exact_for_signed_ranges() {
+        assert_eq!(ScrubDrag::grab(0., 1., -0.3..=0.1).value(0.1), 0.1);
+    }
 
     #[test]
     fn distance_is_symmetric_and_speed_is_bounded() {
