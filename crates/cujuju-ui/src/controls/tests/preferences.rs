@@ -122,12 +122,18 @@ fn checkbox_marks_and_disabled_state_follow_the_host(cx: &mut TestAppContext) {
         .into_div(window, cx)
         .child("Keep objects");
         div()
+            .id("parent")
+            .on_click(|_, _, _| panic!("checkbox activated its parent"))
             .child(checkbox("off", "Off", false, |_, _, _| unreachable!()).disabled(true))
             .child(check)
             .into_any_element()
     });
     assert!(cx.debug_bounds("check-glyph").is_none());
     assert!(cx.debug_bounds("Keep objects").unwrap().size.height >= px(18.));
+    click(cx, "Keep objects");
+    assert!(view.read_with(cx, |v, _| v.state));
+    press(cx, "space");
+    assert!(!view.read_with(cx, |v, _| v.state));
     focus_next(cx);
     press(cx, "space");
     assert!(view.read_with(cx, |v, _| v.state));

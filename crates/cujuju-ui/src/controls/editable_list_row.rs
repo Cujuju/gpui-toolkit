@@ -892,7 +892,7 @@ impl RenderOnce for EditableListRow {
             .children((self.checkbox.as_ref()).map(|mark| {
                 let disabled = busy || mark.disabled;
                 let toggle = mark.on_toggle.clone();
-                super::checkbox(
+                let check = super::checkbox(
                     "checkbox",
                     format!("Toggle {}", self.name),
                     mark.checked,
@@ -901,7 +901,12 @@ impl RenderOnce for EditableListRow {
                 .disabled(disabled)
                 .track_focus(&focus.checkbox)
                 .into_div(window, cx)
-                .debug_selector(|| "row-checkbox".into())
+                .debug_selector(|| "row-checkbox".into());
+                // Let GPUI focus the checkbox before blocking the row's drag gesture.
+                div()
+                    .flex_none()
+                    .child(check)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             }))
             .child(name)
             .children(pencil)
