@@ -93,7 +93,8 @@ its own, hosts name the trigger group with `.aria_label(...)`. Because GPUI's pu
 API cannot update a descendant's description, the rows are described on the trigger group rather
 than a nested control; hosts append `describe_entries` to a wrapped control's own
 `aria_description`. The remaining platform gaps are tracked in
-[#58](https://github.com/Cujuju/gpui-toolkit/issues/58), and no screen reader has been run yet.
+[#58](https://github.com/Cujuju/gpui-toolkit/issues/58); screen-reader runs and remaining speech gaps
+are recorded in the [parity audit](docs/parity-audit.md#evidence-matrix).
 
 Call `track_activation_keys` while the app starts, and wrap each window's root in
 `track_held_space`, so that dialogs also see Enter and Space released on the page. The
@@ -263,7 +264,7 @@ Other platforms, and the physical IME checks still missing, are in the [parity a
 - [x] `electron-updates` — staged contents rechecked before each launch, guarded Windows handoff and elevated retry, refusal of translocated, unbundled and unwritable installs, swaps that replace only the app that was running, rollback and relaunch. Bundle versions, executables and identifiers come from the top-level XML or binary plist entries. [Install](crates/cujuju-updates/src/install.rs), [identity](crates/cujuju-updates/src/installed.rs), [swap](crates/cujuju-updates/src/swap.rs), [Windows guard](crates/cujuju-updates/src/windows_guard.rs), [install tests](crates/cujuju-updates/src/install_tests.rs), [swap tests](crates/cujuju-updates/src/swap_tests.rs) and [Windows guard tests](crates/cujuju-updates/src/windows_guard_tests.rs)
 - [x] `electron-updates` — key generation, signing, per-OS nightly uploads with the manifest last, retry that skips identical files, uploads that never replace a file even when publishers overlap, one command per output folder, refusal of files repackaged after signing, refused drafts, promotion only after checking the published manifests and indexes as an app would, and dry runs. [Release tool](crates/cujuju-updates/src/release/mod.rs) and [release tests](crates/cujuju-updates/src/release/tests.rs)
 - [x] `electron-updates` — packaged Linux Type 2 AppImage update and relaunch, atomic exchange where supported, and journaled recovery from interrupted Unix swaps. [Swap](crates/cujuju-updates/src/swap.rs), [recovery](crates/cujuju-updates/src/recovery.rs) and [recovery tests](crates/cujuju-updates/src/recovery_tests.rs)
-- [ ] `electron-updates` — a real UAC prompt, NSIS updates, Developer ID and notarized Gatekeeper acceptance, and OS-triggered App Translocation.
+- [ ] `electron-updates` — a real UAC prompt, per-machine NSIS updates, Developer ID and notarized Gatekeeper acceptance, and OS-triggered App Translocation.
 - [x] `electron-demo-screenshots` — seeded scenes, one launch or one per scheme, readiness and exit reasons, layout settling, growth, restored viewport and cleanup after failure. [Capture](crates/cujuju-capture/src/capture.rs), [stage](crates/cujuju-capture/src/stage.rs) and [pixel tests](crates/cujuju-capture/src/capture_tests.rs)
 - [x] `electron-demo-screenshots` — release promotion from an up-to-date main, unchanged images, generated branch, reused pull request and merge fallback. [Promotion](crates/cujuju-capture/src/promote.rs) and [command tests](crates/cujuju-capture/src/promote_tests.rs)
 - [x] [Updates page](playground/src/updates.rs) and [capture command](playground/src/capture.rs) — every playground page in both themes. Tests cover recovery from a damaged download, a dry-run install and identical repeat captures.
@@ -322,8 +323,10 @@ Known limits: a process running as the user can change files between the last ch
 launch. On filesystems or platforms without atomic exchange, a crash between the two renames leaves
 the old app in its recorded `.old.*` folder until `recover_interrupted_swap` runs. On Windows a
 competing installer that only writes after the guard's final check and installer launch can still
-race the launched installer; real NSIS packaging (`makensis` is not installed on the test host) and
-interactive UAC prompts remain tracked in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24). On macOS the
+race the launched installer. Per-user NSIS 3.11 no-elevation fixtures (`e474829` +
+`verify/windows-nsis`) verified `update-seed.bin` and delta updates, relaunch and no-relaunch
+flows, stale downgrade guards, and tamper refusal; per-machine NSIS installs and interactive UAC
+prompts remain open in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24). On macOS the
 helper always starts a new copy, because LaunchServices can still pick the one that just quit. An app
 that allows only one copy must check for another when it starts.
 
@@ -350,9 +353,10 @@ was set aside. The swap script restored 1.0.0. Both cases relaunched the origina
 Checks rejected a modified stage, manual replacement while running, mismatched bundle
 version or identifier, wrong signing context and altered manifest version. Unbundled,
 unwritable and simulated `/AppTranslocation/` paths were refused. Gatekeeper rejected
-the ad hoc bundles (`spctl --assess --type exec` exited 3). Developer ID signing,
-notarized acceptance, actual OS translocation, and Windows UAC and NSIS checks remain open in
-[#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
+the ad hoc bundles (`spctl --assess --type exec` exited 3). The six packaged checks passed
+again at `eafac5a` (delta 305,762 / 2,957,070 bytes, `spctl` exit 3, no Developer ID identity).
+Developer ID signing, notarized acceptance, actual OS translocation, and per-machine Windows NSIS
+and real UAC checks remain open in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
 
 ## [8. Verification](https://github.com/Cujuju/gpui-toolkit/issues/9)
 

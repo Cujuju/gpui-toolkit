@@ -180,10 +180,12 @@ One limit remains. Hover on a page element can stick beneath a dialog after a lo
   The native release tool builds indexes itself and keeps that function private.
 - **electron-updates, packaged installs:** ad hoc signed macOS bundles updated, rolled back and
   relaunched. Linux AppImages updated and relaunched. On both, an explicit recovery call restored
-  the original app after an interrupted swap, and it opened again.
+  the original app after an interrupted swap, and it opened again. On Windows, per-user NSIS 3.11
+  no-elevation fixtures (`e474829` + `verify/windows-nsis`) verified `update-seed.bin` and delta
+  updates, relaunch and no-relaunch flows, stale downgrade guards, and tamper refusal.
   [PORT.md](../PORT.md) lists what those runs covered. Still unproven are automatic restart after
-  an interrupted swap on macOS, Developer ID and notarized acceptance, real App Translocation, a
-  real UAC prompt and an NSIS update. Tracked in
+  an interrupted swap on macOS, Developer ID and notarized acceptance, real App Translocation, and
+  per-machine NSIS / real UAC prompts. Tracked in
   [#24](https://github.com/Cujuju/gpui-toolkit/issues/24).
 - **electron-updates, Windows handoff:** a guard now refuses a staged installer when the installed
   app changed before or during shutdown, and checks again before asking for elevation
@@ -363,7 +365,14 @@ The review of the integrated code, and a UI Automation client on Windows 11, fou
 [Accessibility tests](../crates/cujuju-ui/tests/dock_accessibility.rs) read GPUI's tree, which
 omits the current-page mark. A UI Automation client on Windows 11 read `current=page` from the
 last breadcrumb of a running window, and from the new last one after the path was shortened.
-No screen reader has been run.
+Follow-up runs at `eafac5a` attached live Narrator on Windows 10, VoiceOver on macOS (where
+Caption Panel OCR confirmed initial window and control speech), and Orca 48.1 +
+`speech-dispatcher 0.12.0` on Debian 13 X11 (historical `eafac5a` result confirming duplicate
+tooltip speech on all 13 `Surfaces` tooltip triggers; follow-up tracked in
+[#58](https://github.com/Cujuju/gpui-toolkit/issues/58), not yet landed). Two historical `eafac5a`
+Windows 10 UIA findings (an offset UIA bounding rectangle on inline `deferred(anchored())` notices
+and an unnamed dock counter element) are tracked in
+[#116](https://github.com/Cujuju/gpui-toolkit/issues/116) (not yet landed).
 
 ## Platform limits
 
@@ -383,45 +392,55 @@ been observed on hardware.
 
 ## Evidence matrix
 
-Results name the revision they ran on. 9ca2ee0 has the same code as 9aeecd0.
+Results name the revision they ran on; `e474829` updated pinned GPUI for shared textures, so
+earlier desktop runs remain tagged with their exact SHA. 9ca2ee0 has the same code as 9aeecd0.
 7636b6e hides a tooltip once a newer popover or menu is on screen. 3e244fa and 50daec1 corrected
-when that applies. The macOS runs used an M4 Max on macOS 26.6.2 with one 2× display, and synthetic input. The Linux runs used Debian 13 with software rendering, virtual X11 and
-Wayland displays, and synthetic input. The Windows 11 session was remote and locked, with a software display
-adapter. The Windows 10 run used a physical Windows 10 Pro (Build 19045) desktop with an NVIDIA
-GeForce RTX 3090, three displays at 100%, 150% and 100%, `en-US` US keyboard only, isolated
-settings, and PID-directed UI Automation and window messages; physical-mouse notice pause/leave,
-Narrator speech, real IME and physical touch remain open in
-[#41](https://github.com/Cujuju/gpui-toolkit/issues/41).
+when that applies. The macOS runs used an Apple M4 Max on macOS 26.6.2 with one 2× display,
+synthetic input, and at `eafac5a` temporary built-in Japanese Romaji IME and VoiceOver runs with
+verified restoration of U.S. input and VoiceOver off. The Linux runs used Debian 13 with software
+rendering, virtual X11 and Wayland displays, and synthetic input. The Windows 11 session was remote
+and locked, with a software display adapter. The Windows 10 runs used a physical Windows 10 Pro
+(Build 19045) desktop with an NVIDIA GeForce RTX 3090, three displays at 100%, 150% and 100%,
+isolated settings, and at `eafac5a` real OS cursor movement, temporary Microsoft Japanese IME
+(`ja-JP`, restored to `en-US`), and live Narrator attachment (restored off); audible Narrator
+speech verification, physical touch, and [#116](https://github.com/Cujuju/gpui-toolkit/issues/116)
+UIA findings remain open alongside [#41](https://github.com/Cujuju/gpui-toolkit/issues/41).
 
 | Check | Windows 11 | Windows 10 | macOS | Linux |
 | --- | --- | --- | --- | --- |
-| Format, build, tests, Clippy | Passed at 50daec1: 1,001 tests | Passed at 7c88194 (`rustc 1.100.1`): 1,015 tests (2 doctests ignored), strict Clippy (`--all-targets --all-features`) | Passed at 7636b6e: 1,008 tests, and six packaged checks. The `cujuju-ui` tests, 648, and its Clippy passed again at 50daec1 | Passed at 9ca2ee0: 1,008 tests. The `cujuju-ui` tests, 649, and its Clippy passed again at 50daec1 |
-| Accessible names, roles and focus | A UI Automation client opened and read all ten pages at 4fc5726, and the pattern workshop again at 9aeecd0 (plain tooltip triggers had a description but no name at 4fc5726). After naming plain triggers ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)), an isolated UIA client confirmed all 13 Surfaces tooltip trigger groups expose both name and full description | A UI Automation client opened all ten pages at 7c88194 (0 unnamed buttons), confirmed disabled states on Pattern workshop and Controls, and confirmed all 13 Surfaces tooltip trigger groups expose visible names | All ten pages reached by keyboard at 951be47, and opened by accessibility action at 170f269. Pressed states and focus in new windows read correctly at 9ca2ee0, and disabled states at 170f269 (plain tooltip triggers had no name then). A [combined macOS integration precheck](https://github.com/Cujuju/gpui-toolkit/issues/58#issuecomment-8108484213) confirmed all 13 Surfaces triggers expose title and help text in one stop per direction; VoiceOver speech remains untested | Names, roles, page headings, tabs and dialogs read from the accessibility tree on X11 and Wayland, at 951be47 and 170f269. Tab reached the three plain tooltip triggers, which had a description but no name at those revisions |
-| Spoken output, including tooltips ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) | Not run | Not run (Narrator present; skipped to preserve system accessibility settings) | Not run. Tooltip descriptions reach the accessibility tree, and a wrapped button keeps its own | Not run, no screen reader installed. The tooltip text is in the tree twice: the trigger's description and the visible panel |
-| IME composition and candidate window | Needs a second input language | Needs a second input language (`en-US` US keyboard only) | Needs a second input language | Not run, no input method installed |
+| Format, build, tests, Clippy | Passed at 50daec1: 1,001 tests | Passed at 7c88194 (`rustc 1.100.1`): 1,015 tests (2 doctests ignored), strict Clippy (`--all-targets --all-features`). `playground` built cleanly at `eafac5a` | Passed at `e474829`: 1,103 passed, 0 failed, 9 ignored, strict Clippy (`--all-targets --all-features -- -D warnings`). At `eafac5a`: 1,103 passed, 0 failed, 9 ignored, plus 6/6 `macos_packaged` checks. Earlier: 1,008 tests + 6 packaged checks at 7636b6e; 648 `cujuju-ui` tests + Clippy at 50daec1 | Passed at 9ca2ee0: 1,008 tests. The `cujuju-ui` tests, 649, and its Clippy passed again at 50daec1 |
+| Accessible names, roles and focus | A UI Automation client opened and read all ten pages at 4fc5726, and the pattern workshop again at 9aeecd0 (plain tooltip triggers had a description but no name at 4fc5726). After naming plain triggers ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)), an isolated UIA client confirmed all 13 Surfaces tooltip trigger groups expose both name and full description | A UI Automation client opened all ten pages at 7c88194 (0 unnamed buttons), confirmed disabled states on Pattern workshop and Controls, and confirmed all 13 Surfaces tooltip trigger groups expose visible names. At `eafac5a`, two UIA defects were logged in [#116](https://github.com/Cujuju/gpui-toolkit/issues/116) (inline `deferred(anchored())` notice `Pin` UIA rect shifted ~232 px right; dock counter `div` lacks button role/label) | All ten pages reached by keyboard at 951be47, and opened by accessibility action at 170f269 and `eafac5a`. Pressed states and focus in new windows read correctly at 9ca2ee0, and disabled states at 170f269 (plain tooltip triggers had no name then). A [combined macOS integration precheck](https://github.com/Cujuju/gpui-toolkit/issues/58#issuecomment-8108484213) confirmed all 13 Surfaces triggers expose title and help text in one stop per direction; at `eafac5a` under live VoiceOver the 3 sample triggers exposed `AXHelp` | Names, roles, page headings, tabs and dialogs read from the accessibility tree on X11 and Wayland, at 951be47 and 170f269. Tab reached the three plain tooltip triggers, which had a description but no name at those revisions |
+| Spoken output, including tooltips ([#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) | Not run | Partial at `eafac5a`: live Narrator attached and stayed stable across controls and Notices, then restored (`RunningState=0`); audible speech remains unverified programmatically (no UIA text transcript without audio capture) | Partial at `eafac5a`: live VoiceOver attached across all 10 pages, and exact-window Caption Panel OCR confirmed initial window/control speech (`Cujuju GPUI Playground, window, Foundation, button, has keyboard focus`) and button hint, then VoiceOver was restored off via System Settings (`voiceOverOnOffKey=0`, `isVoiceOverEnabled=false`). Per-page VoiceOver cursor traversal and `#58` tooltip double-speech remain open | Partial / defect confirmed at `eafac5a` ([Debian X11 report](https://github.com/Cujuju/gpui-toolkit/issues/72#issuecomment-8139115889)): Orca 48.1 + `speech-dispatcher 0.12.0` (`sd_capture` SSIP `SPEAK`, no `/dev/snd` audio) spoke controls across playground pages and confirmed duplicate tooltip speech on all 13 `Surfaces` triggers (historical `eafac5a` result; tracked in [#58](https://github.com/Cujuju/gpui-toolkit/issues/58)) |
+| IME composition and candidate window | Needs a second input language | Passed at `eafac5a` with temporary Microsoft Japanese IME (`ja-JP`, restored to `en-US`): Hiragana preedit (`かんじ`), Space candidate conversion (`感じ`), Enter commit, and Escape preedit cancel preserving committed text | Passed at `eafac5a` with temporary built-in Japanese Romaji IME (`Kotoeri`, restored to `U.S.`): single-line and multiline preedit (`is_composing()` deferred `note.json`), native candidate window anchored below caret (`(798,541)` and `(789,705)`, 164 pt vertical step), and Return commit including surrogate-pair `"🇯🇵"`; supplemented by U.S. dead-key preedit, commit and Escape cancel | Partial / defects open at `eafac5a` ([Debian X11 report](https://github.com/Cujuju/gpui-toolkit/issues/72#issuecomment-8139115889)): X11 `fcitx5` + `anthy` (`ja`) converted, selected, and committed `"edit me\n漢字"` to `Saved note`, but XIM did not render inline preedit in `TextInput` and placed the candidate popup ~250 px left of the caret (`(135,511)` vs caret `x≈385`); headless Sway `zwp_text_input_v3` stayed inactive and user-local `ibus-x11` aborted. Candidate placement and inline preedit remain open ([#117](https://github.com/Cujuju/gpui-toolkit/issues/117)) |
 | Window blur over a patterned test window | Not visible over remote desktop | Passed at 7c88194 over a 24 px checkerboard pattern (`SetWindowCompositionAttribute` on Windows 10 Build 19045, distinct from Windows 11 Mica), and opaque with blur off | Passed at 951be47, and opaque with blur off | Not available on the compositors used. The opaque fallback passed at 951be47 |
 | Mixed scale and moving between displays | Needs a second display | Passed at 7c88194 across three physical displays (`2560×1440` at 100%, `2160×3840` at 150%, `1440×2560` at 100%); anchored and nested popovers aligned and closed in order at 100% and 150% | Needs a second display | Virtual Wayland outputs only, at 951be47: scales 1, 1.5 and 2, and a move between 1 and 2 |
 | 100,000-row scrolling, frame times | Remote display only | Debug build at 7c88194 (RTX 3090 D3D11, 750×600 at 100%): median 10.37 ms, p95 14.44 ms, maximum 251.56 ms across 181 render intervals, with 6 synchronous `replace()` calls (211.17–239.41 ms), 0 px anchor drift | Debug build at 951be47: median 8.33 ms, p95 10.83 ms, maximum 66.66 ms between renders | [Debug build at 7636b6e](https://github.com/Cujuju/gpui-toolkit/issues/72#issuecomment-8108554709) with software rendering: median 32 ms between renders on X11, and 45.76 ms on Wayland in a larger window. A 2,000-row log scrolled and followed new rows, on X11 at 951be47 and 170f269 and on Wayland at 951be47 |
-| Two windows, Escape and focus isolation | Automated tests only | At 7c88194: detached two dock panels, closed one by title bar, redocked the other, verified independent Escape across two windows, and quit cleanly with one detached; keyboard focus isolation unverified | Passed at 951be47 | Detaching two panels, closing one, redocking the other and quitting with one detached passed on X11 at 170f269 and on Wayland at 951be47 and 170f269. Escape isolation was checked on X11 only |
-| Notice pause as the pointer leaves | Not run | Inline (6,211 ms) and native popup (6,218 ms) control expiry passed at 7c88194; physical-mouse hover pause and leave untested (PID-directed messages cannot move the OS cursor for `is_window_hovered()`) | [Passed inline at 7636b6e](https://github.com/Cujuju/gpui-toolkit/issues/72#issuecomment-8108737847): no expiry in pauses longer than the timeout, and the remaining time was kept. Expiry came 167 to 171 ms after that time ran out. In a native popup, only expiry without hover was checked | Passed inline on X11 and Wayland, and in X11 popups, at 951be47 and 170f269. Wayland has no popups |
+| Two windows, Escape and focus isolation | Automated tests only | At 7c88194: detached two dock panels, closed one by title bar, redocked the other, verified independent Escape across two windows, and quit cleanly with one detached. At `eafac5a`: keyboard focus isolation passed across `Properties`, `Solution Explorer`, and the main window (`Tab`, `Shift+Tab`, and `Escape` stayed within the active HWND) | Passed at 951be47 | Detaching two panels, closing one, redocking the other and quitting with one detached passed on X11 at 170f269 and on Wayland at 951be47 and 170f269. Escape isolation was checked on X11 only |
+| Notice pause as the pointer leaves | Not run | Control expiry passed at 7c88194 (inline 6,211 ms, native popup 6,218 ms). At `eafac5a`, real OS cursor checks 1–4 passed: inline Tray held >10.1 s and expired 5,629 ms after exit (plus sweep-out + `Enter` normal expiry and re-enter pause/leave resume); native popup held >10.1 s and expired 5,153 ms after exit | [Passed inline at 7636b6e](https://github.com/Cujuju/gpui-toolkit/issues/72#issuecomment-8108737847): no expiry in pauses longer than the timeout, and the remaining time was kept. Expiry came 167 to 171 ms after that time ran out. In a native popup, only expiry without hover was checked | Passed inline on X11 and Wayland, and in X11 popups, at 951be47 and 170f269. Wayland has no popups |
 | Physical touch | No digitizer | No digitizer | Not applicable | No digitizer |
 
-The Windows 10 details are in [the Windows 10 report](https://github.com/Cujuju/gpui-toolkit/issues/41#issuecomment-8114396918).
+The Windows 10 details are in [the Windows 10 report at 7c88194](https://github.com/Cujuju/gpui-toolkit/issues/41#issuecomment-8114396918)
+and [the follow-up at eafac5a](https://github.com/Cujuju/gpui-toolkit/issues/41#issuecomment-8138877579)
+(UIA findings tracked in [#116](https://github.com/Cujuju/gpui-toolkit/issues/116)).
 
 The macOS details are in the run reports for [951be47](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8106957521),
 [170f269](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107432096),
 [9ca2ee0](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107577309),
 [7636b6e](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8108323546) and
 [50daec1](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8109106700),
-[the two-window check](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107033886) and
-[the wrapped-button check](https://github.com/Cujuju/gpui-toolkit/issues/58#issuecomment-8107016566).
+[the two-window check](https://github.com/Cujuju/gpui-toolkit/issues/9#issuecomment-8107033886),
+[the wrapped-button check](https://github.com/Cujuju/gpui-toolkit/issues/58#issuecomment-8107016566),
+and the `eafac5a` [#72 IME and VoiceOver report](https://github.com/Cujuju/gpui-toolkit/issues/72#issuecomment-8138972070),
+[VoiceOver restoration confirmation](https://github.com/Cujuju/gpui-toolkit/issues/72#issuecomment-8138991238),
+and [Caption Panel OCR follow-up](https://github.com/Cujuju/gpui-toolkit/issues/72#issuecomment-8139061874).
 Frame times there are intervals between render callbacks, not GPU timings.
 
 The Linux details are in [the Debian report](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107467853),
 [its X11 window correction](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107509538),
-[the automated run at 9ca2ee0](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107756556) and
+[the automated run at 9ca2ee0](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8107756556),
 the rechecks at [7636b6e](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8108379079) and
-[50daec1](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8109099124).
+[50daec1](https://github.com/Cujuju/gpui-toolkit/issues/42#issuecomment-8109099124), and the
+`eafac5a` [Orca and Fcitx5 report](https://github.com/Cujuju/gpui-toolkit/issues/72#issuecomment-8139115889).
 A later run reproduced the Wayland two-button limit described above. The Glass window's
 keyboard access passed on X11 at 170f269 and was not run on Wayland.
 
