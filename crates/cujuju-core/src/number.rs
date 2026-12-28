@@ -4,6 +4,64 @@ use std::time::Duration;
 
 /// PageUp and PageDown move this many steps.
 pub const PAGE_STEPS: u32 = 10;
+/// Minimum vertical touch travel before scrubbing engages instead of tapping to edit.
+pub const SCRUB_THRESHOLD_PX: f32 = 8.;
+/// Default vertical pixels per step while touch-scrubbing a number picker.
+pub const SCRUB_STEP_PX: f32 = 8.;
+
+/// Tracks vertical touch-drag scrubbing: dragging up increases, dragging down decreases.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrubState {
+    anchor_y: f32,
+    active: bool,
+    step_px: f32,
+}
+
+impl ScrubState {
+    #[must_use]
+    pub fn start(y: f32, step_px: f32) -> Self {
+        let step_px = if step_px.is_finite() && step_px > 0. {
+            step_px
+        } else {
+            SCRUB_STEP_PX
+        };
+        Self {
+            anchor_y: y,
+            active: false,
+            step_px,
+        }
+    }
+
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Advances scrubbing to `y`, returning the step direction and count when crossed.
+    pub fn update(&mut self, y: f32) -> Option<(StepDirection, u32)> {
+        if !y.is_finite() {
+            return None;
+        }
+        let delta = self.anchor_y - y;
+        if !self.active {
+            if delta.abs() < SCRUB_THRESHOLD_PX {
+                return None;
+            }
+            self.active = true;
+        }
+        let steps = (delta.abs() / self.step_px).floor() as u32;
+        if steps == 0 {
+            return None;
+        }
+        let direction = if delta > 0. {
+            StepDirection::Up
+        } else {
+            StepDirection::Down
+        };
+        self.anchor_y -= direction.sign() as f32 * steps as f32 * self.step_px;
+        Some((direction, steps))
+    }
+}
 
 const REPEAT_HALVING_PERIOD: Duration = Duration::from_millis(1500);
 const REPEAT_FLOOR: Duration = Duration::from_millis(15);
@@ -545,5 +603,19 @@ mod tests {
         session.begin(5., CommitMode::Finish);
         session.update(9.);
         assert_eq!(session.cancel(5., false).change, Some(9.));
+    }
+
+    #[test]
+    fn scrub_state_tracks_threshold_direction_and_reversal() {
+        let mut scrub = ScrubState::start(100., 8.);
+        assert!(!scrub.is_active());
+        assert_eq!(scrub.update(95.), None);
+        assert!(!scrub.is_active());
+        // Drag up past threshold increases value.
+        assert_eq!(scrub.update(84.), Some((StepDirection::Up, 2)));
+        assert!(scrub.is_active());
+        // Reversing downward responds immediately without dead-zone hysteresis.
+        assert_eq!(scrub.update(92.), Some((StepDirection::Down, 1)));
+        assert_eq!(scrub.update(108.), Some((StepDirection::Down, 2)));
     }
 }

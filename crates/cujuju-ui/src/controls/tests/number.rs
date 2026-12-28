@@ -965,3 +965,54 @@ fn a_pop_out_closes_once_its_value_is_out_of_view(cx: &mut TestAppContext) {
         assert!(!shows(cx, "number-inc"));
     }
 }
+
+#[gpui::test]
+fn touch_scrub_increases_up_decreases_down_and_respects_opt_out(cx: &mut TestAppContext) {
+    use gpui::TouchPhase::{Ended, Moved, Started};
+    let (view, ref mut cx) = open(cx, (50_f64, true), |(value, scrub), _, cx| {
+        let entity = cx.entity();
+        number_picker(
+            "n",
+            "Zoom",
+            *value,
+            NumberSpec {
+                min: 25.,
+                max: 100.,
+                step: 5.,
+                ..Default::default()
+            },
+            move |next, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.state.0 = next;
+                    cx.notify();
+                });
+            },
+        )
+        .wheel(WheelMode::Disabled)
+        .touch_scrub(*scrub)
+        .into_any_element()
+    });
+    let at = cx.debug_bounds("number-value").unwrap().center();
+    // Drag up 16px (2 steps of 8px) -> 50 + 10 = 60.
+    touch(cx, Started, at);
+    touch(cx, Moved, at - point(px(0.), px(16.)));
+    assert_eq!(view.read_with(cx, |view, _| view.state.0), 60.);
+    // Drag down 24px (3 steps) -> 60 - 15 = 45.
+    touch(cx, Moved, at + point(px(0.), px(8.)));
+    assert_eq!(view.read_with(cx, |view, _| view.state.0), 45.);
+    touch(cx, Ended, at + point(px(0.), px(8.)));
+    // Releasing after a scrub does not enter text-editing mode (value cell remains visible).
+    assert!(shows(cx, "number-value"));
+
+    // Opt-out disables touch scrubbing.
+    view.update(cx, |view, cx| {
+        view.state.1 = false;
+        cx.notify();
+    });
+    cx.run_until_parked_with_frame();
+    let at = cx.debug_bounds("number-value").unwrap().center();
+    touch(cx, Started, at);
+    touch(cx, Moved, at - point(px(0.), px(24.)));
+    touch(cx, Ended, at - point(px(0.), px(24.)));
+    assert_eq!(view.read_with(cx, |view, _| view.state.0), 45.);
+}
