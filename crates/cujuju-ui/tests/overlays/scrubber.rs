@@ -43,7 +43,7 @@ fn render(f: &Fixture, _: &mut Window, _: &mut App) -> impl IntoElement + use<> 
 
 #[gpui::test]
 fn grabs_and_keys_notify_even_at_rest(cx: &mut TestAppContext) {
-    let (f, _, cx) = host(cx, |_, _| Fixture::default(), render);
+    let (f, _, ref mut cx) = host(cx, |_, _| Fixture::default(), render);
     let tree: serde_json::Value = serde_json::from_str(&cx.accessible()).unwrap();
     let aria = tree["nodes"]
         .as_object()
@@ -88,7 +88,7 @@ fn grabs_and_keys_notify_even_at_rest(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn slow_motion_accumulates_outside_window_until_release_or_cancel(cx: &mut TestAppContext) {
-    let (f, _, cx) = host(cx, |_, _| Fixture::default(), render);
+    let (f, _, ref mut cx) = host(cx, |_, _| Fixture::default(), render);
     let center = cx.bounds("scrub").center();
     let press =
         |cx: &mut VisualTestContext| cx.simulate_mouse_down(center, Left, Modifiers::default());

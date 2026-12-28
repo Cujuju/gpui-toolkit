@@ -24,7 +24,7 @@ fn input() -> Input {
 
 #[gpui::test]
 fn paint_ack_hover_tools_and_open_are_distinct(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     let events = Rc::new(RefCell::new(Vec::new()));
     let actions = events.clone();
     let receipt = center.update(cx, |s, cx| {
@@ -41,26 +41,26 @@ fn paint_ack_hover_tools_and_open_are_distinct(cx: &mut TestAppContext) {
         assert_eq!(r.delivered(), None);
         r
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(receipt.delivered(), Some(true));
     let card = cx.debug_bounds("card-1").unwrap().center();
     let action = cx.debug_bounds("action-1-retry").unwrap().center();
     let pin = cx.debug_bounds("pin-1").unwrap().center();
     cx.simulate_mouse_move(card, None, Modifiers::none());
-    cx.executor().advance_clock(DEFAULT_VISIBLE);
-    cx.run_until_parked();
+    cx.advance_clock(DEFAULT_VISIBLE);
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert!(s.queue.paused()));
     cx.simulate_click(action, Modifiers::none());
     cx.simulate_click(pin, Modifiers::none());
     cx.simulate_mouse_move(point(px(0.), px(0.)), None, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| {
         assert!(!s.queue.paused());
         assert!(s.queue.items()[0].notice.pinned);
     });
     assert!(matches!(&events.borrow()[..],[Event::Action(_,a)] if a=="retry"));
     cx.simulate_click(card, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(matches!(
         events.borrow()[..],
         [Event::Action(..), Event::Open(_), Event::Close(_)]
@@ -69,7 +69,7 @@ fn paint_ack_hover_tools_and_open_are_distinct(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn custom_parts_only_in_tray_folded_notices_wait_for_paint(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     let part = |name: &'static str| -> Renderer {
         Box::new(move |_, _, _| {
             Some(
@@ -106,7 +106,7 @@ fn custom_parts_only_in_tray_folded_notices_wait_for_paint(cx: &mut TestAppConte
         rich.tone = "error".into();
         (a, s.show(rich, cx))
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!((a.delivered(), b.delivered()), (None, Some(true)));
     for name in ["head", "body", "foot"] {
         assert!(cx.debug_bounds(name).is_some());
@@ -121,11 +121,11 @@ fn custom_parts_only_in_tray_folded_notices_wait_for_paint(cx: &mut TestAppConte
             cx,
         );
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(a.delivered(), Some(true));
     assert!(cx.debug_bounds("head").is_none());
-    cx.executor().advance_clock(DEFAULT_VISIBLE);
-    cx.run_until_parked();
+    cx.advance_clock(DEFAULT_VISIBLE);
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert_eq!(s.queue.items().len(), 1));
 }
 
@@ -133,8 +133,8 @@ fn custom_parts_only_in_tray_folded_notices_wait_for_paint(cx: &mut TestAppConte
 fn pending_timeout_before_mount(cx: &mut TestAppContext) {
     let center = cx.new(NoticeCenter::new);
     let receipt = center.update(cx, |s, cx| s.show(input(), cx));
-    cx.executor().advance_clock(ACK_TIMEOUT);
-    cx.run_until_parked();
+    cx.advance_clock(ACK_TIMEOUT);
+    cx.run_until_parked_with_frame();
     assert_eq!(receipt.delivered(), Some(false));
     center.read_with(cx, |s, _| assert!(s.queue.items().is_empty()));
 }
@@ -154,17 +154,17 @@ fn popup_warm_close_replay_delivery_off_and_destroy(cx: &mut TestAppContext) {
         s.warm(cx);
         s.warm(cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.read(|cx| cx.windows().len()), 1);
     let a = center.update(cx, |s, cx| s.show(input(), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(a.delivered(), Some(true));
     let popup = cx.read(|cx| cx.windows()[0]);
     popup.update(cx, |_, w, _| w.remove_window()).unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.read(|cx| cx.windows().is_empty()));
     let b = center.update(cx, |s, cx| s.show(input(), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(b.delivered(), Some(true));
     assert_eq!(cx.read(|cx| cx.windows().len()), 2);
     center.update(cx, |s, cx| {
@@ -178,21 +178,21 @@ fn popup_warm_close_replay_delivery_off_and_destroy(cx: &mut TestAppContext) {
         );
         s.configure(Config::default(), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.read(|cx| cx.windows().is_empty()));
     let c = center.update(cx, |s, cx| {
         let c = s.show(input(), cx);
         s.destroy(cx);
         c
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(c.delivered(), Some(false));
     assert!(cx.read(|cx| cx.windows().is_empty()));
 }
 
 #[gpui::test]
 fn failed_custom_renderer_never_acknowledges(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     let receipt = center.update(cx, |s, cx| {
         s.appearance.renderers.insert(
             "missing".into(),
@@ -208,20 +208,21 @@ fn failed_custom_renderer_never_acknowledges(cx: &mut TestAppContext) {
         });
         s.show(n, cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(receipt.delivered(), None);
-    cx.executor().advance_clock(ACK_TIMEOUT);
-    cx.run_until_parked();
+    cx.advance_clock(ACK_TIMEOUT);
+    cx.run_until_parked_with_frame();
     assert_eq!(receipt.delivered(), Some(false));
     assert!(cx.debug_bounds("card-1").is_none());
 }
 
 /// Two cards at the bottom of the window with the pointer over one of them.
-fn hover_one_of_two<'a>(
+fn hover_one_of_two(
     card: &'static str,
-    cx: &'a mut TestAppContext,
-) -> (Entity<NoticeCenter>, &'a mut VisualTestContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    cx: &mut TestAppContext,
+) -> (Entity<NoticeCenter>, VisualTestContext) {
+    let (center, mut visual) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let cx = &mut visual;
     center.update(cx, |s, cx| {
         s.configure(
             Config {
@@ -233,30 +234,30 @@ fn hover_one_of_two<'a>(
         let _a = s.show(input(), cx);
         let _b = s.show(input(), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let card = cx.debug_bounds(card).unwrap().center();
     cx.simulate_mouse_move(card, None, Modifiers::none());
     center.read_with(cx, |s, _| assert!(s.queue.paused()));
-    (center, cx)
+    (center, visual)
 }
 
 #[gpui::test]
 fn retiring_hovered_panel_resumes_remaining_timers(cx: &mut TestAppContext) {
-    let (center, cx) = hover_one_of_two("card-1", cx);
+    let (center, ref mut cx) = hover_one_of_two("card-1", cx);
     center.update(cx, |s, cx| s.withdraw(Withdraw::Id(1), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert!(!s.queue.paused()));
-    cx.executor().advance_clock(DEFAULT_VISIBLE);
-    cx.run_until_parked();
+    cx.advance_clock(DEFAULT_VISIBLE);
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert!(s.queue.items().is_empty()));
 }
 
 #[gpui::test]
 fn a_card_that_moves_under_the_pointer_pauses(cx: &mut TestAppContext) {
-    let (center, cx) = hover_one_of_two("card-2", cx);
+    let (center, ref mut cx) = hover_one_of_two("card-2", cx);
     let place = cx.debug_bounds("card-2").unwrap().center();
     center.update(cx, |s, cx| s.withdraw(Withdraw::Id(2), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("card-1").unwrap().contains(&place));
     center.read_with(cx, |s, _| assert!(s.queue.paused()));
 }
@@ -298,7 +299,7 @@ fn overflowing_native_stack_follows_placement_changes(cx: &mut TestAppContext) {
         let _a = s.show(n, cx);
         let _b = s.show(input(), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.read(|cx| cx.windows().len()), 1);
     center.update(cx, |s, cx| {
         assert!(s.scroll.offset().y < px(0.));
@@ -310,16 +311,16 @@ fn overflowing_native_stack_follows_placement_changes(cx: &mut TestAppContext) {
             cx,
         );
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert_eq!(s.scroll.offset().y, px(0.)));
 }
 
 #[gpui::test]
 fn app_motion_preference_applies_before_configuration(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     let r = center.update(cx, |s, cx| s.show(input(), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(r.delivered(), Some(true));
     center.update(cx, |s, cx| {
         s.clear(cx);
@@ -330,28 +331,28 @@ fn app_motion_preference_applies_before_configuration(cx: &mut TestAppContext) {
 /// Shows a card, then clears it or lets it expire, and reports whether it faded out.
 fn fades(center: &Entity<NoticeCenter>, expire: bool, cx: &mut VisualTestContext) -> bool {
     let receipt = center.update(cx, |s, cx| s.show(input(), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(receipt.delivered(), Some(true));
     if expire {
-        cx.executor().advance_clock(DEFAULT_VISIBLE);
+        cx.advance_clock(DEFAULT_VISIBLE);
     } else {
         center.update(cx, |s, cx| s.clear(cx));
     }
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let leaving = center.read_with(cx, |s, _| {
         let items = s.queue.items();
         assert!(items.iter().all(|i| i.leaving.is_some()));
         !items.is_empty()
     });
-    cx.executor().advance_clock(EXIT);
-    cx.run_until_parked();
+    cx.advance_clock(EXIT);
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert!(s.queue.items().is_empty()));
     leaving
 }
 
 #[gpui::test]
 fn exits_follow_the_live_motion_preference(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     for reduced in [false, true, false, true] {
         cx.update(|_, cx| cx.set_reduce_motion(reduced));
         for expire in [false, true] {
@@ -364,21 +365,21 @@ fn exits_follow_the_live_motion_preference(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn preference_change_ends_a_fade_already_running(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     center.update(cx, |s, cx| _ = s.show(input(), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.update(cx, |s, cx| {
         s.clear(cx);
         assert_eq!(s.queue.items().len(), 1);
     });
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert!(s.queue.items().is_empty()));
 }
 
 #[gpui::test]
 fn explicit_suppression_outlives_preference_changes(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     center.update(cx, |s, cx| {
         s.configure(
             Config {
@@ -397,30 +398,30 @@ fn explicit_suppression_outlives_preference_changes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn key_press_keeps_the_pause_under_a_still_pointer(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     center.update(cx, |s, cx| {
         // An entering card is still moving under the pointer.
         cx.set_reduce_motion(true);
         _ = s.show(input(), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let card = cx.debug_bounds("card-1").unwrap().center();
     cx.simulate_mouse_move(card, None, Modifiers::none());
     center.read_with(cx, |s, _| assert!(s.queue.paused()));
     cx.simulate_keystrokes("a");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert!(s.queue.paused()));
-    cx.executor().advance_clock(DEFAULT_VISIBLE);
-    cx.run_until_parked();
+    cx.advance_clock(DEFAULT_VISIBLE);
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert_eq!(s.queue.items().len(), 1));
     cx.simulate_mouse_move(point(px(0.), px(0.)), None, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert!(!s.queue.paused()));
 }
 
 #[gpui::test]
 fn preference_change_ends_a_morph_already_running(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     center.update(cx, |s, cx| {
         s.configure(
             Config {
@@ -431,19 +432,19 @@ fn preference_change_ends_a_morph_already_running(cx: &mut TestAppContext) {
         );
         _ = s.show(input(), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert!(s.morph.moving()));
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert!(!s.morph.moving()));
 }
 
 #[gpui::test]
 fn leaving_the_window_resumes_until_the_pointer_returns(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     center.update(cx, |s, cx| _ = s.show(input(), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let card = cx.debug_bounds("card-1").unwrap().center();
     let paused = |cx: &mut VisualTestContext| center.read_with(cx, |s, _| s.queue.paused());
     cx.simulate_mouse_move(card, None, Modifiers::none());
@@ -452,14 +453,14 @@ fn leaving_the_window_resumes_until_the_pointer_returns(cx: &mut TestAppContext)
         position: card,
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!paused(cx));
     // GPUI still remembers the last position inside the window when it draws again.
     cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!paused(cx));
     cx.simulate_mouse_move(card, None, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(paused(cx));
 }
 
@@ -467,27 +468,28 @@ fn leaving_the_window_resumes_until_the_pointer_returns(cx: &mut TestAppContext)
 fn hover_card(center: &Entity<NoticeCenter>, cx: &mut VisualTestContext) -> Point<Pixels> {
     cx.update(|_, cx| cx.set_reduce_motion(true));
     center.update(cx, |s, cx| _ = s.show(input(), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let card = cx.debug_bounds("card-1").unwrap().center();
-    cx.simulate_mouse_move(card, None, Modifiers::none());
+    // Exercise pointer tracking without a platform window-hover report.
+    cx.update(|window, cx| window.dispatch_mouse_move(card, cx));
     center.read_with(cx, |s, _| assert!(s.queue.paused()));
     card
 }
 
 #[gpui::test]
 fn the_pointer_is_followed_between_notices(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     let card = hover_card(&center, cx);
     let next = |cx: &mut VisualTestContext| {
         center.update(cx, |s, cx| _ = s.show(input(), cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let paused = center.read_with(cx, |s, _| s.queue.paused());
         center.update(cx, |s, cx| s.clear(cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         paused
     };
     center.update(cx, |s, cx| s.clear(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.simulate_event(MouseExitEvent::default());
     assert!(!next(cx), "the pointer left while nothing was shown");
     cx.simulate_mouse_move(card, None, Modifiers::none());
@@ -523,10 +525,10 @@ impl Render for Holder {
 fn closing_the_hovered_window_resumes(cx: &mut TestAppContext) {
     let center = cx.new(NoticeCenter::new);
     let held = center.clone();
-    let (_, cx) = cx.add_window_view(|_, _| Holder(Some(held)));
+    let (_, ref mut cx) = cx.add_window_view(|_, _| Holder(Some(held)));
     hover_card(&center, cx);
     cx.update(|w, _| w.remove_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.read_with(&cx.cx, |s, _| assert!(!s.queue.paused()));
 }
 
@@ -534,14 +536,14 @@ fn closing_the_hovered_window_resumes(cx: &mut TestAppContext) {
 fn removing_the_hovered_center_resumes(cx: &mut TestAppContext) {
     let center = cx.new(NoticeCenter::new);
     let held = center.clone();
-    let (holder, cx) = cx.add_window_view(|_, _| Holder(Some(held)));
+    let (holder, ref mut cx) = cx.add_window_view(|_, _| Holder(Some(held)));
     hover_card(&center, cx);
     let place = |center, cx: &mut VisualTestContext| {
         holder.update(cx, |h, cx| {
             h.0 = center;
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         // Real windows update again after each frame, which releases what the frame dropped.
         cx.update(|_, _| ());
     };
@@ -554,7 +556,7 @@ fn removing_the_hovered_center_resumes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_hovered_card_that_stops_rendering_resumes(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     let available = Rc::new(Cell::new(true));
     let backed = available.clone();
     center.update(cx, |s, cx| {
@@ -574,20 +576,20 @@ fn a_hovered_card_that_stops_rendering_resumes(cx: &mut TestAppContext) {
         });
         _ = s.show(notice, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let card = cx.debug_bounds("card-2").unwrap().center();
     cx.simulate_mouse_move(card, None, Modifiers::none());
     center.read_with(cx, |s, _| assert!(s.queue.paused()));
     available.set(false);
     center.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
     center.read_with(cx, |s, _| assert!(!s.queue.paused()));
 }
 
 #[gpui::test]
 fn a_hovered_card_resumes_when_hidden_and_pauses_when_shown(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     let available = Rc::new(Cell::new(true));
     let backed = available.clone();
     center.update(cx, |s, cx| {
@@ -606,24 +608,24 @@ fn a_hovered_card_resumes_when_hidden_and_pauses_when_shown(cx: &mut TestAppCont
         });
         _ = s.show(notice, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let card = cx.debug_bounds("card-1").unwrap().center();
     cx.simulate_mouse_move(card, None, Modifiers::none());
     center.read_with(cx, |s, _| assert!(s.queue.paused()));
     // The pointer stays still from here on.
     available.set(false);
     center.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert!(!s.queue.paused()));
     available.set(true);
     center.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert!(s.queue.paused()));
 }
 
 #[gpui::test]
 fn a_hovered_lip_pauses_the_notice_it_opens(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     center.update(cx, |s, cx| {
         cx.set_reduce_motion(true);
         let config = Config {
@@ -633,26 +635,26 @@ fn a_hovered_lip_pauses_the_notice_it_opens(cx: &mut TestAppContext) {
         };
         s.configure(config, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let middle = cx.update(|w, _| w.viewport_size().width / 2.);
     cx.simulate_mouse_move(point(middle, px(2.)), None, Modifiers::none());
     center.update(cx, |s, cx| _ = s.show(input(), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert!(s.queue.paused()));
 }
 
 #[gpui::test]
 fn staying_inline_keeps_the_pause(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     hover_card(&center, cx);
     center.update(cx, |s, cx| _ = s.set_native(false, None, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.read_with(cx, |s, _| assert!(s.queue.paused()));
 }
 
 #[gpui::test]
 fn a_fade_cut_short_is_not_painted_again(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     let paints = Rc::new(Cell::new(0));
     let count = paints.clone();
     center.update(cx, |s, cx| {
@@ -673,13 +675,13 @@ fn a_fade_cut_short_is_not_painted_again(cx: &mut TestAppContext) {
         });
         _ = s.show(notice, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     center.update(cx, |s, cx| s.clear(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let before = paints.get();
     assert!(before > 0);
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(paints.get(), before);
 }
 
@@ -700,7 +702,7 @@ impl Render for Covered {
 
 #[gpui::test]
 fn a_card_under_an_overlay_does_not_pause(cx: &mut TestAppContext) {
-    let (host, cx) = cx.add_window_view(|_, cx| Covered(cx.new(NoticeCenter::new), false));
+    let (host, ref mut cx) = cx.add_window_view(|_, cx| Covered(cx.new(NoticeCenter::new), false));
     let center = host.read_with(cx, |h, _| h.0.clone());
     let card = hover_card(&center, cx);
     let paused = |cx: &mut VisualTestContext| center.read_with(cx, |s, _| s.queue.paused());
@@ -710,7 +712,7 @@ fn a_card_under_an_overlay_does_not_pause(cx: &mut TestAppContext) {
             h.1 = covered;
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(paused(cx), expected, "after the overlay changed");
         cx.simulate_mouse_move(card, None, Modifiers::none());
         assert_eq!(paused(cx), expected, "after the pointer moved");
@@ -719,7 +721,7 @@ fn a_card_under_an_overlay_does_not_pause(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_file_dragged_across_a_card_does_not_pause(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     let card = hover_card(&center, cx);
     let paused = |cx: &mut VisualTestContext| center.read_with(cx, |s, _| s.queue.paused());
     let entered = FileDropEvent::Entered {
@@ -728,7 +730,7 @@ fn a_file_dragged_across_a_card_does_not_pause(cx: &mut TestAppContext) {
     };
     for event in [entered, FileDropEvent::Exited] {
         cx.simulate_event(event);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(!paused(cx));
     }
     cx.simulate_mouse_move(card, None, Modifiers::none());
@@ -737,29 +739,29 @@ fn a_file_dragged_across_a_card_does_not_pause(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_file_dropped_on_a_card_pauses_it(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     let card = hover_card(&center, cx);
     let paused = |cx: &mut VisualTestContext| center.read_with(cx, |s, _| s.queue.paused());
     cx.simulate_event(FileDropEvent::Entered {
         position: card,
         paths: Default::default(),
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!paused(cx));
     cx.simulate_event(FileDropEvent::Submit { position: card });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(paused(cx));
 }
 
 #[gpui::test]
 fn hiding_the_hovered_window_resumes(cx: &mut TestAppContext) {
-    let (center, cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
+    let (center, ref mut cx) = cx.add_window_view(|_, cx| NoticeCenter::new(cx));
     let card = hover_card(&center, cx);
     let paused = |cx: &mut VisualTestContext| center.read_with(cx, |s, _| s.queue.paused());
     for visibility in [WindowVisibility::Hidden, WindowVisibility::Visible] {
         cx.simulate_visibility_change(visibility);
         cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(!paused(cx), "the pointer may have left: {visibility:?}");
     }
     cx.simulate_mouse_move(card, None, Modifiers::none());
@@ -774,7 +776,7 @@ fn a_popup_reads_the_pointer_once_it_is_shown(cx: &mut TestAppContext) {
         s.native = Some(Default::default());
         _ = s.show(input(), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let popup = cx.read(|cx| cx.windows()[0]);
     let cx = &mut VisualTestContext::from_window(popup, cx);
     let card = cx.debug_bounds("card-1").unwrap().center();
@@ -786,11 +788,11 @@ fn a_popup_reads_the_pointer_once_it_is_shown(cx: &mut TestAppContext) {
         s.hovered.clear();
         s.refresh(cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let paused = |cx: &mut VisualTestContext| center.read_with(cx, |s, _| s.queue.paused());
     assert!(!paused(cx));
     cx.simulate_visibility_change(WindowVisibility::Visible);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(paused(cx));
 }
 
@@ -846,7 +848,7 @@ fn native_empty_custom_card_releases_space_restores_and_keeps_undelivered_timeou
         let c = s.show(sticky_input(), cx);
         (a, b, c)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(
         (a.delivered(), b.delivered(), c.delivered()),
         (Some(true), Some(true), Some(true))
@@ -868,7 +870,7 @@ fn native_empty_custom_card_releases_space_restores_and_keeps_undelivered_timeou
     // Renderer stops returning content: empty card must reserve no space or gap.
     visible.set(false);
     center.update(cx, |s, cx| s.refresh(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.read(|cx| cx.windows().len()), 2);
     assert!(slot_bounds(cx, b.id).is_none());
     let a_hidden = slot_bounds(cx, a.id).unwrap();
@@ -884,19 +886,19 @@ fn native_empty_custom_card_releases_space_restores_and_keeps_undelivered_timeou
         });
         s.show(missing, cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(d.delivered(), None);
     assert!(slot_bounds(cx, d.id).is_none());
     assert_eq!(cx.read(|cx| cx.windows().len()), 2);
-    cx.executor().advance_clock(ACK_TIMEOUT);
-    cx.run_until_parked();
+    cx.advance_clock(ACK_TIMEOUT);
+    cx.run_until_parked_with_frame();
     assert_eq!(d.delivered(), Some(false));
     center.read_with(cx, |s, _| assert_eq!(s.queue.items().len(), 3));
 
     // Renderer returns content again: card comes back with its measured height and siblings reflow.
     visible.set(true);
     center.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.read(|cx| cx.windows().len()), 3);
     let a_restored = slot_bounds(cx, a.id).unwrap();
     let b_restored = slot_bounds(cx, b.id).unwrap();
@@ -951,7 +953,7 @@ fn native_empty_custom_card_exits_overflow_and_restores_without_other_windows(
         );
         (a, b)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!((a.delivered(), b.delivered()), (Some(true), Some(true)));
     // Tall custom card overflows into a single Panel::Stack popup.
     assert_eq!(cx.read(|cx| cx.windows().len()), 1);
@@ -968,7 +970,7 @@ fn native_empty_custom_card_exits_overflow_and_restores_without_other_windows(
     // When the tall card returns None, overflow clears and sibling b gets its own popup.
     visible.set(false);
     center.update(cx, |s, cx| s.refresh(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.read(|cx| cx.windows().len()), 1);
     center.read_with(cx, |s, _| {
         let native = s.native.as_ref().unwrap();
@@ -978,12 +980,12 @@ fn native_empty_custom_card_exits_overflow_and_restores_without_other_windows(
 
     // Withdraw sibling b so zero windows remain, then restore a with no other windows open.
     center.update(cx, |s, cx| s.withdraw(Withdraw::Id(b.id), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.read(|cx| cx.windows().is_empty()));
 
     visible.set(true);
     center.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.read(|cx| cx.windows().len()), 1);
     center.read_with(cx, |s, _| {
         assert!(
@@ -1026,7 +1028,7 @@ fn native_empty_custom_card_restores_with_default_motion_and_card_viewport_width
         });
         s.show(item, cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.read(|cx| cx.windows().is_empty()));
     assert_eq!(receipt.delivered(), None);
     // Permanent None must not trigger an immediate redundant probe.
@@ -1035,7 +1037,7 @@ fn native_empty_custom_card_restores_with_default_motion_and_card_viewport_width
     // Restoring with default motion and a width-checked renderer must run in a valid render pass.
     ready.set(true);
     center.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.read(|cx| cx.windows().len()), 1);
     assert_eq!(receipt.delivered(), Some(true));
 }
@@ -1065,18 +1067,18 @@ fn native_permanent_none_custom_card_does_not_loop_on_narrow_viewport(cx: &mut T
         });
         s.show(item, cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.read(|cx| cx.windows().is_empty()));
     assert_eq!(calls.get(), 1);
 
     // Notifying while still permanently None probes once at card width and stays closed.
     center.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.read(|cx| cx.windows().is_empty()));
     assert_eq!(calls.get(), 2);
 
-    cx.executor().advance_clock(ACK_TIMEOUT);
-    cx.run_until_parked();
+    cx.advance_clock(ACK_TIMEOUT);
+    cx.run_until_parked_with_frame();
     assert_eq!(receipt.delivered(), Some(false));
     assert_eq!(calls.get(), 2);
 }
@@ -1134,7 +1136,7 @@ fn native_overflow_swap_does_not_strand_restored_custom_card(cx: &mut TestAppCon
         });
         (s.show(na, cx), s.show(nb, cx))
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     // B overflows into Panel::Stack while A is empty.
     assert_eq!((a.delivered(), b.delivered()), (None, Some(true)));
     center.read_with(cx, |s, _| {
@@ -1151,7 +1153,7 @@ fn native_overflow_swap_does_not_strand_restored_custom_card(cx: &mut TestAppCon
     show_a.set(true);
     show_b.set(false);
     center.update(cx, |s, cx| s.refresh(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     // A must not be stranded when B closes Panel::Stack; A opens its own popup and delivers.
     assert_eq!(a.delivered(), Some(true));
@@ -1218,12 +1220,12 @@ fn native_card_restored_while_it_closes_comes_back(cx: &mut TestAppContext) {
             };
             show_custom(s, "loading", render, cx)
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         if delivered {
             assert_eq!(cx.read(|cx| cx.windows().len()), 1, "{case}");
             ready.set(false);
             center.update(&mut cx, |_, cx| cx.notify());
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
         }
         assert!(ready.get(), "{case}");
         assert_eq!(cx.read(|cx| cx.windows().len()), 1, "{case}");
@@ -1253,14 +1255,14 @@ fn show_tall(center: &Entity<NoticeCenter>, spare: f32, cx: &mut TestAppContext)
         let tall = move |w: &mut Window, cx: &mut App| {
             // The test pointer starts over every popup, and hovering has its own test.
             if w.mouse_position() == Point::default() {
-                w.simulate_mouse_move(point(px(-10.), px(-10.)), cx);
+                w.dispatch_mouse_move(point(px(-10.), px(-10.)), cx);
             }
             Some(div().h(room - px(spare)).into_any_element())
         };
         _ = show_custom(s, "tall", tall, cx);
         room
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     room
 }
 
@@ -1279,7 +1281,7 @@ fn native_cards_that_only_render_outside_the_stack_settle(cx: &mut TestAppContex
             _ = show_custom(s, kind, short, cx);
         }
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(renders.get() > 0);
 }
 
@@ -1305,7 +1307,7 @@ fn native_card_that_alternates_settles_beside_a_hovered_one(cx: &mut TestAppCont
             _ = show_custom(s, kind, alternate, cx);
         }
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(renders.get() > 0);
 }
 
@@ -1333,7 +1335,7 @@ fn native_card_restored_while_its_stack_closes_comes_back(cx: &mut TestAppContex
         };
         _ = show_custom(s, "short", short, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(stacked.get());
     assert_eq!(cx.read(|cx| cx.windows().len()), 2);
 }
@@ -1348,10 +1350,10 @@ fn show_closed(center: &Entity<NoticeCenter>, cx: &mut TestAppContext) -> Rc<Cel
         };
         _ = show_custom(s, "closed", render, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     ready.set(false);
     center.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     ready
 }
 
@@ -1375,10 +1377,10 @@ fn native_card_uncovered_by_an_expiry_comes_back(cx: &mut TestAppContext) {
     });
     let ready = show_closed(&center, cx);
     center.update(cx, |s, cx| _ = s.show(input(), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     ready.set(true);
     center.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!has_card(&center, 1, cx));
     center.update(cx, |s, cx| s.withdraw(Withdraw::Id(2), cx));
     // The exit ends at once, and handling the pointer finds that before the next paint does.
@@ -1386,7 +1388,7 @@ fn native_card_uncovered_by_an_expiry_comes_back(cx: &mut TestAppContext) {
         cx.set_reduce_motion(true);
         s.update_own(cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(has_card(&center, 1, cx));
 }
 
@@ -1403,20 +1405,20 @@ fn native_card_ready_while_windows_are_lost_comes_back(cx: &mut TestAppContext) 
     });
     let ready = show_closed(&center, cx);
     center.update(cx, |s, cx| _ = s.show(input(), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let popup = cx.read(|cx| cx.windows()[0]);
     popup.update(cx, |_, w, _| w.remove_window()).unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     ready.set(true);
     center.update(cx, |s, cx| {
         assert!(s.native.as_ref().unwrap().lost);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!has_card(&center, 1, cx));
     center.update(cx, |s, cx| s.withdraw(Withdraw::Id(2), cx));
     center.update(cx, |s, cx| s.warm(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(has_card(&center, 1, cx));
 }
 
@@ -1434,7 +1436,7 @@ fn warming_after_every_closed_window_settles(cx: &mut TestAppContext) {
         })
     });
     center.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(closed.get(), 1);
 }
 
@@ -1457,12 +1459,12 @@ impl Render for Spread {
 fn an_inline_center_takes_no_place_in_the_layout(cx: &mut TestAppContext) {
     let center = cx.new(NoticeCenter::new);
     let held = center.clone();
-    let (_, cx) = cx.add_window_view(|_, _| Spread(held));
+    let (_, ref mut cx) = cx.add_window_view(|_, _| Spread(held));
     for shown in [false, true] {
         if shown {
             center.update(cx, |s, cx| _ = s.show(input(), cx));
         }
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(cx.debug_bounds("card-1").is_some(), shown);
         let column = cx.debug_bounds("column").unwrap();
         let last = cx.debug_bounds("last").unwrap();

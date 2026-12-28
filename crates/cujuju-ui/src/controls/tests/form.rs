@@ -6,7 +6,7 @@ use crate::{
 
 #[gpui::test]
 fn switch_tracks_host_state_and_ignores_disabled_input(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, (false, false), |&(on, disabled), _, cx| {
+    let (view, ref mut cx) = open(cx, (false, false), |&(on, disabled), _, cx| {
         let toggle = switch_from(
             div().id("toggle").w(px(40.)).h(px(20.)),
             "Follow",
@@ -37,7 +37,7 @@ fn switch_tracks_host_state_and_ignores_disabled_input(cx: &mut TestAppContext) 
         v.state.1 = true;
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click(cx, "Follow");
     assert!(!view.read_with(cx, |v, _| v.state.0));
 }
@@ -52,7 +52,7 @@ fn drawer_stays_in_parent_and_cycles_past_the_end_marker(cx: &mut TestAppContext
             cx.focus_handle().tab_stop(false),
         ]
     });
-    let (view, cx) = open(
+    let (view, ref mut cx) = open(
         cx,
         (handles.clone(), false),
         |([scope, first, last, end], _), _, cx| {

@@ -91,7 +91,7 @@ fn open(
     layout: Option<TileNode>,
     options: TilingOptions,
     cx: &mut TestAppContext,
-) -> (Entity<Host>, &mut VisualTestContext) {
+) -> (Entity<Host>, VisualTestContext) {
     open_with(layout, options, TabStripOptions::default(), cx)
 }
 
@@ -100,9 +100,9 @@ fn open_with(
     options: TilingOptions,
     strip: TabStripOptions,
     cx: &mut TestAppContext,
-) -> (Entity<Host>, &mut VisualTestContext) {
+) -> (Entity<Host>, VisualTestContext) {
     let scroll = options.scroller.clone();
-    let (host, cx) = cx.add_window_view(|window, cx| {
+    let (host, mut visual) = cx.add_window_view(|window, cx| {
         let bodies = Rc::new(RefCell::new(HashMap::new()));
         let render = bodies.clone();
         let workspace = cx.new(|cx| {
@@ -127,10 +127,11 @@ fn open_with(
             _events,
         }
     });
+    let cx = &mut visual;
     cx.simulate_resize(size(px(808.), px(608.)));
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    (host, cx)
+    cx.run_until_parked_with_frame();
+    (host, visual)
 }
 
 fn pair() -> Option<TileNode> {
@@ -165,19 +166,23 @@ fn bounds(selector: &'static str, cx: &mut VisualTestContext) -> Bounds<Pixels> 
 
 fn press(at: Point<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked_with_frame();
 }
 
 fn click(selector: &'static str, cx: &mut VisualTestContext) {
     let at = bounds(selector, cx).center();
     cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked_with_frame();
 }
 
 fn drag_to(at: Point<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_mouse_move(at, LEFT, Modifiers::none());
+    cx.run_until_parked_with_frame();
 }
 
 fn release(at: Point<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked_with_frame();
 }
 
 /// Presses the grip, passes the threshold, then rests on `to`.
@@ -196,7 +201,7 @@ fn first_share(node: Option<TileNode>) -> f64 {
 
 #[gpui::test]
 fn a_drag_docks_the_tile_and_keeps_its_body(cx: &mut TestAppContext) {
-    let (host, cx) = open(pair(), small(), cx);
+    let (host, ref mut cx) = open(pair(), small(), cx);
     let before = host.read_with(cx, |host, _| host.bodies.borrow()["a"].entity_id());
     let target = bounds("tile-b", cx);
     let below = point(target.center().x, target.bottom() - px(20.));
@@ -214,17 +219,19 @@ fn a_drag_docks_the_tile_and_keeps_its_body(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn escape_and_a_lost_release_cancel_without_an_edit(cx: &mut TestAppContext) {
-    let (host, cx) = open(pair(), small(), cx);
+    let (host, ref mut cx) = open(pair(), small(), cx);
     let target = bounds("tile-b", cx);
     let below = point(target.center().x, target.bottom() - px(20.));
 
     drag_tile("grip-a", below, cx);
     cx.simulate_keystrokes("escape");
+    cx.run_until_parked_with_frame();
     release(below, cx);
     assert_eq!(layout(&host, cx), pair());
 
     drag_tile("grip-a", below, cx);
     cx.simulate_mouse_move(below, None, Modifiers::none());
+    cx.run_until_parked_with_frame();
     release(below, cx);
     assert_eq!(layout(&host, cx), pair());
 
@@ -246,7 +253,7 @@ fn escape_and_a_lost_release_cancel_without_an_edit(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_click_without_travel_never_drags(cx: &mut TestAppContext) {
-    let (host, cx) = open(pair(), small(), cx);
+    let (host, ref mut cx) = open(pair(), small(), cx);
     let grip = bounds("grip-a", cx).center();
     press(grip, cx);
     drag_to(grip + point(px(3.), px(3.)), cx);
@@ -260,7 +267,7 @@ fn a_center_drop_offers_swap_and_tab(cx: &mut TestAppContext) {
         tabs: true,
         ..small()
     };
-    let (host, cx) = open(pair(), options, cx);
+    let (host, ref mut cx) = open(pair(), options, cx);
     let center = bounds("tile-b", cx).center();
     drag_tile("grip-a", center, cx);
     release(center, cx);
@@ -268,18 +275,20 @@ fn a_center_drop_offers_swap_and_tab(cx: &mut TestAppContext) {
     assert_eq!(layout(&host, cx), pair());
 
     cx.simulate_keystrokes("escape");
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("popup-menu").is_none());
 
     drag_tile("grip-a", center, cx);
     release(center, cx);
     cx.simulate_keystrokes("down enter");
+    cx.run_until_parked_with_frame();
     let group = TileSlot::group(1, ["b", "a"]).expect("a group");
     assert_eq!(layout(&host, cx), Some(TileNode::Slot(group)));
 }
 
 #[gpui::test]
 fn a_lone_center_action_runs_at_once(cx: &mut TestAppContext) {
-    let (host, cx) = open(pair(), small(), cx);
+    let (host, ref mut cx) = open(pair(), small(), cx);
     let center = bounds("tile-b", cx).center();
     drag_tile("grip-a", center, cx);
     release(center, cx);
@@ -304,24 +313,28 @@ fn tabbed() -> TilingOptions {
 
 #[gpui::test]
 fn tabs_select_by_click_and_arrow_keys(cx: &mut TestAppContext) {
-    let (_, cx) = open(grouped(), tabbed(), cx);
+    let (_, ref mut cx) = open(grouped(), tabbed(), cx);
     let tab = bounds("tab-b", cx).center();
     cx.simulate_click(tab, Modifiers::none());
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("body-b").is_some());
     assert!(cx.debug_bounds("body-a").is_none());
 
     // Selecting swaps the visible tile, and focus follows to the new tile's strip.
     cx.simulate_keystrokes("right");
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("body-c").is_some());
     cx.simulate_keystrokes("right");
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("body-a").is_some());
     cx.simulate_keystrokes("end");
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("body-c").is_some());
 }
 
 #[gpui::test]
 fn a_tab_reorders_along_its_strip_and_docks_off_it(cx: &mut TestAppContext) {
-    let (host, cx) = open(grouped(), tabbed(), cx);
+    let (host, ref mut cx) = open(grouped(), tabbed(), cx);
     let (first, last) = (bounds("tab-a", cx).center(), bounds("tab-c", cx));
     press(first, cx);
     drag_to(first + point(px(10.), px(0.)), cx);
@@ -346,7 +359,7 @@ fn a_tab_reorders_along_its_strip_and_docks_off_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_drop_on_a_header_joins_as_a_tab(cx: &mut TestAppContext) {
-    let (host, cx) = open(pair(), tabbed(), cx);
+    let (host, ref mut cx) = open(pair(), tabbed(), cx);
     let header = bounds("grip-b", cx).center();
     drag_tile("grip-a", header, cx);
     assert!(cx.debug_bounds("tab-drop").is_some());
@@ -361,7 +374,7 @@ fn a_divider_snaps_follows_ctrl_and_reverts_on_escape(cx: &mut TestAppContext) {
         readout: true,
         ..small()
     };
-    let (host, cx) = open(pair(), options, cx);
+    let (host, ref mut cx) = open(pair(), options, cx);
     let divider = bounds("divider-[]-0", cx).center();
 
     press(divider, cx);
@@ -369,10 +382,13 @@ fn a_divider_snaps_follows_ctrl_and_reverts_on_escape(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("resize-readout").is_some());
     assert_eq!(bounds("tile-a", cx).size.width, px(480.));
     cx.simulate_modifiers_change(Modifiers::control());
+    cx.run_until_parked_with_frame();
     assert_eq!(bounds("tile-a", cx).size.width, px(481.));
     cx.simulate_modifiers_change(Modifiers::none());
+    cx.run_until_parked_with_frame();
     assert_eq!(layout(&host, cx), pair());
     cx.simulate_keystrokes("escape");
+    cx.run_until_parked_with_frame();
     assert_eq!(bounds("tile-a", cx).size.width, px(400.));
 
     press(divider, cx);
@@ -384,11 +400,13 @@ fn a_divider_snaps_follows_ctrl_and_reverts_on_escape(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_divider_steps_by_key_and_equalizes_on_double_click(cx: &mut TestAppContext) {
-    let (host, cx) = open(pair(), small(), cx);
+    let (host, ref mut cx) = open(pair(), small(), cx);
     let divider = bounds("divider-[]-0", cx).center();
     cx.simulate_click(divider, Modifiers::none());
+    cx.run_until_parked_with_frame();
     assert_eq!(layout(&host, cx), pair());
     cx.simulate_keystrokes("right right left right");
+    cx.run_until_parked_with_frame();
     assert!((first_share(layout(&host, cx)) - 0.52).abs() < 1e-9);
 
     let divider = bounds("divider-[]-0", cx).center();
@@ -417,7 +435,7 @@ fn a_pushed_divider_grows_the_workspace(cx: &mut TestAppContext) {
         vertical_resize: VerticalResize::Push,
         ..small()
     };
-    let (host, cx) = open(Some(stack), options, cx);
+    let (host, ref mut cx) = open(Some(stack), options, cx);
     let divider = bounds("divider-[]-0", cx).center();
     press(divider, cx);
     drag_to(divider + point(px(0.), px(50.)), cx);
@@ -434,26 +452,29 @@ fn placing_by_pointer_and_by_keyboard(cx: &mut TestAppContext) {
         keyboard_placement: true,
         ..tabbed()
     };
-    let (host, cx) = open(pair(), options, cx);
+    let (host, ref mut cx) = open(pair(), options, cx);
     let start = |id: &'static str, cx: &mut VisualTestContext| {
         host.update_in(cx, |host, window, cx| {
             host.workspace.update(cx, |workspace, cx| {
                 workspace.start_placing(id, "a new tile", window, cx);
             });
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     start("c", cx);
     let target = bounds("tile-b", cx);
     let right = point(target.right() - px(20.), target.center().y);
     cx.simulate_mouse_move(right, None, Modifiers::none());
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("placement-preview-true").is_some());
     cx.simulate_click(right, Modifiers::none());
+    cx.run_until_parked_with_frame();
     let ids = |cx: &mut VisualTestContext| layout(&host, cx).expect("a layout").tile_ids();
     assert_eq!(ids(cx), ["a", "b", "c"]);
 
     start("d", cx);
     cx.simulate_keystrokes("escape");
+    cx.run_until_parked_with_frame();
     assert_eq!(ids(cx), ["a", "b", "c"]);
     let last = events(&host, cx);
     assert!(last.contains(&TilingEvent::PlacingCancelled { id: "d".into() }));
@@ -464,8 +485,9 @@ fn placing_by_pointer_and_by_keyboard(cx: &mut TestAppContext) {
 
     start("e", cx);
     cx.update(|window, cx| window.focus_next(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.simulate_keystrokes("up enter");
+    cx.run_until_parked_with_frame();
     let root = layout(&host, cx).expect("a layout");
     let placed = root.find_slot("e").expect("placed");
     assert_eq!(placed.parent.expect("a parent").dir, SplitDir::Column);
@@ -473,13 +495,13 @@ fn placing_by_pointer_and_by_keyboard(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_empty_workspace_places_at_once(cx: &mut TestAppContext) {
-    let (host, cx) = open(None, small(), cx);
+    let (host, ref mut cx) = open(None, small(), cx);
     host.update_in(cx, |host, window, cx| {
         host.workspace.update(cx, |workspace, cx| {
             workspace.start_placing("a", "a tile", window, cx);
         });
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(bounds("tile-a", cx).size, size(px(808.), px(608.)));
     assert_eq!(layout(&host, cx), Some(TileNode::tile("a")));
 }
@@ -490,7 +512,7 @@ fn a_lone_tile_leaves_the_window(cx: &mut TestAppContext) {
         drop_outside: true,
         ..small()
     };
-    let (host, cx) = open(Some(TileNode::tile("a")), options, cx);
+    let (host, ref mut cx) = open(Some(TileNode::tile("a")), options, cx);
     let outside = point(px(-40.), px(100.));
     drag_tile("grip-a", outside, cx);
     release(outside, cx);
@@ -525,7 +547,7 @@ fn the_host_may_take_a_release(cx: &mut TestAppContext) {
         })),
         ..small()
     };
-    let (host, cx) = open(pair(), options, cx);
+    let (host, ref mut cx) = open(pair(), options, cx);
     let target = bounds("tile-b", cx);
     let below = point(target.center().x, target.bottom() - px(20.));
     drag_tile("grip-a", below, cx);
@@ -552,13 +574,13 @@ fn folding_leaves_a_strip_and_reopens(cx: &mut TestAppContext) {
         }),
         ..small()
     };
-    let (host, cx) = open(pair(), options, cx);
+    let (host, ref mut cx) = open(pair(), options, cx);
     let fold = |edge, cx: &mut VisualTestContext| {
         host.update(cx, |host, cx| {
             host.workspace
                 .update(cx, |workspace, cx| workspace.set_collapsed("a", edge, cx));
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     fold(Some(DockSide::Left), cx);
     assert_eq!(bounds("tile-a", cx).size.width, px(40.));
@@ -580,9 +602,9 @@ fn folding_leaves_a_strip_and_reopens(cx: &mut TestAppContext) {
 /// Runs `count` display frames, `FRAME` apart.
 fn frames(count: usize, cx: &mut VisualTestContext) {
     for _ in 0..count {
-        cx.executor().advance_clock(FRAME);
-        cx.update(|window, cx| window.simulate_next_frame(cx));
-        cx.run_until_parked();
+        cx.advance_clock(FRAME);
+        cx.update(|window, cx| window.run_next_frame_callbacks(cx));
+        cx.run_until_parked_with_frame();
     }
 }
 
@@ -595,7 +617,7 @@ fn a_push_drag_at_the_edge_scrolls_and_a_shrink_settles(cx: &mut TestAppContext)
         scroller: Some(scroll.clone()),
         ..small()
     };
-    let (_, cx) = open(Some(stack), options, cx);
+    let (_, ref mut cx) = open(Some(stack), options, cx);
     let divider = bounds("divider-[]-0", cx).center();
     let low = point(divider.x, px(600.));
     press(divider, cx);
@@ -634,7 +656,7 @@ fn a_divider_lines_up_with_another_layout(cx: &mut TestAppContext) {
         }],
         ..small()
     };
-    let (host, cx) = open(pair(), options, cx);
+    let (host, ref mut cx) = open(pair(), options, cx);
     let divider = bounds("divider-[]-0", cx).center();
     let near = divider + point(px(24.), px(0.));
     press(divider, cx);
@@ -665,7 +687,7 @@ fn a_host_center_action_runs_or_explains_why_not(cx: &mut TestAppContext) {
         ]),
         ..small()
     };
-    let (host, cx) = open(pair(), options, cx);
+    let (host, ref mut cx) = open(pair(), options, cx);
     let onto_b = bounds("tile-b", cx).center();
     drag_tile("grip-a", onto_b, cx);
     release(onto_b, cx);
@@ -698,23 +720,24 @@ fn names_fold_to_icons_and_more_lists_every_tab(cx: &mut TestAppContext) {
         icon: Some(icon),
         ..TabStripOptions::default()
     };
-    let (host, cx) = open_with(Some(TileNode::Slot(group)), tabbed(), strip, cx);
+    let (host, ref mut cx) = open_with(Some(TileNode::Slot(group)), tabbed(), strip, cx);
     let full = bounds("tab-beta-report", cx).size.width;
     assert!(cx.debug_bounds("more-tabs").is_none());
 
     cx.simulate_resize(size(px(180.), px(400.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(bounds("tab-beta-report", cx).size.width < full);
     events(&host, cx);
     click("more-tabs", cx);
     assert_eq!(events(&host, cx), [TilingEvent::OverlayChanged(true)]);
     let choice = bounds("menu-item-gamma-report", cx).center();
     cx.simulate_click(choice, Modifiers::none());
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("body-gamma-report").is_some());
     assert!(events(&host, cx).contains(&TilingEvent::OverlayChanged(false)));
 
     cx.simulate_resize(size(px(808.), px(400.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(bounds("tab-beta-report", cx).size.width, full);
 }
 
@@ -725,25 +748,25 @@ fn expanding_one_tile_rolls_up_the_rest(cx: &mut TestAppContext) {
         collapse: Some(strips),
         ..small()
     };
-    let (host, cx) = open(pair(), options, cx);
+    let (host, ref mut cx) = open(pair(), options, cx);
     host.update(cx, |host, cx| {
         host.workspace
             .update(cx, |workspace, cx| workspace.expand_alone("a", cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(bounds("tile-b", cx).size.width, px(strips.strip_px as f32));
     host.update(cx, |host, cx| {
         host.workspace
             .update(cx, |workspace, cx| workspace.collapse_alone("a", cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(bounds("tile-a", cx).size.width, px(strips.strip_px as f32));
     assert!(bounds("tile-b", cx).size.width > px(strips.strip_px as f32));
 }
 
 #[gpui::test]
 fn a_press_after_a_lost_release_drops_nothing(cx: &mut TestAppContext) {
-    let (host, cx) = open(pair(), small(), cx);
+    let (host, ref mut cx) = open(pair(), small(), cx);
     let target = bounds("tile-b", cx);
     let below = point(target.center().x, target.bottom() - px(20.));
     drag_tile("grip-a", below, cx);
@@ -754,11 +777,12 @@ fn a_press_after_a_lost_release_drops_nothing(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_cancelled_tab_drag_does_not_select(cx: &mut TestAppContext) {
-    let (_, cx) = open(grouped(), tabbed(), cx);
+    let (_, ref mut cx) = open(grouped(), tabbed(), cx);
     let tab = bounds("tab-b", cx).center();
     press(tab, cx);
     drag_to(tab + point(px(20.), px(0.)), cx);
     cx.simulate_keystrokes("escape");
+    cx.run_until_parked_with_frame();
     drag_to(tab, cx);
     release(tab, cx);
     assert!(cx.debug_bounds("body-a").is_some());
@@ -766,19 +790,21 @@ fn a_cancelled_tab_drag_does_not_select(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_fixed_box_below_the_minimum_takes_no_new_tile(cx: &mut TestAppContext) {
-    let (host, cx) = open(pair(), small(), cx);
+    let (host, ref mut cx) = open(pair(), small(), cx);
     cx.simulate_resize(size(px(808.), px(50.)));
     host.update_in(cx, |host, window, cx| {
         host.workspace.update(cx, |workspace, cx| {
             workspace.start_placing("c", "a new tile", window, cx);
         });
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let target = bounds("tile-b", cx);
     let right = point(target.right() - px(20.), target.center().y);
     cx.simulate_mouse_move(right, None, Modifiers::none());
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("placement-preview-false").is_some());
     cx.simulate_click(right, Modifiers::none());
+    cx.run_until_parked_with_frame();
     assert_eq!(layout(&host, cx), pair());
 }
 
@@ -788,7 +814,7 @@ fn a_held_divider_reports_its_readout(cx: &mut TestAppContext) {
         readout: true,
         ..small()
     };
-    let (host, cx) = open(pair(), options, cx);
+    let (host, ref mut cx) = open(pair(), options, cx);
     let divider = bounds("divider-[]-0", cx).center();
     press(divider, cx);
     assert!(cx.debug_bounds("resize-readout").is_some());
@@ -803,16 +829,17 @@ fn t_places_a_new_tile_as_a_tab(cx: &mut TestAppContext) {
         keyboard_placement: true,
         ..tabbed()
     };
-    let (host, cx) = open(pair(), options, cx);
+    let (host, ref mut cx) = open(pair(), options, cx);
     host.update_in(cx, |host, window, cx| {
         host.workspace.update(cx, |workspace, cx| {
             workspace.start_placing("c", "a new tile", window, cx);
         });
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.update(|window, cx| window.focus_next(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.simulate_keystrokes("t enter");
+    cx.run_until_parked_with_frame();
     let root = layout(&host, cx).expect("a layout");
     let slot = root.find_slot("c").expect("placed").slot;
     assert!(slot.contains("a") || slot.contains("b"));
@@ -827,7 +854,7 @@ fn scroll_after_one_frame(reduced: bool, cx: &mut TestAppContext) -> (Pixels, Pi
         scroller: Some(scroll.clone()),
         ..small()
     };
-    let (_, cx) = open(Some(stack), options, cx);
+    let (_, ref mut cx) = open(Some(stack), options, cx);
     cx.update(|_, cx| cx.set_reduce_motion(reduced));
     let divider = bounds("divider-[]-0", cx).center();
     let low = point(divider.x, px(600.));
@@ -865,12 +892,12 @@ fn send_touch(id: u64, phase: TouchPhase, position: Point<Pixels>, cx: &mut Visu
         position,
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn touch_dispatch_on_tiles_and_dividers_leaves_mouse_drags_intact(cx: &mut TestAppContext) {
-    let (host, cx) = open(pair(), small(), cx);
+    let (host, ref mut cx) = open(pair(), small(), cx);
 
     // Tile grip: start, move, second contact, release and cancel do not dock without a desktop touch drag path.
     let grip = bounds("grip-a", cx).center();
@@ -906,6 +933,7 @@ fn touch_dispatch_on_tiles_and_dividers_leaves_mouse_drags_intact(cx: &mut TestA
     press(divider, cx);
     drag_to(shifted, cx);
     cx.simulate_keystrokes("escape");
+    cx.run_until_parked_with_frame();
     release(shifted, cx);
     assert_eq!(first_share(layout(&host, cx)), initial_share);
 

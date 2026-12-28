@@ -91,10 +91,10 @@ pub(crate) mod test_probe {
     /// Captures the debug tree JSON and all observed nodes from a single active a11y frame.
     pub(crate) fn capture(cx: &mut VisualTestContext) -> (String, Vec<ObservedNode>) {
         cx.simulate_accessibility_activation();
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         clear();
         cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let tree = cx
             .update(|window, _| window.debug_a11y_tree_json())
             .expect("accessibility is active");
@@ -134,7 +134,7 @@ mod tests {
 
     #[gpui::test]
     fn menus_expose_disabled_state_without_synthetic_nodes(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|window, cx| {
+        let (view, ref mut cx) = cx.add_window_view(|window, cx| {
             let menu = cx.new(|cx| ContextMenu::new(window, cx));
             Host(menu)
         });
@@ -166,7 +166,7 @@ mod tests {
         assert!(!find_node(&nodes, Role::MenuItem, "Copy").disabled);
         assert!(find_node(&nodes, Role::MenuItem, "Paste").disabled);
 
-        let (_popup_view, popup_cx) = cx.add_window_view(|window, cx| {
+        let (_popup_view, ref mut popup_cx) = cx.add_window_view(|window, cx| {
             let mut blocked = PopupItem::new("Blocked", |_, _| {});
             blocked.disabled = Some("Unavailable".into());
             let popup = cx.new(|cx| {
@@ -276,9 +276,9 @@ mod tests {
                 cx.new(|cx| SecondaryControls::new(window, cx))
             })
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let handle = opening.await.expect("secondary window opens");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         if cfg!(target_os = "macos") {
             assert_eq!(
@@ -300,7 +300,7 @@ mod tests {
                 window.remove_window();
             })
             .expect("secondary window updates");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(cx.windows(), vec![primary.into()]);
     }
 
@@ -310,7 +310,7 @@ mod tests {
         primary
             .update(cx, |_, window, _| window.activate_window())
             .expect("primary activates");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         let opening = cx.update(|cx| {
             open_window(
@@ -322,15 +322,15 @@ mod tests {
                 |_, cx| cx.new(|_| EmptyView),
             )
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let secondary = opening.await.expect("unfocused window opens");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
 
         assert_eq!(cx.update(|cx| cx.active_window()), Some(primary.into()));
         secondary
             .update(cx, |_, window, _| window.remove_window())
             .expect("secondary closes");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(cx.windows(), vec![primary.into()]);
     }
 }

@@ -28,7 +28,7 @@ fn page<S>(
     cached: bool,
     state: S,
     content: Draw<S>,
-) -> (Entity<Harness<Page>>, &mut VisualTestContext) {
+) -> (Entity<Harness<Page>>, VisualTestContext) {
     cx.update(bind_input_keys);
     let state = cx.update(|cx| Page {
         hidden: false,
@@ -101,7 +101,7 @@ fn a_question_hidden_for_one_frame_deletes_nothing(cx: &mut TestAppContext) {
         // What the keys do before, or in, the frame that hides the question.
         for armed in [false, true] {
             let log = Log::<String>::default();
-            let (view, cx) = page(cx, cached, log.clone(), deletable);
+            let (view, ref mut cx) = page(cx, cached, log.clone(), deletable);
             click(cx, "row-delete");
             assert!(shows(cx, "alert-dialog"));
             if armed {
@@ -114,7 +114,7 @@ fn a_question_hidden_for_one_frame_deletes_nothing(cx: &mut TestAppContext) {
                     window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
                 }
             });
-            cx.run_until_parked();
+            settle(cx);
             // Later keys find no question either, nor the button that asked it.
             for key in ["enter", "space", "enter"] {
                 press(cx, key);
@@ -123,7 +123,7 @@ fn a_question_hidden_for_one_frame_deletes_nothing(cx: &mut TestAppContext) {
             assert!(!cx.update(|window, cx| crate::layer::modal_open(window, cx)));
 
             hide(&view, false, cx);
-            cx.run_until_parked();
+            settle(cx);
             // Whether or not the question is back, Enter must not confirm it.
             press(cx, "enter");
             assert!(log.take().is_empty(), "cached {cached}, armed {armed}");
@@ -142,7 +142,7 @@ fn a_question_hidden_for_one_frame_deletes_nothing(cx: &mut TestAppContext) {
 fn a_dialog_does_not_return_focus_to_a_hidden_list(cx: &mut TestAppContext) {
     for cached in [false, true] {
         let log = Log::<String>::default();
-        let (view, cx) = page(cx, cached, log.clone(), |log, _, _| {
+        let (view, ref mut cx) = page(cx, cached, log.clone(), |log, _, _| {
             let log = log.clone();
             let trigger = div().size(px(30.));
             let items = [EditableItem::new("a", "a")];
@@ -159,9 +159,9 @@ fn a_dialog_does_not_return_focus_to_a_hidden_list(cx: &mut TestAppContext) {
             dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
         });
         hide(&view, true, cx);
-        cx.run_until_parked();
+        settle(cx);
         cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.close(window, cx)));
-        cx.run_until_parked();
+        settle(cx);
         assert!(!shows(cx, "list-panel"));
         assert!(focus_is_reachable(cx), "cached {cached}");
         press(cx, "enter");
@@ -210,10 +210,10 @@ fn open_panels_hide_with_a_parent_that_only_hides_them(cx: &mut TestAppContext) 
     for (name, part, content) in controls {
         for cached in [false, true] {
             let log = Log::<String>::default();
-            let (view, cx) = page(cx, cached, log.clone(), content);
+            let (view, ref mut cx) = page(cx, cached, log.clone(), content);
             assert!(shows(cx, part), "{name}, cached {cached}");
             hide(&view, true, cx);
-            cx.run_until_parked();
+            settle(cx);
             assert!(!shows(cx, part), "{name}, cached {cached}");
             let outside = view.read_with(cx, |view, _| view.state.outside.clone());
             cx.update(|window, cx| window.focus(&outside, cx));
@@ -223,7 +223,7 @@ fn open_panels_hide_with_a_parent_that_only_hides_them(cx: &mut TestAppContext) 
             assert!(log.take().is_empty(), "{name}, cached {cached}");
             assert!(cx.update(|window, _| outside.is_focused(window)));
             hide(&view, false, cx);
-            cx.run_until_parked();
+            settle(cx);
             assert!(shows(cx, part), "{name}, cached {cached}");
         }
     }
@@ -232,7 +232,7 @@ fn open_panels_hide_with_a_parent_that_only_hides_them(cx: &mut TestAppContext) 
 #[gpui::test]
 fn many_lists_with_open_pickers_can_be_shown_at_once(cx: &mut TestAppContext) {
     let log = Log::<String>::default();
-    let (view, cx) = page(cx, false, log, |log, _, _| {
+    let (view, ref mut cx) = page(cx, false, log, |log, _, _| {
         let lists = (0..PAIRS).map(|index| {
             let log = log.clone();
             let trigger = div().size(px(20.));
@@ -244,7 +244,7 @@ fn many_lists_with_open_pickers_can_be_shown_at_once(cx: &mut TestAppContext) {
     });
     for hidden in [true, false] {
         hide(&view, hidden, cx);
-        cx.run_until_parked();
+        settle(cx);
         assert_eq!(shows(cx, "option-2026-01-16"), !hidden);
     }
 }
@@ -265,7 +265,7 @@ fn a_hidden_pop_out_leaves_the_keys_alone(cx: &mut TestAppContext) {
             now: false,
             log: Log::default(),
         };
-        let (view, cx) = open(cx, state, |state, window, cx| {
+        let (view, ref mut cx) = open(cx, state, |state, window, cx| {
             let number = number_picker("n", "Count", 5., NumberSpec::default(), |_, _, _| {})
                 .collapsible()
                 .open(true);
@@ -290,7 +290,7 @@ fn a_hidden_pop_out_leaves_the_keys_alone(cx: &mut TestAppContext) {
             view.state.now = true;
             cx.notify();
         });
-        cx.run_until_parked();
+        settle(cx);
         frame(cx, Duration::from_secs(1));
         press(cx, "down");
         press(cx, "enter");
@@ -305,7 +305,7 @@ fn a_question_over_stacks_of_panels_gets_its_click(cx: &mut TestAppContext) {
     for (stacks, depth) in [(1, 6), (3, 4), (2, 5), (5, 2)] {
         let log = Log::<String>::default();
         let panels = Vec::<Vec<Entity<PopoverState>>>::new();
-        let (view, cx) = open(cx, (panels, log.clone()), |(stacks, log), _, _| {
+        let (view, ref mut cx) = open(cx, (panels, log.clone()), |(stacks, log), _, _| {
             let stacks = stacks.iter().enumerate().map(|(index, panels)| {
                 let stack = panels.iter().rev().fold(div(), |inner, panel| {
                     let presses = log.clone();
@@ -339,7 +339,7 @@ fn a_question_over_stacks_of_panels_gets_its_click(cx: &mut TestAppContext) {
             for panel in panels {
                 cx.update(|window, cx| panel.update(cx, |panel, cx| panel.open(window, cx)));
                 view.update(cx, |_, cx| cx.notify());
-                cx.run_until_parked();
+                settle(cx);
             }
         }
         click(cx, "row-delete");

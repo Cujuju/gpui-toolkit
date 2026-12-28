@@ -11,13 +11,14 @@ use gpui::TouchPhase;
 
 const PANEL: &str = "kv-tooltip-panel";
 
-fn menu(cx: &mut TestAppContext) -> (Entity<ContextMenu>, &mut VisualTestContext) {
-    let (menu, _, cx) = host(
+fn menu(cx: &mut TestAppContext) -> (Entity<ContextMenu>, VisualTestContext) {
+    let (menu, _, visual) = host(
         cx,
         |window, cx| cx.new(|cx| ContextMenu::new(window, cx)),
         |menu, _, _| div().size_full().child(menu.clone()),
     );
-    (menu, cx)
+
+    (menu, visual)
 }
 
 fn open(menu: &Entity<ContextMenu>, options: ContextMenuOptions, cx: &mut VisualTestContext) {
@@ -26,7 +27,7 @@ fn open(menu: &Entity<ContextMenu>, options: ContextMenuOptions, cx: &mut Visual
             menu.open(at(100., 100.), options, window, cx)
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn nested() -> ContextMenuOptions {
@@ -39,19 +40,19 @@ fn nested() -> ContextMenuOptions {
 
 #[gpui::test]
 fn moving_a_menu_closes_its_submenus(cx: &mut TestAppContext) {
-    let (menu, cx) = menu(cx);
+    let (menu, ref mut cx) = menu(cx);
     open(&menu, nested(), cx);
     cx.hover("menu-First");
     cx.wait(500);
     assert!(cx.shows("menu-A"));
     cx.update(|window, cx| menu.update(cx, |menu, cx| menu.move_to(at(300., 300.), window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.shows("menu-First") && !cx.shows("menu-A"));
 }
 
 #[gpui::test]
 fn a_fractional_slider_step_stays_exact(cx: &mut TestAppContext) {
-    let (menu, cx) = menu(cx);
+    let (menu, ref mut cx) = menu(cx);
     let value = Rc::new(RefCell::new(0.));
     let (read, write) = (value.clone(), value.clone());
     let slider = MenuSlider::new(
@@ -72,7 +73,7 @@ fn a_fractional_slider_step_stays_exact(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_touch_opens_each_submenu_at_once(cx: &mut TestAppContext) {
-    let (menu, cx) = menu(cx);
+    let (menu, ref mut cx) = menu(cx);
     open(&menu, nested(), cx);
     for (row, child, other) in [
         ("menu-First", "menu-A", "menu-C"),
@@ -89,7 +90,7 @@ fn popover(
     cx: &mut TestAppContext,
     configure: impl Fn(AnchoredPopover) -> AnchoredPopover + 'static,
 ) -> (f32, f32, f32, f32) {
-    let (state, _, cx) = host(
+    let (state, _, ref mut cx) = host(
         cx,
         |window, cx| cx.new(|cx| PopoverState::new(window, cx)),
         move |state, _, _| {
@@ -104,7 +105,7 @@ fn popover(
         },
     );
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     corners(cx.bounds("panel"))
 }
 
@@ -124,8 +125,8 @@ fn placement_options_apply(cx: &mut TestAppContext) {
 fn quote(
     cx: &mut TestAppContext,
     configure: impl Fn(KvTooltip) -> KvTooltip + 'static,
-) -> ((FocusHandle, FocusHandle), &mut VisualTestContext) {
-    let (handles, _, cx) = host(
+) -> ((FocusHandle, FocusHandle), VisualTestContext) {
+    let (handles, _, visual) = host(
         cx,
         |_, cx| (cx.focus_handle(), cx.focus_handle()),
         move |(trigger, inside), _, _| {
@@ -136,12 +137,13 @@ fn quote(
             place(100., 100., 100., 30.).child(configure(tip))
         },
     );
-    (handles, cx)
+
+    (handles, visual)
 }
 
 #[gpui::test]
 fn the_hide_delay_is_the_hosts(cx: &mut TestAppContext) {
-    let (_, cx) = quote(cx, |tip| {
+    let (_, ref mut cx) = quote(cx, |tip| {
         tip.interactive().hide_delay(Duration::from_millis(400))
     });
     cx.move_to(120., 110.);
@@ -154,7 +156,7 @@ fn the_hide_delay_is_the_hosts(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn focus_under_the_pointer_keeps_the_pointers_place(cx: &mut TestAppContext) {
-    let ((trigger, _), cx) = quote(cx, |tip| tip);
+    let ((trigger, _), ref mut cx) = quote(cx, |tip| tip);
     cx.move_to(120., 110.);
     let before = cx.bounds(PANEL);
     cx.move_focus(&trigger);
@@ -163,7 +165,7 @@ fn focus_under_the_pointer_keeps_the_pointers_place(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn focus_moving_into_the_panel_keeps_it(cx: &mut TestAppContext) {
-    let ((trigger, inside), cx) = quote(cx, |tip| tip.interactive());
+    let ((trigger, inside), ref mut cx) = quote(cx, |tip| tip.interactive());
     cx.move_focus(&trigger);
     assert!(cx.shows(PANEL));
     cx.move_focus(&inside);
@@ -173,11 +175,11 @@ fn focus_moving_into_the_panel_keeps_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_tooltip_stays_inside_a_window_that_shrinks(cx: &mut TestAppContext) {
-    let ((trigger, _), cx) = quote(cx, |tip| tip);
+    let ((trigger, _), ref mut cx) = quote(cx, |tip| tip);
     cx.move_focus(&trigger);
     assert!(corners(cx.bounds(PANEL)).2 > 200.);
     cx.simulate_resize(size(px(200.), px(150.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let after = corners(cx.bounds(PANEL));
     assert!(after.2 <= 200. && after.3 <= 150., "{after:?}");
 }

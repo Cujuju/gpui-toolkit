@@ -7,10 +7,12 @@ repository.workspace = true
 publish = false
 
 [features]
+three = ["dep:cujuju-three"]
 # Adds the `capture <folder>` command.
 capture = ["dep:cujuju-capture"]
 
 [dependencies]
+cujuju-three = { path = "../crates/cujuju-three", optional = true }
 cujuju-capture = { path = "../crates/cujuju-capture", optional = true }
 cujuju-core = { path = "../crates/cujuju-core" }
 serde.workspace = true

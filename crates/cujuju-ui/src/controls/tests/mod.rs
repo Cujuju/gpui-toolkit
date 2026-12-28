@@ -49,11 +49,12 @@ pub(super) fn open<S>(
     cx: &mut TestAppContext,
     state: S,
     render: fn(&S, &mut Window, &mut Context<Harness<S>>) -> AnyElement,
-) -> (gpui::Entity<Harness<S>>, &mut VisualTestContext) {
-    let (view, cx) = cx.add_window_view(|_, _| Harness { state, render });
+) -> (gpui::Entity<Harness<S>>, VisualTestContext) {
+    let (view, mut visual) = cx.add_window_view(|_, _| Harness { state, render });
+    let cx = &mut visual;
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    (view, cx)
+    settle(cx);
+    (view, visual)
 }
 
 pub(super) fn center(cx: &mut VisualTestContext, selector: &'static str) -> Point<gpui::Pixels> {
@@ -65,15 +66,13 @@ pub(super) fn center(cx: &mut VisualTestContext, selector: &'static str) -> Poin
 pub(super) fn click(cx: &mut VisualTestContext, selector: &'static str) {
     let position = center(cx, selector);
     cx.simulate_click(position, Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
 }
 
 /// Presses and releases a key. Buttons act on release.
 pub(super) fn press(cx: &mut VisualTestContext, key: &'static str) {
     cx.simulate_keystrokes(key);
-    let keystroke = Keystroke::parse(key).unwrap();
-    cx.simulate_event(KeyUpEvent { keystroke });
-    cx.run_until_parked();
+    settle(cx);
 }
 
 pub(super) fn touch(cx: &mut VisualTestContext, phase: TouchPhase, position: Point<gpui::Pixels>) {
@@ -83,27 +82,26 @@ pub(super) fn touch(cx: &mut VisualTestContext, phase: TouchPhase, position: Poi
         position,
         ..Default::default()
     });
-    cx.run_until_parked();
+    settle(cx);
 }
 
 /// The accessibility tree of the last frame, as JSON.
 pub(super) fn a11y_tree(cx: &mut VisualTestContext) -> String {
     cx.simulate_accessibility_activation();
-    cx.run_until_parked();
+    settle(cx);
     cx.update(|window, _| window.debug_a11y_tree_json())
         .expect("accessibility is active")
 }
 
 pub(super) fn focus_next(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.focus_next(cx));
-    cx.run_until_parked();
+    settle(cx);
 }
 
 /// Moves the clock and delivers one frame.
 pub(super) fn frame(cx: &mut VisualTestContext, elapsed: Duration) {
-    cx.executor().advance_clock(elapsed);
-    cx.update(|window, cx| window.simulate_next_frame(cx));
-    cx.run_until_parked();
+    cx.advance_clock(elapsed);
+    cx.run_until_parked_with_frame();
 }
 
 /// Records what a control reports.
@@ -173,4 +171,10 @@ impl Away {
             }
         }
     }
+}
+
+/// Paint the change, then the layout or focus reaction it scheduled.
+fn settle(cx: &mut VisualTestContext) {
+    cx.run_until_parked_with_frame();
+    cx.run_until_parked_with_frame();
 }

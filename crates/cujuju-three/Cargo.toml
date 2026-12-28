@@ -1,0 +1,21 @@
+[package]
+name = "cujuju-three"
+version = "0.1.0"
+description = "On-demand three-rs views for GPUI"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+gpui.workspace = true
+three-rs = { git = "https://github.com/Cujuju/three-rs", rev = "dfc5a7514e35a7a25529e51206c5d105ec4e3e00" }
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "30.0.1", default-features = false, features = ["dx12"] }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+] }

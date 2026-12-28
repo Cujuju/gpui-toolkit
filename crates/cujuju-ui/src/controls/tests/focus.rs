@@ -27,7 +27,7 @@ pub(super) fn update<S>(
         change(&mut view.state);
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
 }
 
 fn answer(accept: bool, cx: &App) -> Task<bool> {
@@ -105,7 +105,7 @@ fn a_panel_opened_out_of_view_leaves_a_draft_alone(cx: &mut TestAppContext) {
                 away: false,
                 log: Log::default(),
             };
-            let (view, cx) = open(cx, state, |state, window, cx| {
+            let (view, ref mut cx) = open(cx, state, |state, window, cx| {
                 let saves = state.log.clone();
                 let row = editable_list_row("r", "name").on_rename(move |name, _, _| {
                     saves.push(name.into());
@@ -140,7 +140,7 @@ fn escape_passes_a_panel_whose_section_is_closing(cx: &mut TestAppContext) {
             away: false,
             log: Log::default(),
         };
-        let (view, cx) = open(cx, state, |state, window, cx| {
+        let (view, ref mut cx) = open(cx, state, |state, window, cx| {
             let log = state.log.clone();
             let visible = chip_flyout("v", "Visible", Default::default(), [], |_, _, _| {})
                 .on_open_change(move |_, _, _| log.push("visible".into()))
@@ -179,7 +179,7 @@ fn save_then_pick(
             log: Log::default(),
         };
         let state = (state, content);
-        let (view, cx) = open(cx, state, |(state, content), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(state, content), window, cx| {
             let content = content(state, window, cx);
             let picker = date(&state.log, state.away);
             div().child(content).child(picker).into_any_element()
@@ -189,8 +189,8 @@ fn save_then_pick(
         cx.simulate_input("new");
         press(cx, "enter");
         update(&view, cx, |state| state.0.away = true);
-        cx.executor().advance_clock(SAVE_TIME * 2);
-        cx.run_until_parked();
+        cx.advance_clock(SAVE_TIME * 2);
+        settle(cx);
         press(cx, "down");
         press(cx, "enter");
         assert_eq!(log.take(), ["2026-01-16"], "accept {accept}");
@@ -234,7 +234,7 @@ fn closing_on_a_change_gives_the_trigger_the_keyboard(cx: &mut TestAppContext) {
         for value in ["a", "b"] {
             selection.set(value, TriState::Included);
         }
-        let (_, cx) = open(cx, (false, selection), |(open, selection), _, cx| {
+        let (_, ref mut cx) = open(cx, (false, selection), |(open, selection), _, cx| {
             let (picked, opened) = (cx.entity(), cx.entity());
             let options = ["a", "b"].map(|value| ChipOption::new(value, value));
             let change = move |selection, _: &mut Window, cx: &mut App| {
@@ -374,7 +374,7 @@ fn cached_content_follows_the_clip_of_its_closing_section(cx: &mut TestAppContex
             cached,
             uncached,
         };
-        let (view, cx) = open(cx, state, |state, window, cx| {
+        let (view, ref mut cx) = open(cx, state, |state, window, cx| {
             let size = gpui::StyleRefinement::default().size_full();
             let content = div()
                 .relative()
@@ -454,7 +454,7 @@ fn escape_passes_a_cached_panel_whose_section_is_closing(cx: &mut TestAppContext
             }))
         });
         let state = (false, false, inner, log.clone(), fade);
-        let (view, cx) = open(
+        let (view, ref mut cx) = open(
             cx,
             state,
             |(mounted, away, inner, log, fade), window, cx| {
@@ -482,7 +482,7 @@ fn escape_passes_a_cached_panel_whose_section_is_closing(cx: &mut TestAppContext
                 });
                 window.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx);
             });
-            cx.run_until_parked();
+            settle(cx);
             let mut asked = log.take();
             asked.sort();
             assert_eq!(asked, ["panel", "visible"], "{name} in the first frame");
@@ -516,14 +516,14 @@ fn withdraw_adding(
     cx: &mut TestAppContext,
     step: Adding,
     dates: bool,
-) -> (Entity<Harness<Withdrawing>>, &mut VisualTestContext) {
+) -> (Entity<Harness<Withdrawing>>, VisualTestContext) {
     let state = Withdrawing {
         withdrawn: false,
         dates: false,
         open: false,
         log: Log::default(),
     };
-    let (view, cx) = open(cx, state, |state, _, cx| {
+    let (view, mut visual) = open(cx, state, |state, _, cx| {
         let (pressed, dismissed) = (cx.entity(), cx.entity());
         let trigger = div()
             .id("trigger")
@@ -551,6 +551,7 @@ fn withdraw_adding(
         let picker = date(&state.log, state.dates);
         div().child(list).child(picker).into_any_element()
     });
+    let cx = &mut visual;
     click(cx, "trigger");
     if matches!(step, Adding::Button) {
         focus_next(cx);
@@ -562,13 +563,13 @@ fn withdraw_adding(
         press(cx, "enter");
     }
     if matches!(step, Adding::Refused) {
-        cx.executor().advance_clock(SAVE_TIME * 2);
-        cx.run_until_parked();
+        cx.advance_clock(SAVE_TIME * 2);
+        settle(cx);
     }
     update(&view, cx, |state| {
         (state.withdrawn, state.dates) = (true, dates)
     });
-    (view, cx)
+    (view, visual)
 }
 
 const ADDING: [Adding; 4] = [
@@ -582,7 +583,7 @@ const ADDING: [Adding; 4] = [
 fn withdrawing_add_does_not_strand_the_keyboard(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     for step in ADDING {
-        let (_, cx) = withdraw_adding(cx, step, false);
+        let (_, ref mut cx) = withdraw_adding(cx, step, false);
         press(cx, "escape");
         assert!(cx.debug_bounds("list-panel").is_none(), "{step:?}");
         press(cx, "enter");
@@ -594,7 +595,7 @@ fn withdrawing_add_does_not_strand_the_keyboard(cx: &mut TestAppContext) {
 fn a_list_opened_as_add_is_withdrawn_gets_the_keyboard(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     for step in ADDING {
-        let (view, cx) = withdraw_adding(cx, step, true);
+        let (view, ref mut cx) = withdraw_adding(cx, step, true);
         let log = view.read_with(cx, |view, _| view.state.log.clone());
         press(cx, "down");
         press(cx, "enter");
@@ -683,7 +684,7 @@ fn assert_closes_and_reopens(cx: &mut VisualTestContext, panel: &'static str, ca
 fn a_part_that_leaves_the_panel_does_not_strand_the_keyboard(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     for part in Part::ALL {
-        let (view, cx) = open(cx, (false, part), |(gone, part), _, _| {
+        let (view, ref mut cx) = open(cx, (false, part), |(gone, part), _, _| {
             part.chips(*gone).into_any_element()
         });
         let before = part.focus(cx);
@@ -705,7 +706,7 @@ fn a_part_that_leaves_the_panel_does_not_strand_the_keyboard(cx: &mut TestAppCon
 fn closing_without_the_focused_part_gives_the_trigger_the_keyboard(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     for part in Part::ALL {
-        let (view, cx) = open(cx, (false, part, false), |(gone, part, open), _, cx| {
+        let (view, ref mut cx) = open(cx, (false, part, false), |(gone, part, open), _, cx| {
             let owner = cx.entity();
             let report = move |open, _: &mut Window, cx: &mut App| {
                 owner.update(cx, |view, cx| {
@@ -723,14 +724,14 @@ fn closing_without_the_focused_part_gives_the_trigger_the_keyboard(cx: &mut Test
         assert!(cx.debug_bounds("chip-panel").is_some(), "{part:?}");
     }
     for step in ADDING {
-        let (view, cx) = withdraw_adding(cx, step, false);
+        let (view, ref mut cx) = withdraw_adding(cx, step, false);
         // Back to a list with its focus on adding, unless a save is still running.
         update(&view, cx, |state| state.withdrawn = false);
         update(&view, cx, |state| {
             (state.withdrawn, state.open) = (true, false);
         });
-        cx.executor().advance_clock(SAVE_TIME * 2);
-        cx.run_until_parked();
+        cx.advance_clock(SAVE_TIME * 2);
+        settle(cx);
         assert!(cx.debug_bounds("list-panel").is_none(), "{step:?}");
         press(cx, "enter");
         assert!(cx.debug_bounds("list-panel").is_some(), "{step:?}");
@@ -744,7 +745,7 @@ fn a_dialog_does_not_return_the_keyboard_to_a_part_that_left(cx: &mut TestAppCon
     for part in Part::ALL {
         let dialog = Rc::new(RefCell::new(None::<Entity<AlertDialog>>));
         let state = (false, part, dialog.clone());
-        let (view, cx) = open(cx, state, |(gone, part, dialog), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(gone, part, dialog), window, cx| {
             let shown = window.use_keyed_state("dialog", cx, AlertDialog::new);
             *dialog.borrow_mut() = Some(shown.clone());
             let chips = part.chips(*gone);
@@ -757,7 +758,7 @@ fn a_dialog_does_not_return_the_keyboard_to_a_part_that_left(cx: &mut TestAppCon
             let options = AlertDialogOptions::new("Sure?");
             dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
         });
-        cx.run_until_parked();
+        settle(cx);
         update(&view, cx, |state| state.0 = true);
         press(cx, "escape");
         assert_closes_and_reopens(cx, "chip-panel", &format!("{part:?}"));
@@ -769,7 +770,7 @@ fn a_dialog_does_not_return_the_keyboard_to_a_part_that_left(cx: &mut TestAppCon
 fn a_part_that_returns_under_a_newer_list_leaves_it_the_keyboard(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     for step in ADDING {
-        let (view, cx) = withdraw_adding(cx, step, true);
+        let (view, ref mut cx) = withdraw_adding(cx, step, true);
         let log = view.read_with(cx, |view, _| view.state.log.clone());
         press(cx, "down");
         update(&view, cx, |state| state.withdrawn = false);
@@ -793,7 +794,7 @@ fn a_part_that_returned_gets_the_keyboard_once_it_is_on_top(cx: &mut TestAppCont
                 })
             });
             let state = (false, part, dates.clone(), other.clone());
-            let (view, cx) = open(cx, state, |(gone, part, dates, other), _, _| {
+            let (view, ref mut cx) = open(cx, state, |(gone, part, dates, other), _, _| {
                 let size = gpui::StyleRefinement::default().w(px(300.)).h(px(100.));
                 let dates = AnyView::from(dates.clone()).cached(size);
                 let other = div().size(px(20.)).track_focus(other);
@@ -816,7 +817,7 @@ fn a_part_that_returned_gets_the_keyboard_once_it_is_on_top(cx: &mut TestAppCont
             update(&view, cx, |state| state.0 = false);
             if moved {
                 cx.update(|window, cx| window.focus(&other, cx));
-                cx.run_until_parked();
+                settle(cx);
             }
             update(&dates, cx, |open| *open = false);
             let expected = if moved { &other } else { &before };
@@ -830,7 +831,7 @@ fn a_part_that_returned_gets_the_keyboard_once_it_is_on_top(cx: &mut TestAppCont
 fn deleting_the_focused_row_keeps_the_keyboard_in_the_panel(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     let state = (vec!["a", "b"], Log::<String>::default());
-    let (view, cx) = open(cx, state, |(items, log), _, _| {
+    let (view, ref mut cx) = open(cx, state, |(items, log), _, _| {
         let log = log.clone();
         let items = items.iter().map(|id| EditableItem::new(*id, *id));
         let list = editable_list_flyout("l", "Lists", div(), true, items, |_, _| {})
@@ -854,7 +855,7 @@ fn deleting_the_focused_row_keeps_the_keyboard_in_the_panel(cx: &mut TestAppCont
 fn a_draft_survives_adding_being_withdrawn_for_a_moment(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     let state = (false, Log::<String>::default());
-    let (view, cx) = open(cx, state, |(withdrawn, log), _, _| {
+    let (view, ref mut cx) = open(cx, state, |(withdrawn, log), _, _| {
         let log = log.clone();
         let list = editable_list_flyout("l", "Lists", div(), true, [], |_, _| {});
         if *withdrawn {
@@ -911,7 +912,7 @@ fn a_save_that_ends_under_a_newer_list_leaves_it_the_keyboard(cx: &mut TestAppCo
         let blurred = way == Way::Blurred;
         let log = Log::<String>::default();
         let state = (false, false, accept, button, log.clone());
-        let (view, cx) = open(cx, state, |(gone, dates, accept, button, log), _, _| {
+        let (view, ref mut cx) = open(cx, state, |(gone, dates, accept, button, log), _, _| {
             let (accept, saves) = (*accept, log.clone());
             let save = move |name: &str, cx: &mut App| {
                 saves.push(format!("save {name}"));
@@ -982,7 +983,7 @@ fn a_panel_that_returns_under_a_newer_list_leaves_it_the_keyboard(cx: &mut TestA
     {
         let log = Log::<String>::default();
         let state = (false, false, part, log.clone(), false);
-        let (view, cx) = open(cx, state, |(away, dates, part, log, shown), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(away, dates, part, log, shown), window, cx| {
             let owner = cx.entity();
             // The owner keeps the panel open while it is away.
             let chips = part.chips(false).open(*shown);
@@ -1021,7 +1022,7 @@ fn a_dialog_that_outlives_a_panel_gives_the_trigger_the_keyboard(cx: &mut TestAp
         for (gone, at_once) in [(false, false), (true, false), (true, true)] {
             let dialog = Rc::new(RefCell::new(None::<Entity<AlertDialog>>));
             let state = (false, false, part, dialog.clone());
-            let (view, cx) = open(cx, state, |(gone, open, part, dialog), window, cx| {
+            let (view, ref mut cx) = open(cx, state, |(gone, open, part, dialog), window, cx| {
                 let shown = window.use_keyed_state("dialog", cx, AlertDialog::new);
                 *dialog.borrow_mut() = Some(shown.clone());
                 let owner = cx.entity();
@@ -1040,7 +1041,7 @@ fn a_dialog_that_outlives_a_panel_gives_the_trigger_the_keyboard(cx: &mut TestAp
                 let options = AlertDialogOptions::new("Sure?");
                 dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
             });
-            cx.run_until_parked();
+            settle(cx);
             if gone && !at_once {
                 update(&view, cx, |state| state.0 = true);
             }
@@ -1058,7 +1059,7 @@ fn a_dialog_that_outlives_a_panel_gives_the_trigger_the_keyboard(cx: &mut TestAp
 fn a_first_part_that_is_gone_at_once_does_not_strand_the_keyboard(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     for part in [Part::Search, Part::Tab, Part::OneTab] {
-        let (_, cx) = open(cx, (false, part), |(gone, part), _, cx| {
+        let (_, ref mut cx) = open(cx, (false, part), |(gone, part), _, cx| {
             let owner = cx.entity();
             let chips = part.chips(*gone).on_open_change(move |open, _, cx| {
                 owner.update(cx, |view, cx| {
@@ -1093,7 +1094,7 @@ fn a_row_part_that_returns_gets_the_keyboard_back(cx: &mut TestAppContext) {
     for (stop, part, item) in cases {
         // Without the whole item, or only without the part.
         let state = (false, part, item);
-        let (view, cx) = open(cx, state, |(gone, part, item), _, _| {
+        let (view, ref mut cx) = open(cx, state, |(gone, part, item), _, _| {
             let items = (!*gone || !*item).then(|| EditableItem::new("a", "a"));
             let missing = gone.then_some(*part);
             let list = editable_list_flyout("l", "Lists", div(), true, items, |_, _| {})
@@ -1139,7 +1140,7 @@ fn a_panel_that_returns_with_a_newer_list_leaves_it_the_keyboard(cx: &mut TestAp
     for (part, over) in cases {
         let log = Log::<String>::default();
         let state = (false, false, false, false, part, log.clone());
-        let (view, cx) = open(cx, state, |state, window, cx| {
+        let (view, ref mut cx) = open(cx, state, |state, window, cx| {
             let (shown, away, dates, dates_away, part, log) = state;
             let chips = part.chips(false).open(*shown).into_any_element();
             let chips = Away::Clipped.place(*away, |_, _| chips, window, cx);
@@ -1180,7 +1181,7 @@ fn a_panel_that_closes_under_a_newer_list_leaves_it_the_keyboard(cx: &mut TestAp
     {
         for picks in [true, false] {
             let case = format!("{step:?}, blurred {blurred}");
-            let (view, cx) = withdraw_adding(cx, step, !blurred);
+            let (view, ref mut cx) = withdraw_adding(cx, step, !blurred);
             if blurred {
                 // The dates open while nothing has focus, so they have nowhere to return it.
                 cx.update(|window, cx| window.blur(cx));
@@ -1209,7 +1210,7 @@ fn a_dialog_that_outlives_a_renamed_row_gives_the_trigger_the_keyboard(cx: &mut 
     for gone in [false, true] {
         let dialog = Rc::new(RefCell::new(None::<Entity<AlertDialog>>));
         let state = (false, false, dialog.clone());
-        let (view, cx) = open(cx, state, |(shown, gone, dialog), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(shown, gone, dialog), window, cx| {
             let question = window.use_keyed_state("dialog", cx, AlertDialog::new);
             *dialog.borrow_mut() = Some(question.clone());
             let pressed = cx.entity();
@@ -1258,7 +1259,7 @@ fn a_question_answered_under_a_newer_list_leaves_it_the_keyboard(cx: &mut TestAp
         let case = format!("in panel {in_panel}, dates {dates}");
         let log = Log::<String>::default();
         let state = (false, in_panel, log.clone());
-        let (view, cx) = open(cx, state, |(dates, in_panel, log), _, _| {
+        let (view, ref mut cx) = open(cx, state, |(dates, in_panel, log), _, _| {
             let asked = log.clone();
             let ask = move |window: &mut Window, cx: &mut App| {
                 asked.push("asked".into());
@@ -1307,7 +1308,7 @@ fn a_panel_that_returns_without_its_part_keeps_the_keyboard(cx: &mut TestAppCont
     for (part, clicked, moves) in cases {
         let other = cx.update(|cx| cx.focus_handle());
         let state = (false, false, false, part, other.clone());
-        let (view, cx) = open(cx, state, |(shown, away, gone, part, other), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(shown, away, gone, part, other), window, cx| {
             let owner = cx.entity();
             let chips = part.chips(*gone).open(*shown);
             let chips = chips.on_open_change(move |open, _, cx| {
@@ -1339,7 +1340,7 @@ fn a_panel_that_returns_without_its_part_keeps_the_keyboard(cx: &mut TestAppCont
                     cx.notify();
                 });
             });
-            cx.run_until_parked();
+            settle(cx);
             update(&view, cx, |state| state.1 = false);
             assert_eq!(focused(cx), Some(other), "{part:?}, clicked {clicked}");
             continue;
@@ -1369,7 +1370,7 @@ fn closing_one_of_two_newer_lists_leaves_the_other_the_keyboard(cx: &mut TestApp
         let case = format!("together {together}, last first {last_first}, hidden {hidden:?}");
         let log = Log::<String>::default();
         let state = (false, [false; 2], [false; 2], log.clone());
-        let (view, cx) = open(cx, state, |(shown, dates, away, log), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(shown, dates, away, log), window, cx| {
             let owner = cx.entity();
             let trigger = div()
                 .id("trigger")
@@ -1440,7 +1441,7 @@ fn dates_and_a_newer_surface_return_the_keyboard_in_any_order(cx: &mut TestAppCo
             None::<(Entity<AlertDialog>, Entity<ContextMenu>)>,
         ));
         let state = (false, false, surfaces.clone());
-        let (view, cx) = open(cx, state, |(shown, dates, surfaces), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(shown, dates, surfaces), window, cx| {
             let owner = cx.entity();
             let trigger = div()
                 .id("trigger")
@@ -1487,7 +1488,7 @@ fn dates_and_a_newer_surface_return_the_keyboard_in_any_order(cx: &mut TestAppCo
                 menu.update(cx, |menu, cx| menu.open(at, options, window, cx));
             }
         });
-        cx.run_until_parked();
+        settle(cx);
         assert!(focused(cx).is_some(), "{case}");
         if dates_first {
             update(&view, cx, |state| state.1 = false);
@@ -1508,7 +1509,7 @@ fn a_dialog_does_not_return_the_keyboard_to_a_closed_menu(cx: &mut TestAppContex
     let surfaces = Rc::new(RefCell::new(
         None::<(Entity<AlertDialog>, Entity<ContextMenu>)>,
     ));
-    let (view, cx) = open(
+    let (view, ref mut cx) = open(
         cx,
         (Log::default(), surfaces.clone()),
         |(log, surfaces), window, cx| {
@@ -1528,14 +1529,14 @@ fn a_dialog_does_not_return_the_keyboard_to_a_closed_menu(cx: &mut TestAppContex
         let at = gpui::point(px(30.), px(40.));
         menu.update(cx, |menu, cx| menu.open(at, options, window, cx));
     });
-    cx.run_until_parked();
+    settle(cx);
     cx.update(|window, cx| {
         let options = AlertDialogOptions::new("Sure?");
         dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
     });
-    cx.run_until_parked();
+    settle(cx);
     cx.update(|window, cx| menu.update(cx, |menu, cx| menu.close(window, cx)));
-    cx.run_until_parked();
+    settle(cx);
     press(cx, "escape");
     assert_eq!(focused(cx), None);
     // The dates get the keys again.
@@ -1559,7 +1560,7 @@ fn dates_return_the_keyboard_over_an_older_surface(cx: &mut TestAppContext) {
     for older in [Older::Popover, Older::PopoverBetween, Older::Dates] {
         let popover = Rc::new(RefCell::new(None::<Entity<PopoverState>>));
         let state = (false, [false; 2], popover.clone());
-        let (view, cx) = open(cx, state, |(shown, dates, shared), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(shown, dates, shared), window, cx| {
             let owner = cx.entity();
             let trigger = div()
                 .id("trigger")
@@ -1587,7 +1588,7 @@ fn dates_return_the_keyboard_over_an_older_surface(cx: &mut TestAppContext) {
         let popover = popover.take().expect("rendered");
         let open_popover = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| popover.update(cx, |popover, cx| popover.open(window, cx)));
-            cx.run_until_parked();
+            settle(cx);
         };
         focus_next(cx);
         let trigger = focused(cx);
@@ -1617,7 +1618,7 @@ fn dates_return_the_keyboard_over_an_older_surface(cx: &mut TestAppContext) {
 fn a_waiting_panel_gets_the_keyboard_before_an_older_trigger(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     let state = (false, false, false, false);
-    let (view, cx) = open(cx, state, |(shown, chips, away, dates), window, cx| {
+    let (view, ref mut cx) = open(cx, state, |(shown, chips, away, dates), window, cx| {
         let owner = cx.entity();
         let trigger = div()
             .id("trigger")
@@ -1661,7 +1662,7 @@ fn a_part_that_left_before_its_panel_gets_the_keyboard_back(cx: &mut TestAppCont
         let case = format!("with dates {with_dates}, panel first {panel_first}");
         let log = Log::<String>::default();
         let state = (false, false, false, false, log.clone());
-        let (view, cx) = open(cx, state, |(shown, gone, away, dates, log), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(shown, gone, away, dates, log), window, cx| {
             let typed = log.clone();
             let chips = Part::Search.chips(true);
             let chips = if *gone {
@@ -1708,7 +1709,7 @@ fn a_row_leaves_the_keyboard_to_a_list_that_came_into_view(cx: &mut TestAppConte
         let case = format!("{button}, opened {opened}");
         let log = Log::<String>::default();
         let state = (opened, true, log.clone());
-        let (view, cx) = open(cx, state, |(dates, away, log), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(dates, away, log), window, cx| {
             let (asked, saved) = (log.clone(), log.clone());
             let row = editable_list_row("r", "a")
                 .on_rename(move |_, _, cx| {
@@ -1747,7 +1748,7 @@ fn a_removed_row_button_does_not_keep_the_keyboard(cx: &mut TestAppContext) {
     for asks in [false, true] {
         let log = Log::<String>::default();
         let state = (false, false, log.clone());
-        let (view, cx) = open(cx, state, |(gone, dates, log), _, _| {
+        let (view, ref mut cx) = open(cx, state, |(gone, dates, log), _, _| {
             let row = editable_list_row("r", "a")
                 .on_delete(|_, _| Task::ready(()))
                 .confirm_delete(|_, window, cx| {
@@ -1812,7 +1813,7 @@ fn a_dialog_over_a_closed_menu_leaves_the_keyboard_with_the_dates(cx: &mut TestA
         ));
         let log = Log::<String>::default();
         let state = (false, false, true, surfaces.clone(), log.clone(), false);
-        let (view, cx) = open(cx, state, |state, window, cx| {
+        let (view, ref mut cx) = open(cx, state, |state, window, cx| {
             let (shown, dates, adds, surfaces, log, away) = state;
             let owner = cx.entity();
             let trigger = div()
@@ -1850,7 +1851,7 @@ fn a_dialog_over_a_closed_menu_leaves_the_keyboard_with_the_dates(cx: &mut TestA
                 let position = gpui::point(px(30.), px(40.));
                 menu.update(cx, |menu, cx| menu.open(position, options, window, cx));
             });
-            cx.run_until_parked();
+            settle(cx);
             assert!(focused(cx).is_some());
         };
         let open_dialog = |cx: &mut VisualTestContext| {
@@ -1858,11 +1859,11 @@ fn a_dialog_over_a_closed_menu_leaves_the_keyboard_with_the_dates(cx: &mut TestA
                 let options = AlertDialogOptions::new("Sure?");
                 dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
             });
-            cx.run_until_parked();
+            settle(cx);
         };
         let close_menu = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| menu.update(cx, |menu, cx| menu.close(window, cx)));
-            cx.run_until_parked();
+            settle(cx);
         };
         click(cx, "trigger");
         focus_next(cx);

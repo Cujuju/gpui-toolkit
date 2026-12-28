@@ -8,6 +8,8 @@ mod log;
 mod notices;
 mod patterns;
 mod surfaces;
+#[cfg(feature = "three")]
+mod three;
 mod updates;
 mod virtual_log;
 mod workspace;
@@ -60,6 +62,8 @@ const PAGES: &[Page] = &[
     Page::new("pattern-workshop", "Pattern workshop", patterns::demo),
     Page::new("surfaces", "Surfaces", surfaces::demo),
     Page::new("electron-updates", "App updates", updates::demo),
+    #[cfg(feature = "three")]
+    Page::new("three", "3D scene", three::demo),
     Page::new("controls", "Controls", controls::demo),
 ];
 
@@ -330,8 +334,8 @@ fn main() {
 #[gpui::test]
 fn page_switch_remounts_and_appearance_refreshes_live_views(cx: &mut gpui::TestAppContext) {
     cx.update(bind_keys);
-    let (shell, cx) = cx.add_window_view(Playground::new);
-    cx.run_until_parked();
+    let (shell, ref mut cx) = cx.add_window_view(Playground::new);
+    cx.run_until_parked_with_frame();
     let first = shell.read_with(cx, |s, _| s.view.entity_id());
     for (id, expected) in [
         ("Light", Theme::light()),
@@ -341,7 +345,7 @@ fn page_switch_remounts_and_appearance_refreshes_live_views(cx: &mut gpui::TestA
     ] {
         let p = cx.debug_bounds(id).unwrap().center();
         cx.simulate_click(p, gpui::Modifiers::none());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(cx.update(|window, cx| theme(window, cx)), expected);
         shell.read_with(cx, |s, _| {
             if id == "Light" {
@@ -355,9 +359,8 @@ fn page_switch_remounts_and_appearance_refreshes_live_views(cx: &mut gpui::TestA
     }
     cx.simulate_keystrokes("ctrl-k");
     cx.simulate_input("query");
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    cx.run_until_parked();
+    cx.advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("query").is_some());
 }
 
@@ -368,7 +371,7 @@ fn check_accessible(place: &str, cx: &mut gpui::VisualTestContext) -> Vec<serde_
     const NAMED: [&str; 5] = ["Button", "Heading", "TextInput", "CheckBox", "Tab"];
     cx.simulate_accessibility_activation();
     cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let tree = cx
         .update(|window, _| window.debug_a11y_tree_json())
         .unwrap();
@@ -392,10 +395,10 @@ fn check_accessible(place: &str, cx: &mut gpui::VisualTestContext) -> Vec<serde_
 #[gpui::test]
 fn assistive_technology_can_name_and_use_every_page(cx: &mut gpui::TestAppContext) {
     cx.update(bind_keys);
-    let (shell, cx) = cx.add_window_view(Playground::new);
+    let (shell, ref mut cx) = cx.add_window_view(Playground::new);
     for page in PAGES {
         shell.update_in(cx, |shell, window, cx| shell.open(page, window, cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let nodes = check_accessible(page.id, cx);
         let buttons = nodes.iter().filter(|aria| aria["role"] == "Button");
         assert!(
@@ -411,10 +414,10 @@ fn short_window_tab_and_shift_tab_scroll_sidebar_and_surfaces_into_view(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(bind_keys);
-    let (shell, cx) = cx.add_window_view(Playground::new);
+    let (shell, ref mut cx) = cx.add_window_view(Playground::new);
     cx.update(|window, _| window.activate_window());
     cx.simulate_resize(size(px(1008.), px(500.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let visible_in = |item: Bounds<gpui::Pixels>, view: Bounds<gpui::Pixels>| {
         item.top() >= view.top() && item.bottom() <= view.bottom()
@@ -431,12 +434,12 @@ fn short_window_tab_and_shift_tab_scroll_sidebar_and_surfaces_into_view(
     // Focus the shell root so Tab starts at the first sidebar item.
     let root_focus = shell.read_with(cx, |s, _| s.focus.clone());
     cx.update(|window, cx| window.focus(&root_focus, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     // Tab down through all 10 nav items so App updates and Controls scroll into view.
     for _ in 0..PAGES.len() {
         cx.simulate_keystrokes("tab");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
     assert!(visible_in(
         cx.debug_bounds("electron-updates").unwrap(),
@@ -447,7 +450,7 @@ fn short_window_tab_and_shift_tab_scroll_sidebar_and_surfaces_into_view(
     // Shift+Tab back to the first nav item scrolls Foundation back into view.
     for _ in 1..PAGES.len() {
         cx.simulate_keystrokes("shift-tab");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
     assert!(visible_in(cx.debug_bounds("hooks").unwrap(), rail));
 
@@ -456,7 +459,7 @@ fn short_window_tab_and_shift_tab_scroll_sidebar_and_surfaces_into_view(
     shell.update_in(cx, |shell, window, cx| {
         shell.open(surfaces_page, window, cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let page = cx.debug_bounds("surfaces").unwrap();
     let list_before = cx.debug_bounds("clipped-list").unwrap();
@@ -474,7 +477,7 @@ fn short_window_tab_and_shift_tab_scroll_sidebar_and_surfaces_into_view(
     let mut tooltip_stops = 0;
     for _ in 0..55 {
         cx.simulate_keystrokes("tab");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let page = cx.debug_bounds("surfaces").unwrap();
         let list = cx.debug_bounds("clipped-list").unwrap();
         let row10 = cx.debug_bounds("tip-row-10").unwrap();
@@ -513,7 +516,7 @@ fn short_window_tab_and_shift_tab_scroll_sidebar_and_surfaces_into_view(
     let mut saw_popover_again = false;
     for _ in 0..55 {
         cx.simulate_keystrokes("shift-tab");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let page = cx.debug_bounds("surfaces").unwrap();
         if visible_in(cx.debug_bounds("open-popover").unwrap(), page) {
             saw_popover_again = true;

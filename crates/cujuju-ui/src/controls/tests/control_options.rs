@@ -9,8 +9,7 @@ use crate::{
 use cujuju_core::number::NumberSpec;
 use gpui::{
     Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, LineLayout, NoopTextSystem,
-    Pixels, PlatformTextSystem, RenderGlyphParams, Role, Size, TestDispatcher, TextRenderingMode,
-    size,
+    Pixels, PlatformTextSystem, RenderGlyphParams, Role, Size, TextRenderingMode, size,
 };
 use std::{
     borrow::Cow,
@@ -101,7 +100,9 @@ impl PlatformTextSystem for RecordingTextSystem {
 
 fn text_cx() -> (Arc<RecordingTextSystem>, TestAppContext) {
     let text = Arc::new(RecordingTextSystem::new());
-    let cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text.clone());
+    let cx = TestAppContext::builder()
+        .with_text_system(text.clone())
+        .build();
     (text, cx)
 }
 
@@ -128,7 +129,7 @@ fn find_node<'a>(nodes: &'a [ObservedNode], role: Role, label: &str) -> &'a Obse
 #[test]
 fn number_picker_geometry_and_font_size_overrides() {
     let (text, mut app) = text_cx();
-    let (_, cx) = open(&mut app, (), |(), _, _| {
+    let (_, ref mut cx) = open(&mut app, (), |(), _, _| {
         number_picker("qty", "Quantity", 5., spec(), |_, _, _| {})
             .value_width(CUSTOM_VALUE_WIDTH)
             .height(CUSTOM_HEIGHT)
@@ -172,7 +173,7 @@ fn number_picker_geometry_and_font_size_overrides() {
 #[gpui::test]
 fn number_picker_non_editable_blocks_typing_but_keeps_stepping(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
-    let (view, cx) = open(cx, (5., Log::<f64>::default()), |(value, log), _, cx| {
+    let (view, ref mut cx) = open(cx, (5., Log::<f64>::default()), |(value, log), _, cx| {
         let view = cx.entity();
         let log = log.clone();
         number_picker("qty", "Quantity", *value, spec(), move |next, _, cx| {
@@ -209,7 +210,7 @@ fn number_picker_non_editable_blocks_typing_but_keeps_stepping(cx: &mut TestAppC
 #[test]
 fn number_picker_zero_label_display_value_and_range_format() {
     let (text, mut app) = text_cx();
-    let (view, cx) = open(&mut app, 0., |value, _, cx| {
+    let (view, ref mut cx) = open(&mut app, 0., |value, _, cx| {
         let view = cx.entity();
         number_picker("qty", "Quantity", *value, spec(), move |next, _, cx| {
             view.update(cx, |view, cx| {
@@ -262,7 +263,7 @@ fn number_picker_zero_label_display_value_and_range_format() {
 #[test]
 fn number_picker_step_labels_and_reset_with() {
     let (text, mut app) = text_cx();
-    let (view, cx) = open(
+    let (view, ref mut cx) = open(
         &mut app,
         (0., Log::<f64>::default()),
         |(value, log), _, cx| {
@@ -304,7 +305,7 @@ fn number_picker_step_labels_and_reset_with() {
 #[test]
 fn collapsible_uppercase_and_title_content() {
     let (text, mut app) = text_cx();
-    let (_, cx) = open(&mut app, (), |(), _, _| {
+    let (_, ref mut cx) = open(&mut app, (), |(), _, _| {
         collapsible("upper", "Filters", |_, _| div())
             .uppercase()
             .into_any_element()
@@ -315,7 +316,7 @@ fn collapsible_uppercase_and_title_content() {
     assert!(a11y_tree(cx).contains("\"Filters\""));
 
     let (text, mut app) = text_cx();
-    let (_, cx) = open(&mut app, (), |(), _, _| {
+    let (_, ref mut cx) = open(&mut app, (), |(), _, _| {
         collapsible("custom", "Filters", |_, _| {
             div().h(px(20.)).debug_selector(|| "body".into())
         })

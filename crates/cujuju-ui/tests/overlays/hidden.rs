@@ -84,7 +84,7 @@ impl Page {
             Confirm::Done
         });
         cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(options, window, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
 
     /// The page gets keys, and nothing on it is held.
@@ -97,16 +97,17 @@ impl Page {
     }
 }
 
-fn page(cx: &mut TestAppContext) -> (Page, &mut VisualTestContext) {
+fn page(cx: &mut TestAppContext) -> (Page, VisualTestContext) {
     cx.update(bind_input_keys);
-    let (page, _, cx) = host(cx, Page::new, |page, _, _| page.draw());
+    let (page, _, mut visual) = host(cx, Page::new, |page, _, _| page.draw());
+    let cx = &mut visual;
     cx.move_focus(&page.focus);
-    (page, cx)
+    (page, visual)
 }
 
 fn show(state: &Entity<PopoverState>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn is_open(dialog: &Entity<AlertDialog>, cx: &mut VisualTestContext) -> bool {
@@ -119,7 +120,7 @@ fn popover_is_open(state: &Entity<PopoverState>, cx: &mut VisualTestContext) -> 
 
 #[gpui::test]
 fn a_hidden_dialog_does_not_confirm(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     page.confirm(&page.dialog, cx);
     assert!(cx.shows(CONFIRM));
     cx.simulate_keystrokes("tab");
@@ -132,7 +133,7 @@ fn a_hidden_dialog_does_not_confirm(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dialog_that_is_shown_again_starts_on_cancel(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     page.confirm(&page.dialog, cx);
     for _ in 0..2 {
         cx.simulate_keystrokes("tab");
@@ -156,7 +157,7 @@ fn a_dialog_that_is_shown_again_starts_on_cancel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dialog_opened_inside_a_hidden_parent_waits_to_be_shown(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     page.hide(true, cx);
     page.confirm(&page.dialog, cx);
     assert!(is_open(&page.dialog, cx) && !cx.shows(CONFIRM));
@@ -170,7 +171,7 @@ fn a_dialog_opened_inside_a_hidden_parent_waits_to_be_shown(cx: &mut TestAppCont
 /// A view that GPUI does not even render while its parent is hidden.
 #[gpui::test]
 fn a_dialog_opened_inside_a_hidden_cached_view_takes_no_keys(cx: &mut TestAppContext) {
-    let ((page, view), _, cx) = host(
+    let ((page, view), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let page = Page::new(window, cx);
@@ -196,8 +197,8 @@ fn a_dialog_opened_inside_a_hidden_cached_view_takes_no_keys(cx: &mut TestAppCon
     page.hide(true, cx);
     page.confirm(&page.dialog, cx);
     for _ in 0..2 {
-        cx.update(|window, cx| window.simulate_next_frame(cx));
-        cx.run_until_parked();
+        cx.update(|window, cx| window.run_next_frame_callbacks(cx));
+        cx.run_until_parked_with_frame();
     }
     page.assert_page_has_keys(cx);
 
@@ -205,7 +206,7 @@ fn a_dialog_opened_inside_a_hidden_cached_view_takes_no_keys(cx: &mut TestAppCon
     assert!(cx.shows(CONFIRM));
     // The view is reused here, which must not count as hiding the dialog.
     cx.update(|_, cx| cx.notify(view.entity_id()));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.press("a tab enter");
     assert_eq!(taken(&page.log), ["confirmed"]);
     page.confirm(&page.dialog, cx);
@@ -215,7 +216,7 @@ fn a_dialog_opened_inside_a_hidden_cached_view_takes_no_keys(cx: &mut TestAppCon
 
 #[gpui::test]
 fn a_pending_confirmation_may_settle_while_hidden(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     let options = AlertDialogOptions::new("Delete layout?").on_confirm(|_, cx| {
         let timer = cx.background_executor().timer(Duration::from_millis(500));
         Confirm::Pending(cx.spawn(async move |_| {
@@ -227,7 +228,7 @@ fn a_pending_confirmation_may_settle_while_hidden(cx: &mut TestAppContext) {
         page.dialog
             .update(cx, |dialog, cx| dialog.open(options, window, cx))
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.press("tab enter");
     page.hide(true, cx);
     page.assert_page_has_keys(cx);
@@ -241,7 +242,7 @@ fn a_pending_confirmation_may_settle_while_hidden(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_hidden_popover_gives_up_escape_and_focus_until_it_is_shown(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     show(&page.popover, cx);
     cx.move_focus(&page.field);
     page.hide(true, cx);
@@ -255,19 +256,19 @@ fn a_hidden_popover_gives_up_escape_and_focus_until_it_is_shown(cx: &mut TestApp
 
 #[gpui::test]
 fn a_popover_that_is_shown_again_leaves_focus_the_user_moved(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     show(&page.popover, cx);
     cx.move_focus(&page.field);
     page.hide(true, cx);
     cx.update(|window, cx| window.blur(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     page.hide(false, cx);
     assert!(cx.shows("field") && !cx.has_focus(&page.field));
 }
 
 #[gpui::test]
 fn a_dialog_inside_a_popover_is_hidden_and_shown_with_it(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     show(&page.popover, cx);
     cx.move_focus(&page.field);
     page.confirm(&page.inner, cx);
@@ -286,7 +287,7 @@ fn a_dialog_inside_a_popover_is_hidden_and_shown_with_it(cx: &mut TestAppContext
     page.confirm(&page.inner, cx);
     page.hide(true, cx);
     cx.update(|window, cx| page.popover.update(cx, |state, cx| state.close(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!is_open(&page.inner, cx));
     page.hide(false, cx);
     assert!(!cx.shows(CONFIRM));
@@ -295,7 +296,7 @@ fn a_dialog_inside_a_popover_is_hidden_and_shown_with_it(cx: &mut TestAppContext
 
 #[gpui::test]
 fn stacked_dialogs_come_back_in_order(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     // The newer dialog comes first in the tree, inside a popover.
     show(&page.popover, cx);
     page.confirm(&page.dialog, cx);
@@ -313,7 +314,7 @@ fn stacked_dialogs_come_back_in_order(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dialog_comes_back_in_front_of_what_opened_meanwhile(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     page.confirm(&page.dialog, cx);
     page.hide(true, cx);
     show(&page.toolbar, cx);
@@ -335,7 +336,7 @@ fn a_dialog_comes_back_in_front_of_what_opened_meanwhile(cx: &mut TestAppContext
 
 #[gpui::test]
 fn a_hidden_menu_takes_no_keys(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     let log = page.log.clone();
     let paste = MenuItem::new("Paste", move |_, _| note(&log, "Paste"));
     let options = ContextMenuOptions::new([paste.into()]);
@@ -344,7 +345,7 @@ fn a_hidden_menu_takes_no_keys(cx: &mut TestAppContext) {
             menu.open(at(100., 100.), options, window, cx);
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.press("down");
     page.hide(true, cx);
     page.assert_page_has_keys(cx);
@@ -358,7 +359,7 @@ fn a_hidden_menu_takes_no_keys(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_pattern_workshop_keeps_its_place_while_hidden(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     cx.click_on("Edit regex");
     assert!(cx.shows("pattern-dialog"));
     page.hide(true, cx);
@@ -388,8 +389,8 @@ fn clipped(
     cx: &mut TestAppContext,
     top: f32,
     anchor: (f32, f32),
-) -> (Rc<Clipped>, &mut VisualTestContext) {
-    let (clipped, _, cx) = host(
+) -> (Rc<Clipped>, VisualTestContext) {
+    let (clipped, _, visual) = host(
         cx,
         |window, cx| {
             Rc::new(Clipped {
@@ -418,7 +419,8 @@ fn clipped(
                 .child(clipped.dialog.clone())
         },
     );
-    (clipped, cx)
+
+    (clipped, visual)
 }
 
 fn ask(dialog: &Entity<AlertDialog>, log: &Log, cx: &mut VisualTestContext) {
@@ -428,12 +430,12 @@ fn ask(dialog: &Entity<AlertDialog>, log: &Log, cx: &mut VisualTestContext) {
         Confirm::Done
     });
     cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(options, window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn escape_skips_a_popover_opened_out_of_view_above_a_dialog(cx: &mut TestAppContext) {
-    let (page, cx) = clipped(cx, 120., (100., 30.));
+    let (page, ref mut cx) = clipped(cx, 120., (100., 30.));
     ask(&page.dialog, &Log::default(), cx);
     show(&page.popover, cx);
     assert!(cx.shows(CANCEL) && !cx.shows("panel"));
@@ -451,7 +453,7 @@ fn escape_skips_a_popover_opened_out_of_view_above_a_dialog(cx: &mut TestAppCont
 #[gpui::test]
 fn a_dialog_in_a_popover_out_of_view_does_not_confirm(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (page, cx) = clipped(cx, 10., (100., 30.));
+    let (page, ref mut cx) = clipped(cx, 10., (100., 30.));
     show(&page.popover, cx);
     ask(&page.inner, &log, cx);
     assert!(cx.shows(CONFIRM));
@@ -482,7 +484,7 @@ fn an_anchor_shows_its_popover_only_while_part_of_it_is_visible(cx: &mut TestApp
         (CLIP_HEIGHT, (100., 0.), true),
     ] {
         let mut cx = cx.new_app();
-        let (page, cx) = clipped(&mut cx, top, anchor);
+        let (page, ref mut cx) = clipped(&mut cx, top, anchor);
         show(&page.popover, cx);
         assert_eq!(cx.shows("panel"), shown, "{anchor:?} at {top}");
     }

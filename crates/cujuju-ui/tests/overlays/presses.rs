@@ -14,12 +14,12 @@ const GPUI_ROUNDS: usize = 10;
 
 fn hold(at: Point<Pixels>, button: MouseButton, cx: &mut VisualTestContext) {
     cx.simulate_mouse_down(at, button, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn release(at: Point<Pixels>, button: MouseButton, cx: &mut VisualTestContext) {
     cx.simulate_mouse_up(at, button, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 /// Closes the dialog and opens it again in the same place, before another frame.
@@ -35,16 +35,16 @@ fn ask_again(stage: &Stage, cx: &mut VisualTestContext) {
             dialog.open(options, window, cx);
         });
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn a_press_belongs_to_the_opening_it_began_in(cx: &mut TestAppContext) {
     for button in [CONFIRM, "alert-dialog-cancel"] {
         let mut cx = cx.new_app();
-        let (stage, cx) = stage(stacks(0, 0), &mut cx);
+        let (stage, ref mut cx) = stage(stacks(0, 0), &mut cx);
         stage.ask(cx);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let at = cx.bounds(button).center();
         hold(at, MouseButton::Left, cx);
         ask_again(&stage, cx);
@@ -59,7 +59,7 @@ fn a_press_belongs_to_the_opening_it_began_in(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_press_while_pending_does_not_retry_after_failure(cx: &mut TestAppContext) {
     const WORK: Duration = Duration::from_millis(200);
-    let (stage, cx) = stage(stacks(0, 0), cx);
+    let (stage, ref mut cx) = stage(stacks(0, 0), cx);
     let log = stage.pressed.clone();
     let options = AlertDialogOptions::new("Delete layout?")
         .on_confirm(move |_, cx| {
@@ -76,7 +76,7 @@ fn a_press_while_pending_does_not_retry_after_failure(cx: &mut TestAppContext) {
         let dialog = &stage.dialog;
         dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.click_on(CONFIRM);
     for button in [CONFIRM, "alert-dialog-cancel"] {
         let at = cx.bounds(button).center();
@@ -91,9 +91,9 @@ fn a_press_while_pending_does_not_retry_after_failure(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn releasing_another_button_does_not_confirm(cx: &mut TestAppContext) {
-    let (stage, cx) = stage(stacks(0, 0), cx);
+    let (stage, ref mut cx) = stage(stacks(0, 0), cx);
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let at = cx.bounds(CONFIRM).center();
     hold(at, MouseButton::Left, cx);
     hold(at, MouseButton::Right, cx);
@@ -104,7 +104,7 @@ fn releasing_another_button_does_not_confirm(cx: &mut TestAppContext) {
 /// The key went down while the popover was in front, so it was never meant for the button.
 #[gpui::test]
 fn a_key_released_after_the_cover_closes_does_not_confirm(cx: &mut TestAppContext) {
-    let ((stage, state), _, cx) = host(
+    let ((stage, state), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let state = cx.new(|cx| PopoverState::new(window, cx));
@@ -120,11 +120,11 @@ fn a_key_released_after_the_cover_closes_does_not_confirm(cx: &mut TestAppContex
         },
     );
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.press("tab");
     for key in ["enter", "space"] {
         cx.update(|window, cx| state.update(cx, |state, cx| state.open(window, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let keystroke = Keystroke::parse(key).unwrap();
         cx.simulate_event(KeyDownEvent {
             keystroke: keystroke.clone(),
@@ -134,7 +134,7 @@ fn a_key_released_after_the_cover_closes_does_not_confirm(cx: &mut TestAppContex
         cx.click_at(10., 10.);
         assert!(!state.read_with(cx, |state, _| state.is_open()));
         cx.simulate_event(KeyUpEvent { keystroke });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(taken(&stage.pressed).is_empty() && stage.asks(cx), "{key}");
     }
 }
@@ -194,7 +194,7 @@ fn presses_stay_in_the_dialog(
         });
         place(100., 90., 40., 5.).child(nested)
     };
-    let ((stage, _), _, cx) = host(
+    let ((stage, _), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let stage = Stage::new(&[depth], window, cx);
@@ -219,9 +219,9 @@ fn presses_stay_in_the_dialog(
     );
     stage.open_all(stacks(1, depth), cx);
     stage.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     stage.dialog.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let at = cx.bounds(CONFIRM).center();
     cx.wheel(at, -20.);
     cx.click_on(CONFIRM);
@@ -246,7 +246,7 @@ fn a_dialog_in_a_reused_view_can_move_into_deferred_content(cx: &mut TestAppCont
         let mut cx = cx.new_app();
         let moved = Rc::new(Cell::new(false));
         let wrap = moved.clone();
-        let ((stage, _), page, cx) = host(
+        let ((stage, _), page, ref mut cx) = host(
             &mut cx,
             |window, cx| {
                 let stage = Stage::new(&[1], window, cx);
@@ -273,10 +273,10 @@ fn a_dialog_in_a_reused_view_can_move_into_deferred_content(cx: &mut TestAppCont
         );
         stage.open_all(stacks(1, 1), cx);
         stage.ask(cx);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         moved.set(true);
         page.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.click_on(CONFIRM);
         assert_eq!(taken(&stage.pressed), ["confirmed"], "{wrappers}");
     }
@@ -285,7 +285,7 @@ fn a_dialog_in_a_reused_view_can_move_into_deferred_content(cx: &mut TestAppCont
 /// GPUI starts the drag only once the pointer has moved some way.
 #[gpui::test]
 fn a_drag_pressed_before_a_dialog_opens_does_not_start_beneath_it(cx: &mut TestAppContext) {
-    let (s, _, cx) = host(
+    let (s, _, ref mut cx) = host(
         cx,
         |window, cx| Stage::new(&[], window, cx),
         |s, _, _| {
@@ -307,7 +307,7 @@ fn a_drag_pressed_before_a_dialog_opens_does_not_start_beneath_it(cx: &mut TestA
     );
     hold(at(30., 30.), MouseButton::Left, cx);
     s.ask(cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.shows(CONFIRM));
     assert!(!cx.update(|_, cx| cx.has_active_drag()));
     cx.simulate_mouse_move(at(70., 70.), Some(MouseButton::Left), Modifiers::default());

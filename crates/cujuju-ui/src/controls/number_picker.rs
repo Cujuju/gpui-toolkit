@@ -1523,7 +1523,10 @@ impl RenderOnce for NumberPicker {
                 let Some((inverted, needs_focus)) = wheel else {
                     return;
                 };
-                let delta = event.delta.pixel_delta(window.line_height()).y;
+                let delta = event
+                    .delta
+                    .pixel_delta(window.line_height(), window.viewport_size())
+                    .y;
                 if delta == px(0.) || (needs_focus && !focus.contains_focused(window, cx)) {
                     return;
                 }

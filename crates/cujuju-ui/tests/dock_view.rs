@@ -72,8 +72,8 @@ fn open(
     look: DockLook,
     specs: Vec<PanelSpec>,
     cx: &mut TestAppContext,
-) -> (Entity<Host>, &mut VisualTestContext) {
-    let (host, cx) = cx.add_window_view(|window, cx| {
+) -> (Entity<Host>, VisualTestContext) {
+    let (host, mut visual) = cx.add_window_view(|window, cx| {
         let dock = cx.new(|cx| Dock::new(options, look, window, cx));
         let mut bodies = HashMap::new();
         for spec in specs {
@@ -105,10 +105,11 @@ fn open(
             _events,
         }
     });
+    let cx = &mut visual;
     cx.simulate_resize(size(px(900.), px(600.)));
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    (host, cx)
+    cx.run_until_parked_with_frame();
+    (host, visual)
 }
 
 fn specs(ids: &[&str]) -> Vec<PanelSpec> {
@@ -154,7 +155,7 @@ fn order(host: &Entity<Host>, cx: &mut VisualTestContext) -> Vec<String> {
 
 fn edit(host: &Entity<Host>, cx: &mut VisualTestContext, change: impl FnOnce(&mut DockState)) {
     dock(host, cx).update(cx, |dock, cx| dock.edit(change, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 /// Everything reported since the last call, without window moves.
@@ -173,7 +174,7 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
     let at = bounds(selector, cx).center();
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.simulate_click(at, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn drag(from: gpui::Point<Pixels>, to: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
@@ -182,38 +183,36 @@ fn drag(from: gpui::Point<Pixels>, to: gpui::Point<Pixels>, cx: &mut VisualTestC
     let half = point((from.x + to.x) / 2., (from.y + to.y) / 2.);
     cx.simulate_mouse_move(half, LEFT, Modifiers::none());
     cx.simulate_mouse_move(to, LEFT, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 /// Presses and lets go, as a click from the keyboard needs both.
 fn press(keys: &'static str, cx: &mut VisualTestContext) {
     for key in keys.split(' ') {
         cx.simulate_keystrokes(key);
-        let keystroke = gpui::Keystroke::parse(key).unwrap();
-        cx.simulate_event(gpui::KeyUpEvent { keystroke });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
 }
 
 fn release(at: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn wait(time: Duration, cx: &mut VisualTestContext) {
-    cx.executor().advance_clock(time);
-    cx.run_until_parked();
+    cx.advance_clock(time);
+    cx.run_until_parked_with_frame();
 }
 
 fn focus_body(host: &Entity<Host>, id: &str, cx: &mut VisualTestContext) {
     let focus = host.read_with(cx, |host, cx| host.bodies[id].read(cx).focus.clone());
     cx.update(|window, cx| window.focus(&focus, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn headers_disclose_their_panels(cx: &mut TestAppContext) {
-    let (host, cx) = open(
+    let (host, ref mut cx) = open(
         DockOptions::default(),
         DockLook::default(),
         specs(&["a", "b", "c"]),
@@ -246,7 +245,7 @@ fn filled_docks_share_all_their_space(cx: &mut TestAppContext) {
         policy: OpenPolicy::Multi,
         ..DockOptions::default()
     };
-    let (host, cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
     edit(&host, cx, DockState::expand_all);
     let (a, b, all) = (
         bounds("panel-a", cx),
@@ -266,7 +265,7 @@ fn filled_docks_share_all_their_space(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn rail_buttons_open_columns_beside_the_rail(cx: &mut TestAppContext) {
-    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
     click("activator-b", cx);
     click("activator-a", cx);
     let (rail, a, b) = (
@@ -302,7 +301,7 @@ fn a_pinned_column_stands_before_the_rail_and_its_title_takes_the_focus(cx: &mut
         rail_divider: Some(true),
         ..columns()
     };
-    let (host, cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
     click("activator-a", cx);
     cx.simulate_keystrokes("tab");
     click("pin-a", cx);
@@ -338,14 +337,14 @@ fn a_pinned_column_stands_before_the_rail_and_its_title_takes_the_focus(cx: &mut
 
 #[gpui::test]
 fn activators_move_focus_open_and_reorder_from_the_keyboard(cx: &mut TestAppContext) {
-    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b", "c"]), cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b", "c"]), cx);
     click("activator-a", cx);
     cx.simulate_keystrokes("left");
     assert!(!is_open(&host, "a", cx));
     cx.simulate_keystrokes("up right");
     assert!(is_open(&host, "c", cx), "focus wraps to the last button");
     press("home enter end left", cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(is_open(&host, "a", cx) && !is_open(&host, "c", cx));
     cx.simulate_keystrokes("alt-up");
     assert_eq!(order(&host, cx), ["a", "c", "b"]);
@@ -353,7 +352,7 @@ fn activators_move_focus_open_and_reorder_from_the_keyboard(cx: &mut TestAppCont
 
 #[gpui::test]
 fn dragging_a_rail_button_reorders_and_a_cancelled_drag_does_not(cx: &mut TestAppContext) {
-    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b", "c"]), cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b", "c"]), cx);
     let (a, c) = (
         bounds("activator-a", cx).center(),
         bounds("activator-c", cx),
@@ -378,7 +377,7 @@ fn dragging_a_rail_button_reorders_and_a_cancelled_drag_does_not(cx: &mut TestAp
     drag(a, below, cx);
     cx.deactivate_window();
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     release(below, cx);
     assert_eq!(
         order(&host, cx),
@@ -399,7 +398,7 @@ fn columns_reorder_by_their_titles_on_either_side(cx: &mut TestAppContext) {
             rail_side: side,
             ..columns()
         };
-        let (host, cx) = open(options, DockLook::default(), specs(&["a", "b", "c"]), cx);
+        let (host, ref mut cx) = open(options, DockLook::default(), specs(&["a", "b", "c"]), cx);
         edit(&host, cx, |state| {
             state.set_open("a", true);
             state.set_open("c", true);
@@ -424,7 +423,7 @@ fn columns_reorder_by_their_titles_on_either_side(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn boundaries_resize_cancel_and_collapse(cx: &mut TestAppContext) {
-    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
     edit(&host, cx, DockState::expand_all);
     events(&host, cx);
     let grip = bounds("splitter-a", cx).center();
@@ -458,7 +457,7 @@ fn boundaries_resize_cancel_and_collapse(cx: &mut TestAppContext) {
     );
 
     cx.simulate_keystrokes("left shift-right");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let after = 280. - SPLIT_STEP_PX + SPLIT_COARSE_STEP_PX;
     assert_eq!(read(&host, cx, |state| state.size_of("a")), Some(after));
 
@@ -479,7 +478,7 @@ fn a_right_rail_flips_the_boundary(cx: &mut TestAppContext) {
         rail_side: RailSide::Right,
         ..columns()
     };
-    let (host, cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
     edit(&host, cx, DockState::expand_all);
     let grip = bounds("splitter-a", cx).center();
     let left = point(grip.x - px(40.), grip.y);
@@ -491,9 +490,9 @@ fn a_right_rail_flips_the_boundary(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_short_rail_moves_buttons_into_a_menu(cx: &mut TestAppContext) {
     let ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
-    let (host, cx) = open(columns(), DockLook::default(), specs(&ids), cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), specs(&ids), cx);
     cx.simulate_resize(size(px(900.), px(300.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("activator-h").is_none());
     let more = bounds("more-panels", cx);
     assert!(more.bottom() <= bounds("rail", cx).bottom());
@@ -519,13 +518,13 @@ fn a_short_rail_moves_buttons_into_a_menu(cx: &mut TestAppContext) {
     cx.simulate_mouse_down(press, MouseButton::Middle, Modifiers::none());
     cx.simulate_mouse_move(up, Some(MouseButton::Middle), Modifiers::none());
     cx.simulate_mouse_up(up, MouseButton::Middle, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(bounds("activator-a", cx).top(), before - px(60.));
 }
 
 #[gpui::test]
 fn hovering_opens_a_flyout_and_leaving_closes_it(cx: &mut TestAppContext) {
-    let (host, cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
     let button = bounds("activator-a", cx);
     cx.simulate_mouse_move(button.center(), None, Modifiers::none());
     wait(HOVER_OPEN_DELAY / 2, cx);
@@ -562,7 +561,7 @@ fn hovering_opens_a_flyout_and_leaving_closes_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_menu_stops_the_hover_under_it(cx: &mut TestAppContext) {
-    let (host, cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
     let button = bounds("activator-a", cx).center();
     cx.simulate_mouse_move(button, None, Modifiers::none());
     cx.simulate_mouse_down(button, MouseButton::Right, Modifiers::none());
@@ -574,20 +573,20 @@ fn a_menu_stops_the_hover_under_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn flyouts_close_by_escape_outside_press_and_focus_leaving(cx: &mut TestAppContext) {
-    let (host, cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
     click("activator-a", cx);
     assert!(cx.debug_bounds("flyout-a").is_some());
     cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!is_open(&host, "a", cx));
     // Focus is back on the activator, so the keyboard opens it again.
     cx.simulate_keystrokes("right");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(is_open(&host, "a", cx));
 
     let away = point(px(700.), px(500.));
     cx.simulate_click(away, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!is_open(&host, "a", cx));
 
     // Its own activator toggles it instead of dismissing and reopening it.
@@ -600,7 +599,7 @@ fn flyouts_close_by_escape_outside_press_and_focus_leaving(cx: &mut TestAppConte
     assert!(is_open(&host, "a", cx), "focus inside does not close it");
     let other = cx.update(|_, cx| cx.focus_handle());
     cx.update(|window, cx| window.focus(&other, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!is_open(&host, "a", cx));
 
     // Hovered open, it holds no focus. Escape still closes it.
@@ -608,13 +607,13 @@ fn flyouts_close_by_escape_outside_press_and_focus_leaving(cx: &mut TestAppConte
     cx.simulate_mouse_move(button, None, Modifiers::none());
     wait(HOVER_OPEN_DELAY * 2, cx);
     cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!is_open(&host, "b", cx));
 }
 
 #[gpui::test]
 fn pinning_a_flyout_docks_the_same_content(cx: &mut TestAppContext) {
-    let (host, cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
     click("activator-a", cx);
     let floating = bounds("flyout-a", cx).size.width;
     focus_body(&host, "a", cx);
@@ -631,7 +630,7 @@ fn vertical_flyouts_drop_below_their_header(cx: &mut TestAppContext) {
         orientation: Orientation::Vertical,
         ..floating()
     };
-    let (_, cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
+    let (_, ref mut cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
     let next = bounds("header-b", cx).top();
     click("activator-a", cx);
     let (header, flyout) = (bounds("header-a", cx), bounds("flyout-a", cx));
@@ -647,29 +646,29 @@ fn vertical_flyouts_drop_below_their_header(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_panel_once_hidden_by_the_rail_anchors_to_its_header(cx: &mut TestAppContext) {
     let ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
-    let (host, cx) = open(floating(), DockLook::default(), specs(&ids), cx);
+    let (host, ref mut cx) = open(floating(), DockLook::default(), specs(&ids), cx);
     cx.simulate_resize(size(px(900.), px(300.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("activator-h").is_none());
     edit(&host, cx, |state| {
         state.options.orientation = Orientation::Vertical;
         state.set_open("h", true);
     });
     cx.simulate_resize(size(px(900.), px(900.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let (header, flyout) = (bounds("header-h", cx), bounds("flyout-h", cx));
     assert_eq!(flyout.origin, header.bottom_left());
 }
 
 #[gpui::test]
 fn the_panel_menu_runs_commands_and_returns_focus(cx: &mut TestAppContext) {
-    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
     click("activator-a", cx);
     cx.simulate_keystrokes("shift-f10");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("popup-menu").is_some());
     cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(read(&host, cx, |state| state.is_pinned("a")));
     cx.simulate_keystrokes("alt-down");
     assert_eq!(order(&host, cx), ["b", "a"], "focus returned to the button");
@@ -677,7 +676,7 @@ fn the_panel_menu_runs_commands_and_returns_focus(cx: &mut TestAppContext) {
     let b = bounds("activator-b", cx).center();
     cx.simulate_mouse_down(b, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(b, MouseButton::Right, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     click("menu-item-Move Up", cx);
     assert_eq!(order(&host, cx), ["b", "a"], "a disabled row does nothing");
     click("menu-item-Move Down", cx);
@@ -692,7 +691,7 @@ fn leaves_ask_their_host_and_breadcrumbs_cut_the_path(cx: &mut TestAppContext) {
     };
     let mut panels = specs(&["src", "ui", "dock", "view"]);
     panels.push(PanelSpec::leaf("file", leaf("view")));
-    let (host, cx) = open(columns(), DockLook::default(), panels, cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), panels, cx);
     cx.simulate_resize(size(px(1400.), px(600.)));
     edit(&host, cx, DockState::expand_all);
     assert!(bounds("panel-file", cx).left() >= bounds("panel-view", cx).right());
@@ -711,7 +710,7 @@ fn leaves_ask_their_host_and_breadcrumbs_cut_the_path(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("crumb-ui").is_some());
     // Focus moved to the first revealed crumb, and stops at the ends.
     press("left left right enter", cx);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(is_open(&host, "ui", cx) && !is_open(&host, "dock", cx));
     assert!(!is_open(&host, "file", cx), "a leaf closes with its parent");
     assert!(cx.debug_bounds("crumb-src").is_some());
@@ -722,10 +721,11 @@ fn content_sized_columns_measure_once(cx: &mut TestAppContext) {
     let mut panels = specs(&["a", "b"]);
     panels[0].default_size = Some(DefaultSize::Content);
     panels[1].default_size = Some(DefaultSize::Px(300.));
-    let (host, cx) = open(columns(), DockLook::default(), panels, cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), panels, cx);
     let body = host.read_with(cx, |host, _| host.bodies["a"].clone());
     body.update(cx, |body, _| body.width = px(200.));
     edit(&host, cx, DockState::expand_all);
+    cx.run_frame();
     let measured = bounds("panel-a", cx).size.width;
     assert!(measured > px(216.) && measured < px(240.), "{measured:?}");
     assert_eq!(bounds("panel-b", cx).size.width, px(300.));
@@ -734,7 +734,7 @@ fn content_sized_columns_measure_once(cx: &mut TestAppContext) {
         body.width = px(120.);
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(bounds("panel-a", cx).size.width, measured);
 }
 
@@ -744,18 +744,18 @@ fn animated_panels_grow_open(cx: &mut TestAppContext) {
         animated: true,
         ..DockLook::default()
     };
-    let (host, cx) = open(columns(), look, specs(&["a"]), cx);
+    let (host, ref mut cx) = open(columns(), look, specs(&["a"]), cx);
     dock(&host, cx).update(cx, |dock, cx| {
         dock.edit(|state| state.set_open("a", true), cx)
     });
-    cx.executor().advance_clock(Duration::from_millis(90));
+    cx.advance_clock(Duration::from_millis(90));
     cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let growing = bounds("panel-a", cx).size.width;
     assert!(growing > px(0.) && growing < px(230.), "{growing:?}");
     wait(Duration::from_millis(200), cx);
     cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(bounds("panel-a", cx).size.width, px(230.));
 }
 
@@ -773,7 +773,7 @@ fn body_ids(host: &Entity<Host>, cx: &mut VisualTestContext) -> gpui::EntityId {
 
 #[gpui::test]
 fn a_detached_panel_keeps_its_view_and_redocks(cx: &mut TestAppContext) {
-    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
     click("activator-a", cx);
     let body = body_ids(&host, cx);
     events(&host, cx);
@@ -794,7 +794,7 @@ fn a_detached_panel_keeps_its_view_and_redocks(cx: &mut TestAppContext) {
     // Asking again raises the same window.
     let entity = dock(&host, cx);
     cx.update(|window, cx| entity.update(cx, |dock, cx| dock.detach("a", window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.update(|_, cx| cx.windows().len()), 2);
 
     click("detach-a", cx);
@@ -810,7 +810,7 @@ fn a_detached_panel_keeps_its_view_and_redocks(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_detached_panel_keeps_the_palette_of_its_dock(cx: &mut TestAppContext) {
     use cujuju_ui::theme::{Theme, theme};
-    let (_host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (_host, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
     cx.update(|window, cx| Theme::light().apply_to(window, cx));
     click("activator-a", cx);
     click("detach-a", cx);
@@ -821,14 +821,14 @@ fn a_detached_panel_keeps_the_palette_of_its_dock(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn closing_either_window_leaves_no_stray_panel(cx: &mut TestAppContext) {
-    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
     click("activator-a", cx);
     click("detach-a", cx);
     let window = other_window(cx).expect("the panel has a window");
     window
         .update(cx, |_, window, _| window.remove_window())
         .unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         cx.debug_bounds("body-a").is_some(),
         "closing the window redocks the panel"
@@ -838,7 +838,7 @@ fn closing_either_window_leaves_no_stray_panel(cx: &mut TestAppContext) {
     click("detach-a", cx);
     assert!(other_window(cx).is_some());
     cx.update(|window, _| window.remove_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         cx.cx.update(|cx| cx.windows()).is_empty(),
         "the dock takes its windows along"
@@ -847,7 +847,7 @@ fn closing_either_window_leaves_no_stray_panel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn settings_round_trip_and_bad_windows_open_centered(cx: &mut TestAppContext) {
-    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
     edit(&host, cx, |state| {
         state.set_open("b", true);
         state.toggle_pin("b");
@@ -861,10 +861,10 @@ fn settings_round_trip_and_bad_windows_open_centered(cx: &mut TestAppContext) {
     saved["windows"] = json!({ "a": near, "b": lost });
 
     let mut app = cx.cx.clone();
-    let (other, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), &mut app);
+    let (other, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), &mut app);
     let settings = DockSettings::from_saved(&saved).unwrap();
     dock(&other, cx).update(cx, |dock, cx| dock.restore(settings, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(order(&other, cx), ["b", "a"]);
     assert!(is_open(&other, "b", cx) && read(&other, cx, |state| state.is_pinned("b")));
     assert_eq!(bounds("panel-b", cx).size.width, px(310.));
@@ -872,7 +872,7 @@ fn settings_round_trip_and_bad_windows_open_centered(cx: &mut TestAppContext) {
     let entity = dock(&other, cx);
     for (id, wide) in [("a", 400.), ("b", DEFAULT_WINDOW_WIDTH_PX as f32)] {
         cx.update(|window, cx| entity.update(cx, |dock, cx| dock.detach(id, window, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let mut widths = Vec::new();
         for window in cx.update(|_, cx| cx.windows()) {
             let mut view = VisualTestContext::from_window(window, cx);
@@ -891,9 +891,9 @@ fn a_panning_rail_still_reorders_its_buttons(cx: &mut TestAppContext) {
         rail_overflow: RailOverflow::Pan,
         ..columns()
     };
-    let (host, cx) = open(options, DockLook::default(), specs(&ids), cx);
+    let (host, ref mut cx) = open(options, DockLook::default(), specs(&ids), cx);
     cx.simulate_resize(size(px(900.), px(300.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let (from, to) = (bounds("activator-a", cx), bounds("activator-b", cx));
     let below = point(to.center().x, to.bottom() - px(2.));
     drag(from.center(), below, cx);
@@ -908,7 +908,7 @@ fn a_panning_rail_still_reorders_its_buttons(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_cancelled_drag_owns_its_release(cx: &mut TestAppContext) {
-    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
     let button = bounds("activator-a", cx).center();
     drag(button, button + point(px(0.), px(60.)), cx);
     cx.simulate_keystrokes("escape");
@@ -921,7 +921,7 @@ fn a_cancelled_drag_owns_its_release(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_drag_stops_the_hover_it_began_under(cx: &mut TestAppContext) {
-    let (host, cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
     let button = bounds("activator-a", cx).center();
     drag(button, button + point(px(0.), px(8.)), cx);
     wait(HOVER_OPEN_DELAY * 2, cx);
@@ -930,7 +930,7 @@ fn a_drag_stops_the_hover_it_began_under(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn reopening_at_once_leaves_one_window(cx: &mut TestAppContext) {
-    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b"]), cx);
     let entity = dock(&host, cx);
     cx.update(|window, cx| {
         entity.update(cx, |dock, cx| {
@@ -939,26 +939,27 @@ fn reopening_at_once_leaves_one_window(cx: &mut TestAppContext) {
             dock.detach("a", window, cx);
         });
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.update(|_, cx| cx.windows().len()), 2);
     entity.update(cx, |dock, cx| dock.redock("a", cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(other_window(cx).is_none());
 }
 
 /// A rail too short for its buttons, with focus on a control outside the dock.
-fn panning(cx: &mut TestAppContext) -> (Entity<Host>, &mut VisualTestContext) {
+fn panning(cx: &mut TestAppContext) -> (Entity<Host>, VisualTestContext) {
     let ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
     let options = DockOptions {
         rail_overflow: RailOverflow::Pan,
         ..columns()
     };
-    let (host, cx) = open(options, DockLook::default(), specs(&ids), cx);
+    let (host, mut visual) = open(options, DockLook::default(), specs(&ids), cx);
+    let cx = &mut visual;
     cx.simulate_resize(size(px(900.), px(300.)));
     focus_outside(&host, |host| &host.outside, cx);
     let button = bounds("activator-b", cx).center();
     cx.simulate_mouse_move(button, None, Modifiers::none());
-    (host, cx)
+    (host, visual)
 }
 
 fn focus_outside(
@@ -968,18 +969,22 @@ fn focus_outside(
 ) {
     let focus = host.read_with(cx, |host, _| handle(host).clone());
     cx.update(|window, cx| window.focus(&focus, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn space_down(cx: &mut VisualTestContext) {
-    cx.simulate_keystrokes("space");
-    cx.run_until_parked();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("space").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.run_until_parked_with_frame();
 }
 
 fn space_up(cx: &mut VisualTestContext) {
     let keystroke = gpui::Keystroke::parse("space").unwrap();
     cx.simulate_event(gpui::KeyUpEvent { keystroke });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 /// Drags up from the second button. Returns how far the rail moved, having put the order back.
@@ -998,7 +1003,7 @@ fn drag_rail(host: &Entity<Host>, cx: &mut VisualTestContext) -> Pixels {
 
 #[gpui::test]
 fn held_space_pans_from_a_rail_button(cx: &mut TestAppContext) {
-    let (host, cx) = panning(cx);
+    let (host, ref mut cx) = panning(cx);
     space_down(cx);
     assert_eq!(drag_rail(&host, cx), px(-40.));
     assert!(!is_open(&host, "b", cx), "the pan's release clicks nothing");
@@ -1013,7 +1018,7 @@ fn held_space_pans_from_a_rail_button(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_space_released_after_focus_moves_disarms(cx: &mut TestAppContext) {
-    let (host, cx) = panning(cx);
+    let (host, ref mut cx) = panning(cx);
     space_down(cx);
     focus_outside(&host, |host| &host.sibling, cx);
     assert_eq!(drag_rail(&host, cx), px(-40.), "still held");
@@ -1023,10 +1028,10 @@ fn a_space_released_after_focus_moves_disarms(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn lost_focus_and_deactivation_disarm_a_held_space(cx: &mut TestAppContext) {
-    let (host, cx) = panning(cx);
+    let (host, ref mut cx) = panning(cx);
     space_down(cx);
     cx.update(|window, cx| window.blur(cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     // This release reaches no element, so nothing else could clear it.
     space_up(cx);
     assert_eq!(drag_rail(&host, cx), px(0.));
@@ -1035,13 +1040,13 @@ fn lost_focus_and_deactivation_disarm_a_held_space(cx: &mut TestAppContext) {
     space_down(cx);
     cx.deactivate_window();
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(drag_rail(&host, cx), px(0.));
 }
 
 #[gpui::test]
 fn a_focused_rail_button_keeps_space(cx: &mut TestAppContext) {
-    let (host, cx) = panning(cx);
+    let (host, ref mut cx) = panning(cx);
     click("activator-a", cx);
     edit(&host, cx, |state| state.set_open("a", false));
     space_down(cx);
@@ -1059,7 +1064,7 @@ fn reduced_motion_opens_panels_at_once(cx: &mut TestAppContext) {
         animated: true,
         ..DockLook::default()
     };
-    let (host, cx) = open(columns(), look, specs(&["a"]), cx);
+    let (host, ref mut cx) = open(columns(), look, specs(&["a"]), cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     edit(&host, cx, |state| state.set_open("a", true));
     assert_eq!(bounds("panel-a", cx).size.width, px(230.));
@@ -1067,7 +1072,7 @@ fn reduced_motion_opens_panels_at_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn tab_reaches_the_rail_once(cx: &mut TestAppContext) {
-    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b", "c"]), cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b", "c"]), cx);
     let next = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             window.focus_next(cx);
@@ -1077,14 +1082,14 @@ fn tab_reaches_the_rail_once(cx: &mut TestAppContext) {
     let first = next(cx);
     assert!(first.is_some());
     assert_eq!(next(cx), first, "the closed rail is the only stop");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     press("down enter", cx);
     assert!(is_open(&host, "b", cx), "arrows move within the rail");
 }
 
 #[gpui::test]
 fn a_key_press_does_not_end_a_hover(cx: &mut TestAppContext) {
-    let (host, cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(floating(), DockLook::default(), specs(&["a", "b"]), cx);
     let button = bounds("activator-a", cx).center();
     cx.simulate_mouse_move(button, None, Modifiers::none());
     wait(HOVER_OPEN_DELAY * 2, cx);
@@ -1097,12 +1102,12 @@ fn a_key_press_does_not_end_a_hover(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_spent_space_stays_spent_through_deactivation(cx: &mut TestAppContext) {
-    let (host, cx) = panning(cx);
+    let (host, ref mut cx) = panning(cx);
     space_down(cx);
     assert_eq!(drag_rail(&host, cx), px(-40.));
     cx.deactivate_window();
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     space_up(cx);
     let clicks = |cx: &mut VisualTestContext| host.read_with(cx, |h, _| h.outside_clicks.get());
     assert_eq!(clicks(cx), 0);
@@ -1112,7 +1117,7 @@ fn a_spent_space_stays_spent_through_deactivation(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_rail_that_is_gone_takes_no_press(cx: &mut TestAppContext) {
-    let (host, cx) = panning(cx);
+    let (host, ref mut cx) = panning(cx);
     edit(&host, cx, |state| {
         state.options.orientation = Orientation::Vertical;
     });
@@ -1142,18 +1147,18 @@ impl Render for Late {
 
 #[gpui::test]
 fn a_space_held_before_the_dock_mounts_is_still_let_go(cx: &mut TestAppContext) {
-    let (page, cx) = cx.add_window_view(|window, cx| {
+    let (page, ref mut cx) = cx.add_window_view(|window, cx| {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Late { focus, dock: None }
     });
     cx.simulate_resize(size(px(900.), px(300.)));
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     space_down(cx);
     cx.deactivate_window();
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let dock = page.update_in(cx, |page, window, cx| {
         let options = DockOptions {
             rail_overflow: RailOverflow::Pan,
@@ -1175,7 +1180,7 @@ fn a_space_held_before_the_dock_mounts_is_still_let_go(cx: &mut TestAppContext) 
         cx.notify();
         dock
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let button = bounds("activator-a", cx).center();
     let to = bounds("activator-b", cx);
     let below = point(to.center().x, to.bottom() - px(2.));
@@ -1187,7 +1192,7 @@ fn a_space_held_before_the_dock_mounts_is_still_let_go(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn a_repeat_that_looks_like_a_press_keeps_space_spent(cx: &mut TestAppContext) {
-    let (host, cx) = panning(cx);
+    let (host, ref mut cx) = panning(cx);
     space_down(cx);
     assert_eq!(drag_rail(&host, cx), px(-40.));
     // X11 reports key repeats as new presses.
@@ -1199,7 +1204,7 @@ fn a_repeat_that_looks_like_a_press_keeps_space_spent(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_x11_repeat_after_reactivation_rearms_space_and_clicks_on_release(cx: &mut TestAppContext) {
-    let (host, cx) = panning(cx);
+    let (host, ref mut cx) = panning(cx);
     let clicks = |cx: &mut VisualTestContext| host.read_with(cx, |h, _| h.outside_clicks.get());
 
     // After deactivation disarms the hold, an X11 repeat (is_held = false) looks like a fresh press.
@@ -1207,7 +1212,7 @@ fn an_x11_repeat_after_reactivation_rearms_space_and_clicks_on_release(cx: &mut 
     assert_eq!(drag_rail(&host, cx), px(-40.));
     cx.deactivate_window();
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     space_down(cx);
     space_up(cx);
     assert_eq!(clicks(cx), 1);
@@ -1217,7 +1222,7 @@ fn an_x11_repeat_after_reactivation_rearms_space_and_clicks_on_release(cx: &mut 
     assert_eq!(drag_rail(&host, cx), px(-40.));
     cx.deactivate_window();
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     space_down(cx);
     assert_eq!(drag_rail(&host, cx), px(-40.));
     space_up(cx);
@@ -1231,12 +1236,12 @@ fn send_touch(id: u64, phase: TouchPhase, position: Point<Pixels>, cx: &mut Visu
         position,
         ..Default::default()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn touch_dispatch_on_rails_and_splitters_leaves_mouse_drags_intact(cx: &mut TestAppContext) {
-    let (host, cx) = open(columns(), DockLook::default(), specs(&["a", "b", "c"]), cx);
+    let (host, ref mut cx) = open(columns(), DockLook::default(), specs(&["a", "b", "c"]), cx);
 
     // Rail button: touch start, move, second contact, release and cancel do not reorder or open.
     let from = bounds("activator-a", cx).center();
@@ -1293,8 +1298,8 @@ fn touch_dispatch_on_rails_and_splitters_leaves_mouse_drags_intact(cx: &mut Test
 }
 
 fn a11y_tree(cx: &mut VisualTestContext) -> serde_json::Value {
-    cx.refresh().unwrap();
-    cx.run_until_parked();
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked_with_frame();
     let json = cx
         .update(|window, _| window.debug_a11y_tree_json())
         .expect("accessibility tree is active");
@@ -1335,7 +1340,7 @@ fn rail_tabs_and_panels_expose_stable_accessibility_semantics(cx: &mut TestAppCo
         policy: OpenPolicy::Single,
         ..columns()
     };
-    let (host, cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
+    let (host, ref mut cx) = open(options, DockLook::default(), specs(&["a", "b"]), cx);
     cx.simulate_accessibility_activation();
 
     let closed = a11y_tree(cx);
@@ -1512,7 +1517,7 @@ fn rail_tabs_and_panels_expose_stable_accessibility_semantics(cx: &mut TestAppCo
 fn hidden_removed_floated_and_detached_panels_keep_valid_a11y_trees(cx: &mut TestAppContext) {
     // Overflowed rail tabs disappear behind more-panels while open panels stay valid, and
     // returning from overflow restores the same AccessKit node ID.
-    let (host, cx) = open(
+    let (host, ref mut cx) = open(
         columns(),
         DockLook::default(),
         specs(&["a", "b", "c", "d", "e", "f", "g", "h"]),

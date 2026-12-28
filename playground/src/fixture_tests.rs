@@ -6,13 +6,13 @@ use gpui::{
 fn click(cx: &mut gpui::VisualTestContext, name: &'static str) {
     let p = cx.debug_bounds(name).unwrap().center();
     cx.simulate_click(p, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn panel_escapes_clipping_and_dismisses_only_outside(cx: &mut gpui::TestAppContext) {
-    let (v, cx) = cx.add_window_view(Fixtures::new);
-    cx.run_until_parked();
+    let (v, ref mut cx) = cx.add_window_view(Fixtures::new);
+    cx.run_until_parked_with_frame();
     click(cx, "Clipped");
     let anchor = cx.debug_bounds("Clipped").unwrap();
     let panel = cx.debug_bounds("floating").unwrap();
@@ -22,7 +22,7 @@ fn panel_escapes_clipping_and_dismisses_only_outside(cx: &mut gpui::TestAppConte
     click(cx, "floating");
     v.read_with(cx, |s, _| assert_eq!(s.active, Some(0)));
     cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     v.read_with(cx, |s, _| assert_eq!(s.active, None));
     click(cx, "Scrolling");
     let scroll = |position| ScrollEvent {
@@ -35,7 +35,7 @@ fn panel_escapes_clipping_and_dismisses_only_outside(cx: &mut gpui::TestAppConte
     v.read_with(cx, |s, _| assert_eq!(s.active, Some(1)));
     let pos = cx.debug_bounds("Scrolling").unwrap().center();
     cx.simulate_event(scroll(pos));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     v.read_with(cx, |s, _| assert_eq!(s.active, None));
     click(cx, "Right edge");
     click(cx, "drag");
@@ -44,11 +44,11 @@ fn panel_escapes_clipping_and_dismisses_only_outside(cx: &mut gpui::TestAppConte
 
 #[gpui::test]
 fn drag_release_escape_and_lost_button_do_not_click(cx: &mut gpui::TestAppContext) {
-    let (v, cx) = cx.add_window_view(Fixtures::new);
-    cx.run_until_parked();
+    let (v, ref mut cx) = cx.add_window_view(Fixtures::new);
+    cx.run_until_parked_with_frame();
     let p = cx.debug_bounds("drag").unwrap().center();
     cx.update(|w, _| w.activate_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let q = p + point(px(20.), px(0.));
     for (i, reason) in [
         "Release",
@@ -63,7 +63,7 @@ fn drag_release_escape_and_lost_button_do_not_click(cx: &mut gpui::TestAppContex
     {
         cx.simulate_mouse_down(p, MouseButton::Left, Modifiers::none());
         cx.simulate_mouse_move(q, MouseButton::Left, Modifiers::none());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         v.read_with(cx, |s, _| assert!(s.drag.engaged()));
         match *reason {
             "Blur" => cx.deactivate_window(),
@@ -77,7 +77,7 @@ fn drag_release_escape_and_lost_button_do_not_click(cx: &mut gpui::TestAppContex
             _ => {}
         }
         cx.simulate_mouse_up(q, MouseButton::Left, Modifiers::none());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         v.read_with(cx, |s, cx| {
             assert!(!s.drag.active());
             let events = s.log.read(cx).events();
@@ -94,8 +94,8 @@ fn drag_release_escape_and_lost_button_do_not_click(cx: &mut gpui::TestAppContex
 
 #[gpui::test]
 fn touch_cancel_is_terminal(cx: &mut gpui::TestAppContext) {
-    let (v, cx) = cx.add_window_view(Fixtures::new);
-    cx.run_until_parked();
+    let (v, ref mut cx) = cx.add_window_view(Fixtures::new);
+    cx.run_until_parked_with_frame();
     let p = cx.debug_bounds("drag").unwrap().center();
     for (phase, dx) in [
         (TouchPhase::Started, 0.),
@@ -109,7 +109,7 @@ fn touch_cancel_is_terminal(cx: &mut gpui::TestAppContext) {
             ..Default::default()
         });
     }
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     v.read_with(cx, |s, cx| {
         assert!(!s.drag.active());
         assert!(s.log.read(cx).events()[0].1.starts_with("PointerCancel"));
@@ -137,11 +137,11 @@ fn disposal_stops_the_parent_click_but_the_next_press_works(cx: &mut gpui::TestA
                 )
         }
     }
-    let (parent, cx) = cx.add_window_view(|w, cx| Parent {
+    let (parent, ref mut cx) = cx.add_window_view(|w, cx| Parent {
         child: Some(cx.new(|cx| Fixtures::new(w, cx))),
         clicks: 0,
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let p = cx.debug_bounds("drag").unwrap().center();
     let q = p + point(px(30.), px(0.));
     let log = parent.read_with(cx, |s, cx| s.child.as_ref().unwrap().read(cx).log.clone());
@@ -151,7 +151,7 @@ fn disposal_stops_the_parent_click_but_the_next_press_works(cx: &mut gpui::TestA
         s.child.take();
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     log.read_with(cx, |s, _| assert!(s.events()[0].1.starts_with("Dispose")));
     cx.simulate_mouse_up(q, MouseButton::Left, Modifiers::none());
     parent.read_with(cx, |s, _| assert_eq!(s.clicks, 0));
@@ -173,8 +173,8 @@ fn overlay_blocks_touch_drag(cx: &mut gpui::TestAppContext) {
                 .child(div().absolute().inset_0().occlude())
         }
     }
-    let (v, cx) = cx.add_window_view(|w, cx| Covered(cx.new(|cx| Fixtures::new(w, cx))));
-    cx.run_until_parked();
+    let (v, ref mut cx) = cx.add_window_view(|w, cx| Covered(cx.new(|cx| Fixtures::new(w, cx))));
+    cx.run_until_parked_with_frame();
     let position = cx.debug_bounds("drag").unwrap().center();
     cx.simulate_event(TouchEvent {
         id: TouchId(1),

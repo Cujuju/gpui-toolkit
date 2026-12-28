@@ -1,10 +1,10 @@
 use crate::{Error, Result, renderer};
 use gpui::{
-    AnyWindowHandle, App, BgraImage, Entity, HeadlessAppContext, Pixels, Render, Size, Window,
-    WindowHandle, size,
+    AnyWindowHandle, App, AppContext, BgraImage, Entity, Pixels, Render, Size, TestAppContext,
+    Window, WindowHandle, size,
 };
 use image::RgbaImage;
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 /// One image pixel per logical pixel on every machine.
 const SCALE: f32 = 1.;
@@ -16,7 +16,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// An app with one offscreen window, a simulated clock and no network.
 /// Work must use GPUI's executors, which only advance through these methods.
 pub struct Stage {
-    cx: HeadlessAppContext,
+    cx: TestAppContext,
     window: Option<AnyWindowHandle>,
     viewport: Size<Pixels>,
 }
@@ -25,7 +25,10 @@ impl Stage {
     pub fn new(viewport: Size<Pixels>) -> Self {
         let text = renderer::text_system();
         Self {
-            cx: HeadlessAppContext::with_platform(text, Arc::new(()), renderer::renderer),
+            cx: TestAppContext::builder()
+                .with_text_system(text)
+                .with_renderer_factory(renderer::renderer)
+                .build(),
             window: None,
             viewport,
         }
@@ -36,7 +39,7 @@ impl Stage {
         &mut self,
         build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
     ) -> Result<WindowHandle<V>> {
-        let window = self.cx.open_window(self.viewport, build)?;
+        let window = self.cx.open_headless_window(self.viewport, build)?;
         self.window = Some(window.into());
         self.resize(self.viewport.height)?;
         Ok(window)
@@ -93,18 +96,19 @@ impl Stage {
         self.update(|window, _| window.resize(size))?;
         // The test platform reports a new size to the window along with its scale.
         let window = self.window()?;
-        self.cx.simulate_window_scale_factor_change(window, SCALE);
+        self.cx
+            .platform()
+            .window(window)
+            .ok_or("capture window closed")?
+            .simulate_scale_factor_change(SCALE);
         Ok(())
     }
 
     /// Runs queued work and draws until requested frames are on screen.
     pub(crate) fn settle(&mut self) -> Result<()> {
         for _ in 0..SETTLE_FRAMES {
-            self.cx.run_until_parked();
-            self.update(|window, cx| {
-                window.simulate_next_frame(cx);
-                window.refresh();
-            })?;
+            self.update(|window, _| window.refresh())?;
+            self.cx.run_until_parked_with_frame();
         }
         self.cx.run_until_parked();
         Ok(())

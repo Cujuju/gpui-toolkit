@@ -32,13 +32,13 @@ impl Render for Host {
     }
 }
 
-fn open<'a>(ids: &[&str], cx: &'a mut TestAppContext) -> (Entity<Host>, &'a mut VisualTestContext) {
+fn open(ids: &[&str], cx: &mut TestAppContext) -> (Entity<Host>, VisualTestContext) {
     let options = DockOptions {
         orientation: Orientation::Horizontal,
         policy: OpenPolicy::Multi,
         ..DockOptions::default()
     };
-    let (host, cx) = cx.add_window_view(|window, cx| {
+    let (host, mut visual) = cx.add_window_view(|window, cx| {
         let dock = cx.new(|cx| Dock::new(options, DockLook::default(), window, cx));
         for id in ids {
             let spec = PanelSpec::new(*id);
@@ -52,9 +52,10 @@ fn open<'a>(ids: &[&str], cx: &'a mut TestAppContext) -> (Entity<Host>, &'a mut 
             dock,
         }
     });
+    let cx = &mut visual;
     cx.simulate_accessibility_activation();
-    cx.run_until_parked();
-    (host, cx)
+    cx.run_until_parked_with_frame();
+    (host, visual)
 }
 
 /// Every node in the tree as (role, name or value, expanded), in reading order.
@@ -88,7 +89,7 @@ fn has(cx: &mut VisualTestContext, role: &str, text: &str, expanded: Option<bool
 
 #[gpui::test]
 fn the_path_is_a_landmark_that_ends_in_plain_text(cx: &mut TestAppContext) {
-    let (_, cx) = open(&["a", "b", "c", "d", "e"], cx);
+    let (_, ref mut cx) = open(&["a", "b", "c", "d", "e"], cx);
     assert!(has(cx, "Navigation", "Breadcrumb", None));
     assert!(has(cx, "Button", "Panel d", None));
     let labels = |cx: &mut VisualTestContext| -> Vec<String> {
@@ -101,25 +102,25 @@ fn the_path_is_a_landmark_that_ends_in_plain_text(cx: &mut TestAppContext) {
 
     let crumb = cx.debug_bounds("crumb-d").unwrap().center();
     cx.simulate_click(crumb, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(labels(cx), ["Panel d"]);
 }
 
 #[gpui::test]
 fn the_host_names_the_path(cx: &mut TestAppContext) {
-    let (host, cx) = open(&["a"], cx);
+    let (host, ref mut cx) = open(&["a"], cx);
     host.update(cx, |host, cx| {
         let dock = host.dock.clone();
         host.crumbs = cx.new(|cx| DockBreadcrumbs::new(dock, cx).aria_label("Open folders"));
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(has(cx, "Navigation", "Open folders", None));
 }
 
 #[gpui::test]
 fn every_button_has_a_name(cx: &mut TestAppContext) {
-    let (host, cx) = open(&["a", "b"], cx);
+    let (host, ref mut cx) = open(&["a", "b"], cx);
     let unnamed = |cx: &mut VisualTestContext| {
         let nodes = nodes(cx).into_iter();
         nodes.filter(|n| n.0 == "Button" && n.1.is_empty()).count()
@@ -127,13 +128,13 @@ fn every_button_has_a_name(cx: &mut TestAppContext) {
     assert_eq!(unnamed(cx), 0);
     let dock = host.read_with(cx, |host, _| host.dock.clone());
     cx.update(|window, cx| dock.update(cx, |dock, cx| dock.detach("b", window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(unnamed(cx), 0);
 }
 
 #[gpui::test]
 fn no_panel_id_shares_a_node_with_the_ellipsis(cx: &mut TestAppContext) {
-    let (_, cx) = open(&["a", "b", "c", "d", "hidden"], cx);
+    let (_, ref mut cx) = open(&["a", "b", "c", "d", "hidden"], cx);
     assert!(has(cx, "Label", "Panel hidden", None));
     let hidden = "Show 2 hidden: Panel b › Panel c";
     assert!(has(cx, "Button", hidden, Some(false)));

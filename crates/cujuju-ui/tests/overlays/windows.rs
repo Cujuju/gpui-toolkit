@@ -29,18 +29,18 @@ fn ask(dialog: &Entity<AlertDialog>, log: &Log, cx: &mut VisualTestContext) {
         dialog.update(cx, |dialog, cx| dialog.open(options, window, cx));
         window.refresh();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.shows(CONFIRM));
 }
 
 fn leave(cx: &mut VisualTestContext) {
     cx.deactivate_window();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn come_back(cx: &mut VisualTestContext) {
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 /// A window that shows `view` while the returned cell is set.
@@ -48,8 +48,8 @@ fn window_for(
     view: AnyView,
     is_shown: bool,
     cx: &mut TestAppContext,
-) -> (Rc<Cell<bool>>, &mut VisualTestContext) {
-    let (shown, _, cx) = host(
+) -> (Rc<Cell<bool>>, VisualTestContext) {
+    let (shown, _, visual) = host(
         cx,
         |_, _| Rc::new(Cell::new(is_shown)),
         move |shown, _, _| {
@@ -57,7 +57,8 @@ fn window_for(
             div().size_full().children(view).child(drag_click_guard())
         },
     );
-    (shown, cx)
+
+    (shown, visual)
 }
 
 /// A page that creates its dialog on demand.
@@ -68,8 +69,8 @@ struct Lazy {
 }
 
 impl Lazy {
-    fn new(is_guarded: bool, cx: &mut TestAppContext) -> (Self, &mut VisualTestContext) {
-        let (lazy, _, cx) = host(
+    fn new(is_guarded: bool, cx: &mut TestAppContext) -> (Self, VisualTestContext) {
+        let (lazy, _, mut cx) = host(
             cx,
             |_, cx| Lazy {
                 page: cx.focus_handle(),
@@ -111,7 +112,7 @@ fn a_key_held_since_the_window_was_left_does_not_act_in_a_new_dialog(cx: &mut Te
                 let case = format!("{key} {is_guarded} {is_bound} {while_away} {on_confirm}");
                 let mut cx = cx.new_app();
                 track(is_bound.then_some(key), &mut cx);
-                let (lazy, cx) = Lazy::new(is_guarded, &mut cx);
+                let (lazy, ref mut cx) = Lazy::new(is_guarded, &mut cx);
                 let log = Log::default();
                 leave(cx);
                 if while_away {
@@ -146,7 +147,7 @@ fn a_key_held_since_before_the_app_started_does_not_act(cx: &mut TestAppContext)
                 let case = format!("{key} {on_confirm} {is_guarded} {is_held}");
                 let mut cx = cx.new_app();
                 track(None, &mut cx);
-                let (lazy, cx) = Lazy::new(is_guarded, &mut cx);
+                let (lazy, ref mut cx) = Lazy::new(is_guarded, &mut cx);
                 let log = Log::default();
                 lazy.ask(&log, cx);
                 if on_confirm {
@@ -172,7 +173,7 @@ fn the_first_press_in_a_new_dialog_acts_despite_a_page_binding(cx: &mut TestAppC
     for key in ["enter", "space"] {
         let mut cx = cx.new_app();
         track(Some(key), &mut cx);
-        let (lazy, cx) = Lazy::new(true, &mut cx);
+        let (lazy, ref mut cx) = Lazy::new(true, &mut cx);
         let log = Log::default();
         lazy.ask(&log, cx);
         cx.press("tab");
@@ -192,7 +193,7 @@ fn a_dialog_in_a_detached_panel_learns_of_keys_released_on_the_page(cx: &mut Tes
     for key in ["enter", "space"] {
         let mut cx = cx.new_app();
         track(Some(key), &mut cx);
-        let ((dock, dialog), _, cx) = host(
+        let ((dock, dialog), _, ref mut cx) = host(
             &mut cx,
             |window, cx| {
                 let options = DockOptions::default();
@@ -209,7 +210,7 @@ fn a_dialog_in_a_detached_panel_learns_of_keys_released_on_the_page(cx: &mut Tes
         );
         let main = cx.window_handle();
         cx.update(|window, cx| dock.update(cx, |dock, cx| dock.detach("a", window, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let other = cx.update(|_, cx| cx.windows().into_iter().find(|window| *window != main));
         let mut torn = VisualTestContext::from_window(other.expect("the panel's window"), cx);
         come_back(&mut torn);
@@ -235,7 +236,7 @@ fn source() -> impl IntoElement {
 
 fn press_source(cx: &mut VisualTestContext) {
     cx.simulate_mouse_down(at(30., 30.), MouseButton::Left, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn is_dragging(cx: &mut VisualTestContext) -> bool {
@@ -245,7 +246,7 @@ fn is_dragging(cx: &mut VisualTestContext) -> bool {
 /// The button came up while another app had the pointer, so the next move is a plain one.
 #[gpui::test]
 fn a_drag_whose_release_was_missed_does_not_start_beneath_a_dialog(cx: &mut TestAppContext) {
-    let (dialog, _, cx) = host(
+    let (dialog, _, ref mut cx) = host(
         cx,
         |window, cx| cx.new(|cx| AlertDialog::new(window, cx)),
         |dialog, _, _| {
@@ -272,9 +273,9 @@ fn a_dialog_ends_only_drags_of_its_own_window(cx: &mut TestAppContext) {
                 |dialog, _, _| div().size_full().child(source()).child(dialog.clone()),
             )
         };
-        let (dialog, _, behind) = page(&mut cx);
+        let (dialog, _, ref mut behind) = page(&mut cx);
         let mut other = behind.clone();
-        let (own, _, front) = page(&mut other);
+        let (own, _, ref mut front) = page(&mut other);
         press_source(front);
         front.simulate_mouse_move(at(70., 70.), LEFT, Modifiers::default());
         assert!(is_dragging(front));
@@ -292,9 +293,9 @@ fn a_dialog_ends_only_drags_of_its_own_window(cx: &mut TestAppContext) {
 fn a_drag_does_not_outlive_a_dialog_through_a_window_switch(cx: &mut TestAppContext) {
     for is_asked in [true, false] {
         let mut cx = cx.new_app();
-        let (_, _, other) = host(&mut cx, |_, _| (), |_, _, _| div().size_full());
+        let (_, _, ref mut other) = host(&mut cx, |_, _| (), |_, _, _| div().size_full());
         let mut first = other.clone();
-        let ((dialog, log), _, own) = host(
+        let ((dialog, log), _, ref mut own) = host(
             &mut first,
             |window, cx| (cx.new(|cx| AlertDialog::new(window, cx)), Log::default()),
             |(dialog, log), _, _| {
@@ -320,7 +321,7 @@ fn a_drag_does_not_outlive_a_dialog_through_a_window_switch(cx: &mut TestAppCont
         }
         own.simulate_mouse_move(at(250., 250.), LEFT, Modifiers::default());
         own.simulate_mouse_up(at(250., 250.), MouseButton::Left, Modifiers::default());
-        own.run_until_parked();
+        own.run_until_parked_with_frame();
         assert_eq!(taken(&log).len(), usize::from(!is_asked));
     }
 }
@@ -332,7 +333,7 @@ fn a_page_listener_can_tell_that_a_dialog_took_the_key(cx: &mut TestAppContext) 
         for is_bound in [false, true] {
             let mut cx = cx.new_app();
             track(is_bound.then_some(key), &mut cx);
-            let ((dialog, page, log), _, cx) = host(
+            let ((dialog, page, log), _, ref mut cx) = host(
                 &mut cx,
                 |window, cx| {
                     let dialog = cx.new(|cx| AlertDialog::new(window, cx));
@@ -375,7 +376,7 @@ fn touch_across(
 ) {
     let position = first.bounds(target).center();
     let mut other = first.clone();
-    let (shown, second) = window_for(view, false, &mut other);
+    let (shown, ref mut second) = window_for(view, false, &mut other);
     touch(TouchPhase::Started, position, first);
     touch(TouchPhase::Cancelled, position, first);
     touch(TouchPhase::Started, position, second);
@@ -392,7 +393,7 @@ fn a_touch_does_not_follow_a_dialog_into_another_window(cx: &mut TestAppContext)
     let view = cx
         .add_empty_window()
         .update(|window, cx| cx.new(|cx| AlertDialog::new(window, cx)));
-    let (shown, first) = window_for(view.clone().into(), true, cx);
+    let (shown, ref mut first) = window_for(view.clone().into(), true, cx);
     let log = Log::default();
     ask(&view, &log, first);
     touch_across(view.into(), shown, CONFIRM, first);
@@ -404,7 +405,7 @@ fn a_touch_does_not_follow_a_menu_into_another_window(cx: &mut TestAppContext) {
     let menu = cx
         .add_empty_window()
         .update(|window, cx| cx.new(|cx| ContextMenu::new(window, cx)));
-    let (shown, first) = window_for(menu.clone().into(), true, cx);
+    let (shown, ref mut first) = window_for(menu.clone().into(), true, cx);
     let log = Log::default();
     let ran = log.clone();
     let item = MenuItem::new("Delete", move |_, _| note(&ran, "deleted"));
@@ -414,7 +415,7 @@ fn a_touch_does_not_follow_a_menu_into_another_window(cx: &mut TestAppContext) {
             menu.open(at(100., 100.), options, window, cx)
         })
     });
-    first.run_until_parked();
+    first.run_until_parked_with_frame();
     touch_across(menu.into(), shown, "menu-Delete", first);
     assert!(taken(&log).is_empty());
 }
@@ -424,10 +425,10 @@ fn a_dialog_that_enters_a_window_ends_its_slider_drag(cx: &mut TestAppContext) {
     let dialog = cx
         .add_empty_window()
         .update(|window, cx| cx.new(|cx| AlertDialog::new(window, cx)));
-    let (in_first, first) = window_for(dialog.clone().into(), true, cx);
+    let (in_first, ref mut first) = window_for(dialog.clone().into(), true, cx);
     ask(&dialog, &Log::default(), first);
     let mut other = first.clone();
-    let ((shown, value), _, cx) = host(
+    let ((shown, value), _, ref mut cx) = host(
         &mut other,
         |_, _| (Rc::new(Cell::new(false)), Rc::new(Cell::new(0.))),
         move |(shown, value), _, _| {
@@ -445,7 +446,7 @@ fn a_dialog_that_enters_a_window_ends_its_slider_drag(cx: &mut TestAppContext) {
     );
     cx.simulate_mouse_down(at(156., 28.), MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(at(206., 28.), LEFT, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let before = value.get();
     assert!(before > 0.);
     in_first.set(false);
@@ -453,6 +454,6 @@ fn a_dialog_that_enters_a_window_ends_its_slider_drag(cx: &mut TestAppContext) {
     cx.redraw();
     assert!(cx.shows(CONFIRM));
     cx.simulate_mouse_move(at(256., 28.), LEFT, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(value.get(), before);
 }

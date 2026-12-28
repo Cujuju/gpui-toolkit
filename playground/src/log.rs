@@ -145,7 +145,7 @@ impl EventLog {
 
 #[gpui::test]
 fn newest_first_capped_log_clears_and_restarts(cx: &mut gpui::TestAppContext) {
-    let (log, cx) = cx.add_window_view(|_, _| EventLog::default());
+    let (log, ref mut cx) = cx.add_window_view(|_, _| EventLog::default());
     log.update(cx, |s, cx| {
         for i in 0..MAX_EVENTS {
             s.record("test", i, cx);
@@ -157,7 +157,7 @@ fn newest_first_capped_log_clears_and_restarts(cx: &mut gpui::TestAppContext) {
         assert_eq!(s.entries[0].detail.chars().count(), MAX_DETAIL + 1);
         assert!(s.entries[0].detail.ends_with('…'));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let p = cx.debug_bounds("clear").unwrap().center();
     cx.simulate_click(p, gpui::Modifiers::none());
     log.update(cx, |s, cx| {

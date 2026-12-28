@@ -12,8 +12,8 @@ const CANCEL: &str = "alert-dialog-cancel";
 const CONFIRM: &str = "alert-dialog-confirm";
 
 /// A focused trigger and a closed dialog.
-fn page(cx: &mut TestAppContext) -> (Dialog, FocusHandle, &mut VisualTestContext) {
-    let ((dialog, trigger), _, cx) = host(
+fn page(cx: &mut TestAppContext) -> (Dialog, FocusHandle, VisualTestContext) {
+    let ((dialog, trigger), _, mut visual) = host(
         cx,
         |window, cx| {
             (
@@ -27,13 +27,14 @@ fn page(cx: &mut TestAppContext) -> (Dialog, FocusHandle, &mut VisualTestContext
                 .child(dialog.clone())
         },
     );
+    let cx = &mut visual;
     cx.move_focus(&trigger);
-    (dialog, trigger, cx)
+    (dialog, trigger, visual)
 }
 
 fn open(dialog: &Dialog, options: AlertDialogOptions, cx: &mut VisualTestContext) {
     cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(options, window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn is_open(dialog: &Dialog, cx: &mut VisualTestContext) -> bool {
@@ -69,7 +70,7 @@ fn after(milliseconds: u64, outcome: Outcome) -> impl Fn(&mut Window, &mut App) 
 fn enter_on_a_new_dialog_cancels_and_focus_returns(cx: &mut TestAppContext) {
     let log = Log::default();
     let (confirmed, closed) = (log.clone(), log.clone());
-    let (dialog, trigger, cx) = page(cx);
+    let (dialog, trigger, ref mut cx) = page(cx);
     let options = delete()
         .on_confirm(move |_, _| {
             note(&confirmed, "confirmed");
@@ -93,7 +94,7 @@ fn enter_on_a_new_dialog_cancels_and_focus_returns(cx: &mut TestAppContext) {
 fn tab_stays_between_the_two_buttons(cx: &mut TestAppContext) {
     let log = Log::default();
     let confirmed = log.clone();
-    let (dialog, trigger, cx) = page(cx);
+    let (dialog, trigger, ref mut cx) = page(cx);
     let options = delete().on_confirm(move |_, _| {
         note(&confirmed, "confirmed");
         Confirm::Done
@@ -109,7 +110,7 @@ fn tab_stays_between_the_two_buttons(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn focus_cannot_be_taken_from_an_open_dialog(cx: &mut TestAppContext) {
-    let (dialog, trigger, cx) = page(cx);
+    let (dialog, trigger, ref mut cx) = page(cx);
     open(&dialog, delete(), cx);
     cx.move_focus(&trigger);
     assert!(!cx.has_focus(&trigger));
@@ -120,7 +121,7 @@ fn focus_cannot_be_taken_from_an_open_dialog(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_backdrop_blocks_the_page_and_does_not_close(cx: &mut TestAppContext) {
     let log = Log::default();
-    let ((dialog, clicks), _, cx) = host(
+    let ((dialog, clicks), _, ref mut cx) = host(
         cx,
         |window, cx| (cx.new(|cx| AlertDialog::new(window, cx)), log.clone()),
         |(dialog, clicks), _, _| {
@@ -145,7 +146,7 @@ fn the_backdrop_blocks_the_page_and_does_not_close(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn pending_blocks_every_way_out_until_it_settles(cx: &mut TestAppContext) {
-    let (dialog, trigger, cx) = page(cx);
+    let (dialog, trigger, ref mut cx) = page(cx);
     open(&dialog, delete().on_confirm(after(500, Ok(()))), cx);
     cx.click_on(CONFIRM);
     assert!(is_pending(&dialog, cx));
@@ -163,7 +164,7 @@ fn pending_blocks_every_way_out_until_it_settles(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_failed_confirmation_can_be_retried(cx: &mut TestAppContext) {
-    let (dialog, _, cx) = page(cx);
+    let (dialog, _, ref mut cx) = page(cx);
     let attempts = Rc::new(RefCell::new(0));
     let count = attempts.clone();
     let (fails, succeeds) = (after(100, Err("Server is away".into())), after(100, Ok(())));
@@ -192,7 +193,7 @@ fn a_failed_confirmation_can_be_retried(cx: &mut TestAppContext) {
 fn a_result_after_closing_leaves_the_next_dialog_alone(cx: &mut TestAppContext) {
     let log = Log::default();
     let errors = log.clone();
-    let (dialog, _, cx) = page(cx);
+    let (dialog, _, ref mut cx) = page(cx);
     let options = delete()
         .on_confirm(after(500, Err("late".into())))
         .on_confirm_error(move |error, _, _| note(&errors, error.to_string()));
@@ -208,7 +209,7 @@ fn a_result_after_closing_leaves_the_next_dialog_alone(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn confirming_may_close_and_reopen_the_dialog(cx: &mut TestAppContext) {
-    let (dialog, _, cx) = page(cx);
+    let (dialog, _, ref mut cx) = page(cx);
     let own = dialog.clone();
     let settle = after(100, Ok(()));
     let options = delete().on_confirm(move |window, cx| {
@@ -227,7 +228,7 @@ fn confirming_may_close_and_reopen_the_dialog(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn removing_an_open_dialog_returns_focus(cx: &mut TestAppContext) {
-    let ((slot, trigger), view, cx) = host(
+    let ((slot, trigger), view, ref mut cx) = host(
         cx,
         |window, cx| {
             let dialog = cx.new(|cx| AlertDialog::new(window, cx));
@@ -245,14 +246,14 @@ fn removing_an_open_dialog_returns_focus(cx: &mut TestAppContext) {
     drop(dialog);
     slot.borrow_mut().take();
     view.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!cx.shows("alert-dialog"));
     assert!(cx.has_focus(&trigger));
 }
 
 #[gpui::test]
 fn opens_above_a_popover_it_was_started_from(cx: &mut TestAppContext) {
-    let ((state, dialog), _, cx) = host(
+    let ((state, dialog), _, ref mut cx) = host(
         cx,
         |window, cx| {
             (
@@ -280,7 +281,7 @@ fn opens_above_a_popover_it_was_started_from(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn long_text_wraps_and_stays_inside_a_small_window(cx: &mut TestAppContext) {
-    let (dialog, _, cx) = page(cx);
+    let (dialog, _, ref mut cx) = page(cx);
     cx.simulate_resize(size(px(320.), px(200.)));
     let text = "A long explanation of what will be lost. ".repeat(20);
     open(&dialog, delete().description(text), cx);
@@ -289,7 +290,7 @@ fn long_text_wraps_and_stays_inside_a_small_window(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn is_named_and_described_for_screen_readers(cx: &mut TestAppContext) {
-    let (dialog, _, cx) = page(cx);
+    let (dialog, _, ref mut cx) = page(cx);
     open(&dialog, delete().on_confirm(after(500, Ok(()))), cx);
     let tree = cx.accessible();
     for text in [
@@ -310,7 +311,7 @@ fn is_named_and_described_for_screen_readers(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_open_dialog_keeps_escape_and_all_pointer_input_from_the_page(cx: &mut TestAppContext) {
     let log = Log::default();
-    let ((dialog, page, _), _, cx) = host(
+    let ((dialog, page, _), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let dialog = cx.new(|cx| AlertDialog::new(window, cx));
@@ -360,7 +361,7 @@ gpui::actions!(dialog_tests, [PageShortcut]);
 #[allow(clippy::type_complexity)]
 fn listening_page(
     cx: &mut TestAppContext,
-) -> ((Dialog, Dialog, FocusHandle, Log), &mut VisualTestContext) {
+) -> ((Dialog, Dialog, FocusHandle, Log), VisualTestContext) {
     cx.update(|cx| {
         cujuju_ui::hooks::track_activation_keys(cx);
         cx.bind_keys(
@@ -368,7 +369,7 @@ fn listening_page(
                 .map(|key| gpui::KeyBinding::new(key, PageShortcut, None)),
         )
     });
-    let (state, _, cx) = host(
+    let (state, _, mut visual) = host(
         cx,
         |window, cx| {
             let dialog =
@@ -390,14 +391,15 @@ fn listening_page(
                 .child(second.clone())
         },
     );
+    let cx = &mut visual;
     let page = state.2.clone();
     cx.move_focus(&page);
-    (state, cx)
+    (state, visual)
 }
 
 #[gpui::test]
 fn shortcuts_and_keys_of_the_page_stop_while_a_dialog_is_open(cx: &mut TestAppContext) {
-    let ((dialog, _, page, log), cx) = listening_page(cx);
+    let ((dialog, _, page, log), ref mut cx) = listening_page(cx);
     cx.press("ctrl-k");
     assert_eq!(taken(&log), ["action", "up k"]);
 
@@ -414,7 +416,11 @@ fn shortcuts_and_keys_of_the_page_stop_while_a_dialog_is_open(cx: &mut TestAppCo
     assert_eq!(taken(&log), ["confirmed"]);
     cx.press("space");
     assert_eq!(taken(&log), ["confirmed"]);
-    cx.simulate_keystrokes("escape");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("escape").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
     assert!(!is_open(&dialog, cx) && cx.has_focus(&page));
     assert!(taken(&log).is_empty());
 }
@@ -422,7 +428,7 @@ fn shortcuts_and_keys_of_the_page_stop_while_a_dialog_is_open(cx: &mut TestAppCo
 #[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn a_dialog_leaves_window_shortcuts_to_the_system(cx: &mut TestAppContext) {
-    let ((dialog, _, _, log), cx) = listening_page(cx);
+    let ((dialog, _, _, log), ref mut cx) = listening_page(cx);
     open(&dialog, delete(), cx);
     // Windows closes the window only when the app lets the key pass.
     for (key, passes) in [("alt-f4", true), ("alt-space", true), ("alt-a", false)] {
@@ -434,7 +440,7 @@ fn a_dialog_leaves_window_shortcuts_to_the_system(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_second_dialog_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
-    let ((first, second, page, log), cx) = listening_page(cx);
+    let ((first, second, page, log), ref mut cx) = listening_page(cx);
     let confirmed = log.clone();
     open(
         &first,
@@ -465,7 +471,7 @@ fn a_second_dialog_takes_focus_and_gives_it_back(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_slider_drag_ends_when_a_dialog_opens(cx: &mut TestAppContext) {
-    let ((dialog, value), _, cx) = host(
+    let ((dialog, value), _, ref mut cx) = host(
         cx,
         |window, cx| {
             let dialog = cx.new(|cx| AlertDialog::new(window, cx));
@@ -492,7 +498,7 @@ fn a_slider_drag_ends_when_a_dialog_opens(cx: &mut TestAppContext) {
     let left = gpui::MouseButton::Left;
     let drag = |cx: &mut VisualTestContext, x: f32| {
         cx.simulate_mouse_move(at(x, 28.), Some(left), Modifiers::default());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     cx.simulate_mouse_down(at(156., 28.), left, Modifiers::default());
     drag(cx, 206.);
@@ -511,7 +517,7 @@ fn a_slider_drag_ends_when_a_dialog_opens(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_closed_dialog_forgets_its_callbacks(cx: &mut TestAppContext) {
-    let (dialog, _, cx) = page(cx);
+    let (dialog, _, ref mut cx) = page(cx);
     let held = Rc::new(());
     let options = [held.clone(), held.clone()];
     open(&dialog, delete().on_close(move |_, _| _ = &options), cx);
@@ -522,7 +528,7 @@ fn a_closed_dialog_forgets_its_callbacks(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_buttons_stay_in_view_below_a_long_description(cx: &mut TestAppContext) {
-    let (dialog, _, cx) = page(cx);
+    let (dialog, _, ref mut cx) = page(cx);
     cx.simulate_resize(size(px(320.), px(200.)));
     let log = Log::default();
     let confirmed = log.clone();
@@ -544,7 +550,7 @@ fn the_buttons_stay_in_view_below_a_long_description(cx: &mut TestAppContext) {
 #[gpui::test]
 fn styled_dialog_respects_the_host_width_limit_and_button_sizes(cx: &mut TestAppContext) {
     use cujuju_ui::alert_dialog::AlertDialogStyle;
-    let (dialog, _, cx) = page(cx);
+    let (dialog, _, ref mut cx) = page(cx);
     open(
         &dialog,
         delete().with_style(AlertDialogStyle {
@@ -560,7 +566,7 @@ fn styled_dialog_respects_the_host_width_limit_and_button_sizes(cx: &mut TestApp
 
 #[gpui::test]
 fn backdrop_dismissal_is_optional_and_respects_pending(cx: &mut TestAppContext) {
-    let (dialog, trigger, cx) = page(cx);
+    let (dialog, trigger, ref mut cx) = page(cx);
     let options = delete().dismiss_on_backdrop(true);
     open(&dialog, options.clone(), cx);
     cx.click_on("alert-dialog-title");

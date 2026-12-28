@@ -213,8 +213,8 @@ impl Render for Demo {
 #[gpui::test]
 fn measured_history_survives_scroll_append_and_media(cx: &mut gpui::TestAppContext) {
     use gpui::{Focusable, ScrollDelta, ScrollEvent, point};
-    let (demo, cx) = cx.add_window_view(|_, cx| Demo::new(cx));
-    cx.run_until_parked();
+    let (demo, ref mut cx) = cx.add_window_view(|_, cx| Demo::new(cx));
+    cx.run_until_parked_with_frame();
     let view = demo.read_with(cx, |s, _| s.view.clone());
     let position = cx.update(|w, app| {
         w.focus(&view.focus_handle(app), app);
@@ -225,7 +225,7 @@ fn measured_history_survives_scroll_append_and_media(cx: &mut gpui::TestAppConte
     let click = |cx: &mut gpui::VisualTestContext, id| {
         let position = cx.debug_bounds(id).unwrap().center();
         cx.simulate_click(position, gpui::Modifiers::none());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     click(cx, "history");
     cx.simulate_event(ScrollEvent {
@@ -233,8 +233,8 @@ fn measured_history_survives_scroll_append_and_media(cx: &mut gpui::TestAppConte
         delta: ScrollDelta::Pixels(point(px(50.), px(0.))),
         ..Default::default()
     });
-    cx.executor().advance_clock(LOAD);
-    cx.run_until_parked();
+    cx.advance_clock(LOAD);
+    cx.run_until_parked_with_frame();
     view.read_with(cx, |v, _| {
         let log = &v.log;
         let center = log.bottom_of("1000").unwrap() + log.rows().size("1000").unwrap() / 2.;
@@ -268,16 +268,16 @@ fn measured_history_survives_scroll_append_and_media(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn resize_then_page_in_both_directions(cx: &mut gpui::TestAppContext) {
     use gpui::{Focusable, size};
-    let (demo, cx) = cx.add_window_view(|_, cx| Demo::new(cx));
+    let (demo, ref mut cx) = cx.add_window_view(|_, cx| Demo::new(cx));
     cx.simulate_resize(size(px(700.), px(540.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let view = demo.update(cx, |s, cx| {
         s.jump(true, cx);
         s.view.clone()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.simulate_resize(size(px(485.), px(600.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     view.read_with(cx, |v, _| {
         let row = v.log.rows().size("1000").unwrap();
         assert_eq!(
@@ -288,8 +288,8 @@ fn resize_then_page_in_both_directions(cx: &mut gpui::TestAppContext) {
     cx.update(|w, app| w.focus(&view.focus_handle(app), app));
     for (key, delay) in [("home", OLDER), ("end", NEWER)] {
         cx.simulate_keystrokes(key);
-        cx.executor().advance_clock(delay);
-        cx.run_until_parked();
+        cx.advance_clock(delay);
+        cx.run_until_parked_with_frame();
     }
     demo.read_with(cx, |s, _| {
         assert_eq!(

@@ -55,8 +55,8 @@ impl Render for Surface {
 
 #[gpui::test]
 fn controls_reach_the_accessibility_tree(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(Surface::new);
-    cx.run_until_parked();
+    let (view, ref mut cx) = cx.add_window_view(Surface::new);
+    cx.run_until_parked_with_frame();
     cx.update(|w, _| assert!(!w.is_a11y_active()));
     cx.simulate_accessibility_activation();
     cx.update(|w, cx| {
@@ -64,7 +64,7 @@ fn controls_reach_the_accessibility_tree(cx: &mut TestAppContext) {
             s.field.update(cx, |f, cx| f.set_text("query", w, cx))
         });
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let tree = cx.update(|w, _| {
         assert!(w.is_a11y_active());
         w.debug_a11y_tree_json().unwrap()
@@ -76,14 +76,14 @@ fn controls_reach_the_accessibility_tree(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn display_scale_keeps_logical_layout(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(Surface::new);
+    let (view, ref mut cx) = cx.add_window_view(Surface::new);
     for scale in SCALES {
         view.update(cx, |s, cx| {
             s.measured = None;
             cx.notify();
         });
         cx.simulate_scale_factor_change(scale);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.update(|w, _| assert_eq!(w.scale_factor(), scale));
         view.read_with(cx, |s, _| {
             let m = s.measured.unwrap();
@@ -134,14 +134,14 @@ fn set_focus(handle: Option<&FocusHandle>, cx: &mut VisualTestContext) {
         Some(handle) => w.focus(handle, cx),
         None => w.blur(cx),
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 /// Which mounted listeners see Space go down and up for each focus position.
 #[gpui::test]
 fn space_release_follows_the_focus_path(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(KeyPaths::new);
-    cx.run_until_parked();
+    let (view, ref mut cx) = cx.add_window_view(KeyPaths::new);
+    cx.run_until_parked_with_frame();
     let space = Keystroke::parse("space").unwrap();
     let [root, panel, sibling] =
         view.read_with(cx, |s, _| [&s.root, &s.panel, &s.sibling].map(Clone::clone));
@@ -183,7 +183,7 @@ fn windows_keep_separate_escape_owners_and_input(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     let first = cx.add_window(Surface::new);
     let second = cx.add_window(Surface::new);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let state =
         |s: &Surface, cx: &gpui::App| (s.owner.is_open(), s.field.read(cx).text().to_owned());
     let mut front = VisualTestContext::from_window(second.into(), cx);
@@ -199,7 +199,7 @@ fn windows_keep_separate_escape_owners_and_input(cx: &mut TestAppContext) {
         })
         .unwrap();
     second.update(cx, |_, w, _| w.remove_window()).unwrap();
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     VisualTestContext::from_window(first.into(), cx).simulate_keystrokes("escape");
     first
         .read_with(cx, |s, _| assert!(!s.owner.is_open()))

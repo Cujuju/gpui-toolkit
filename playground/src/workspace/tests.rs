@@ -1,29 +1,27 @@
 use super::*;
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
-fn open<'a>(
-    section: &'static str,
-    cx: &'a mut TestAppContext,
-) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+fn open(section: &'static str, cx: &mut TestAppContext) -> (Entity<Workspace>, VisualTestContext) {
     cx.update(cujuju_ui::input::bind_input_keys);
-    let (page, cx) = cx.add_window_view(Workspace::new);
+    let (page, mut visual) = cx.add_window_view(Workspace::new);
+    let cx = &mut visual;
     cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(1000.)));
     click(section, cx);
-    (page, cx)
+    (page, visual)
 }
 
 fn click(selector: &'static str, cx: &mut VisualTestContext) {
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("no {selector}"));
     cx.simulate_click(bounds.center(), Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn tiles_fold_close_and_reset(cx: &mut TestAppContext) {
-    let (page, cx) = open("section-tiles", cx);
+    let (page, ref mut cx) = open("section-tiles", cx);
     let ids = |cx: &mut VisualTestContext| {
         page.read_with(cx, |page, cx| {
             let layout = page.tiles.read(cx).layout(cx);
@@ -43,7 +41,7 @@ fn tiles_fold_close_and_reset(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn panel_state_survives_floating_and_pinning(cx: &mut TestAppContext) {
-    let (_, cx) = open("section-dock", cx);
+    let (_, ref mut cx) = open("section-dock", cx);
     click("activator-search", cx);
     click("count-Search results", cx);
     click("pin-search", cx);
@@ -55,7 +53,7 @@ fn panel_state_survives_floating_and_pinning(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn path_columns_open_and_close_with_the_choice(cx: &mut TestAppContext) {
-    let (_, cx) = open("section-files", cx);
+    let (_, ref mut cx) = open("section-files", cx);
     for pick in ["pick-components", "pick-shell.rs", "pick-Shell"] {
         click(pick, cx);
     }
@@ -70,7 +68,7 @@ fn path_columns_open_and_close_with_the_choice(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn open_panels_are_named_for_assistive_technology(cx: &mut TestAppContext) {
-    let (_, cx) = open("section-dock", cx);
+    let (_, ref mut cx) = open("section-dock", cx);
     click("activator-search", cx);
     let nodes = crate::check_accessible("dock", cx);
     let note = |aria: &serde_json::Value| aria["role"] == "TextInput" && aria["label"] == "Note";

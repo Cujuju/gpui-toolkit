@@ -41,6 +41,32 @@ selection and applies each proposed state.
 The playground uses GPUI runtime shaders so a separate Metal compiler is
 unnecessary for the macOS build. Linux builds enable Wayland and X11.
 
+## Shared 3D views
+
+Run `cargo run --locked -p playground --features three` and open **3D scene**.
+Click to switch camera angles. Right-click the chart to toggle its GPUI labels.
+
+Add [cujuju-three](crates/cujuju-three) only to apps that need 3D. Use its
+`three_rs` re-export for scene and camera types. The default Windows playground
+and UI crate have no three-rs or wgpu dependency. Linux GPUI uses its own wgpu.
+
+1. Copy the [workspace GPUI patches](Cargo.toml) into the host workspace root.
+   Cargo ignores patches in dependencies. Keep every GPUI crate on Cujuju/gpui
+   `6217a81d130f4790b16876a5b3c32eed311f82b4` when upgrading the toolkit.
+2. Keep a `ThreeView::default()` per viewport alongside the scene and camera.
+   Update the camera aspect in the GPUI canvas prepaint callback. Call
+   `view.prepare(bounds, dirty, &mut scene, &mut camera, window, cx)`.
+   Mark the view dirty and notify GPUI after changing scene or camera state.
+   Clear dirty only after receiving `Ok(Some(frame))`.
+3. Pass the frame to the paint callback. Call `frame.paint(window)` before
+   drawing labels projected with the same camera. See the [chart](playground/src/three.rs).
+
+Empty bounds skip the draw. Unchanged views reuse their last image. Only Windows
+supports shared textures today. Other platforms return an unsupported error.
+Each adapter has one DX12 device while views are mounted. Views keep independent
+renderers, depth buffers and shared textures. GPUI and three-rs order reads and
+writes with a shared fence. No CPU pixel copy or second presentation pass is needed.
+
 ## Shared APIs
 
 Register [input key bindings](crates/cujuju-ui/src/input/mod.rs) once at startup.
@@ -212,6 +238,7 @@ a `PatternHost` with an optional preview and meaning guidance. See the
 
 - [cujuju-capture](crates/cujuju-capture/src/lib.rs) takes seeded screenshots offscreen.
 - [cujuju-core](crates/cujuju-core/src/lib.rs) holds editing, settings and filter models.
+- [cujuju-three](crates/cujuju-three/src/lib.rs) draws three-rs scenes into GPUI shared textures.
 - [cujuju-ui](crates/cujuju-ui/src/lib.rs) provides GPUI controls, theme tokens and hooks.
 - [cujuju-updates](crates/cujuju-updates/src/lib.rs) updates installed apps and publishes their releases.
 - [cujuju-workspace](crates/cujuju-workspace/src/lib.rs) holds the tiling, dock and tab folding models.

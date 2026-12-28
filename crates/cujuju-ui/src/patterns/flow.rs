@@ -236,7 +236,10 @@ impl PatternWorkshop {
                         cx,
                         |s, _, cx| {
                             if let Some(re) = &s.results.re {
-                                cx.write_to_clipboard(ClipboardItem::new_string(re.to_string()));
+                                cx.write_clipboard(
+                                    gpui::ClipboardKind::Standard,
+                                    ClipboardItem::new_string(re.to_string()),
+                                );
                                 s.notice = "Regex copied.".into()
                             }
                         },

@@ -24,7 +24,7 @@ fn the_header_appears_only_when_it_has_something_to_show(cx: &mut TestAppContext
     ];
     for (name, menu, expected) in cases {
         let mut cx = cx.new_app();
-        let (_, _, cx) = host(&mut cx, |_, _| (), move |_, _, _| menu());
+        let (_, _, ref mut cx) = host(&mut cx, |_, _| (), move |_, _, _| menu());
         assert_eq!(cx.shows(HEADER), expected, "{name}");
     }
 }
@@ -32,7 +32,7 @@ fn the_header_appears_only_when_it_has_something_to_show(cx: &mut TestAppContext
 #[gpui::test]
 fn a_long_title_leaves_room_for_the_controls(cx: &mut TestAppContext) {
     let log = Log::default();
-    let (closed, _, cx) = host(
+    let (closed, _, ref mut cx) = host(
         cx,
         |_, _| log.clone(),
         |closed, _, _| {
@@ -58,7 +58,7 @@ fn a_long_title_leaves_room_for_the_controls(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn ink_stays_readable_on_light_and_dark_tints(cx: &mut TestAppContext) {
-    let (_, _, cx) = host(cx, |_, _| (), |_, _, _| div());
+    let (_, _, ref mut cx) = host(cx, |_, _| (), |_, _, _| div());
     cx.update(|window, cx| {
         let ink = |darken: f32, cx: &mut App| {
             let knobs = MenuTintKnobs {
@@ -94,7 +94,7 @@ fn ink_stays_readable_on_light_and_dark_tints(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn blur_is_requested_only_where_gpui_can_ask_for_it(cx: &mut TestAppContext) {
-    let (_, _, cx) = host(cx, |_, _| (), |_, _, _| div());
+    let (_, _, ref mut cx) = host(cx, |_, _| (), |_, _, _| div());
     cx.update(|window, _| {
         assert_eq!(set_window_blur(false, window), GlassBackdrop::Opaque);
         #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -107,7 +107,7 @@ fn blur_is_requested_only_where_gpui_can_ask_for_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn presets_and_sliders_change_the_shared_tint(cx: &mut TestAppContext) {
     let changes = Rc::new(RefCell::new(Vec::<MenuTintKnobs>::new()));
-    let (changes, _, cx) = host(
+    let (changes, _, ref mut cx) = host(
         cx,
         |_, _| changes.clone(),
         |changes, _, _| {
@@ -129,7 +129,7 @@ fn presets_and_sliders_change_the_shared_tint(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_slider_follows_presses_drags_and_keys(cx: &mut TestAppContext) {
-    let ((value, focus), view, cx) = host(
+    let ((value, focus), view, ref mut cx) = host(
         cx,
         |_, cx| (Rc::new(RefCell::new(0.5_f32)), cx.focus_handle()),
         |(value, focus), window, _| {
@@ -178,7 +178,7 @@ fn a_slider_follows_presses_drags_and_keys(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_unclipped_menu_still_scrolls_its_body(cx: &mut TestAppContext) {
-    let (_, _, cx) = host(
+    let (_, _, ref mut cx) = host(
         cx,
         |_, _| (),
         |_, _, _| {
@@ -205,7 +205,7 @@ fn an_unclipped_menu_still_scrolls_its_body(cx: &mut TestAppContext) {
 fn slider_uses_thumb_travel_and_stops_a_drag_when_disabled(cx: &mut TestAppContext) {
     use cujuju_ui::slider::SliderStyle;
     use std::cell::Cell;
-    let ((disabled, value), _, cx) = host(
+    let ((disabled, value), _, ref mut cx) = host(
         cx,
         |_, _| (Rc::new(Cell::new(false)), Rc::new(Cell::new(0.))),
         |(disabled, value), _, _| {
@@ -248,7 +248,7 @@ fn slider_uses_thumb_travel_and_stops_a_drag_when_disabled(cx: &mut TestAppConte
 fn mixed_slider_previews_commit_once_or_cancel(cx: &mut TestAppContext) {
     use cujuju_ui::slider::{SliderDrag::*, SliderStyle};
     use std::cell::Cell;
-    let ((events, disabled), _, cx) = host(
+    let ((events, disabled), _, ref mut cx) = host(
         cx,
         |_, _| (Rc::new(RefCell::new(Vec::new())), Rc::new(Cell::new(false))),
         |(events, disabled), _, _| {
@@ -303,7 +303,7 @@ fn mixed_slider_previews_commit_once_or_cancel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn default_slider_snaps_pointer_and_end_to_the_same_step(cx: &mut TestAppContext) {
-    let (events, _, cx) = host(
+    let (events, _, ref mut cx) = host(
         cx,
         |_, _| Rc::new(RefCell::new(Vec::new())),
         |events, _, _| {
@@ -326,7 +326,7 @@ fn default_slider_snaps_pointer_and_end_to_the_same_step(cx: &mut TestAppContext
 fn slider_preview_owns_keys_across_focus_moves_and_rejects_locked_presses(cx: &mut TestAppContext) {
     use cujuju_ui::slider::SliderDrag::*;
     use std::cell::Cell;
-    let ((events, locked, other, keys), _, cx) = host(
+    let ((events, locked, other, keys), _, ref mut cx) = host(
         cx,
         |_, cx| {
             (

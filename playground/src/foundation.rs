@@ -231,8 +231,8 @@ impl Render for Foundation {
 #[gpui::test]
 fn shortcut_selects_and_debounce_tracks_the_last_edit(cx: &mut gpui::TestAppContext) {
     cx.update(crate::bind_keys);
-    let (v, cx) = cx.add_window_view(Foundation::new);
-    cx.run_until_parked();
+    let (v, ref mut cx) = cx.add_window_view(Foundation::new);
+    cx.run_until_parked_with_frame();
     cx.simulate_keystrokes("ctrl-k");
     cx.simulate_input("abc");
     cx.simulate_keystrokes("ctrl-k");
@@ -241,8 +241,8 @@ fn shortcut_selects_and_debounce_tracks_the_last_edit(cx: &mut gpui::TestAppCont
         assert_eq!(s.raw, "xyz");
         assert_eq!(s.delayed.read(cx).value, "");
     });
-    cx.executor().advance_clock(DEBOUNCE);
-    cx.run_until_parked();
+    cx.advance_clock(DEBOUNCE);
+    cx.run_until_parked_with_frame();
     v.read_with(cx, |s, cx| {
         assert_eq!(s.delayed.read(cx).value, "xyz");
         assert_eq!(s.log.read(cx).events(), [("debounced", "xyz")]);

@@ -29,8 +29,8 @@ struct Page {
 }
 
 /// A row behind the middle of the dialog, which a press on the row opens. A quote is above it.
-fn page(cx: &mut TestAppContext) -> (Page, &mut VisualTestContext) {
-    let (page, _, cx) = host(
+fn page(cx: &mut TestAppContext) -> (Page, VisualTestContext) {
+    let (page, _, visual) = host(
         cx,
         |window, cx| Page {
             dialog: cx.new(|cx| AlertDialog::new(window, cx)),
@@ -54,7 +54,8 @@ fn page(cx: &mut TestAppContext) -> (Page, &mut VisualTestContext) {
                 .child(page.dialog.clone())
         },
     );
-    (page, cx)
+
+    (page, visual)
 }
 
 fn delete() -> AlertDialogOptions {
@@ -64,7 +65,7 @@ fn delete() -> AlertDialogOptions {
 fn open_dialog(page: &Page, cx: &mut VisualTestContext) {
     let dialog = &page.dialog;
     cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(delete(), window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn open_menu(page: &Page, cx: &mut VisualTestContext) {
@@ -78,12 +79,12 @@ fn open_menu(page: &Page, cx: &mut VisualTestContext) {
             menu.open(at(100., 100.), options, window, cx)
         });
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn a_pending_hint_stays_beneath_the_dialog_its_press_opens(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     cx.move_to(400., 300.);
     cx.wait(100);
     cx.click_at(400., 300.);
@@ -103,7 +104,7 @@ fn a_pending_hint_stays_beneath_the_dialog_its_press_opens(cx: &mut TestAppConte
 
 #[gpui::test]
 fn a_visible_hint_leaves_when_a_dialog_opens(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     cx.move_to(400., 300.);
     cx.wait(HINT_DELAY);
     assert!(cx.shows(HINT));
@@ -116,7 +117,7 @@ fn a_visible_hint_leaves_when_a_dialog_opens(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dialog_covers_the_reason_of_a_disabled_menu_item(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     open_menu(&page, cx);
     cx.hover("menu-Blocked");
     open_dialog(&page, cx);
@@ -134,7 +135,7 @@ fn a_dialog_covers_the_reason_of_a_disabled_menu_item(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn hints_above_a_dialog_still_show(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     open_dialog(&page, cx);
     open_menu(&page, cx);
     cx.hover("menu-Blocked");
@@ -144,9 +145,9 @@ fn hints_above_a_dialog_still_show(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dialog_leaves_hints_in_other_windows_alone(cx: &mut TestAppContext) {
-    let (first, cx) = page(cx);
+    let (first, ref mut cx) = page(cx);
     open_dialog(&first, cx);
-    let (_, cx) = page(cx);
+    let (_, ref mut cx) = page(cx);
     cx.move_to(400., 300.);
     cx.wait(HINT_DELAY);
     assert!(cx.shows(HINT));
@@ -154,7 +155,7 @@ fn a_dialog_leaves_hints_in_other_windows_alone(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_pending_key_value_tooltip_stays_beneath_a_dialog(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     cx.move_to(40., 30.);
     open_dialog(&page, cx);
     cx.wait(KV_DELAY);
@@ -169,7 +170,7 @@ fn a_pending_key_value_tooltip_stays_beneath_a_dialog(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_long_press_on_a_dialog_does_not_release_a_pending_hint(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     cx.move_to(400., 300.);
     cx.wait(100);
     open_dialog(&page, cx);
@@ -188,7 +189,7 @@ fn a_long_press_on_a_dialog_does_not_release_a_pending_hint(cx: &mut TestAppCont
 fn rows_that_come_back_beneath_a_dialog_stay_beneath_it(cx: &mut TestAppContext) {
     for hosted in [false, true] {
         let mut cx = cx.new_app();
-        let ((dialog, bid), _, cx) = host(
+        let ((dialog, bid), _, ref mut cx) = host(
             &mut cx,
             |window, cx| {
                 let dialog = cx.new(|cx| AlertDialog::new(window, cx));
@@ -209,14 +210,14 @@ fn rows_that_come_back_beneath_a_dialog_stay_beneath_it(cx: &mut TestAppContext)
         cx.move_to(40., 30.);
         assert!(cx.shows(KV_PANEL));
         cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(delete(), window, cx)));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         for next in ["", "2.00"] {
             *bid.borrow_mut() = next;
             cx.redraw();
         }
         assert!(!cx.shows(KV_PANEL));
         cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(!dialog.read_with(cx, |dialog, _| dialog.is_open()));
         cx.redraw();
         assert!(cx.shows(KV_PANEL));
@@ -227,7 +228,7 @@ fn rows_that_come_back_beneath_a_dialog_stay_beneath_it(cx: &mut TestAppContext)
 fn the_pattern_workshop_covers_hints_of_the_page(cx: &mut TestAppContext) {
     for native in [false, true] {
         let mut cx = cx.new_app();
-        let (_, _, cx) = host(
+        let (_, _, ref mut cx) = host(
             &mut cx,
             |window, cx| cx.new(|cx| PatternBuilder::new(TextMatch::default(), window, cx)),
             move |builder, _, _| {

@@ -27,14 +27,14 @@ struct Page {
 }
 
 /// A rail too short for its buttons, a focused control beside it, a popover and a dialog.
-fn page(cx: &mut TestAppContext) -> (Page, &mut VisualTestContext) {
+fn page(cx: &mut TestAppContext) -> (Page, VisualTestContext) {
     let options = DockOptions {
         orientation: Orientation::Horizontal,
         policy: OpenPolicy::Multi,
         rail_overflow: RailOverflow::Pan,
         ..DockOptions::default()
     };
-    let (page, _, cx) = host(
+    let (page, _, mut visual) = host(
         cx,
         |window, cx| {
             let dock = cx.new(|cx| Dock::new(options, DockLook::default(), window, cx));
@@ -61,38 +61,43 @@ fn page(cx: &mut TestAppContext) -> (Page, &mut VisualTestContext) {
                 .child(page.dialog.clone())
         },
     );
+    let cx = &mut visual;
     cx.move_focus(&page.focus);
     cx.hover(BUTTON);
-    (page, cx)
+    (page, visual)
 }
 
 fn open_dialog(page: &Page, cx: &mut VisualTestContext) {
     let options = AlertDialogOptions::new("Delete layout?").on_confirm(|_, _| Confirm::Done);
     let dialog = &page.dialog;
     cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.open(options, window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn dialog_is_open(page: &Page, cx: &mut VisualTestContext) -> bool {
     page.dialog.read_with(cx, |dialog, _| dialog.is_open())
 }
 
-fn key_down(key: &str, cx: &mut VisualTestContext) {
-    cx.simulate_keystrokes(key);
-    cx.run_until_parked();
+fn key_down(key: &'static str, cx: &mut VisualTestContext) {
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse(key).unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.run_until_parked_with_frame();
 }
 
 fn space_up(cx: &mut VisualTestContext) {
     let keystroke = Keystroke::parse("space").unwrap();
     cx.simulate_event(KeyUpEvent { keystroke });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn pull(from: Point<Pixels>, up: f32, cx: &mut VisualTestContext) {
     for travel in [up / 2., up] {
         cx.simulate_mouse_move(from - at(0., travel), LEFT, Modifiers::default());
     }
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 /// How far a drag on the rail scrolls it. Without a pan the drag moves the button instead.
@@ -108,7 +113,7 @@ fn pan(page: &Page, cx: &mut VisualTestContext) -> f32 {
     pull(from, 40., cx);
     let end = from - at(0., 40.);
     cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     if first(cx).as_deref() == Some("b") {
         return 0.;
     }
@@ -117,14 +122,14 @@ fn pan(page: &Page, cx: &mut VisualTestContext) -> f32 {
 
 #[gpui::test]
 fn a_held_space_pans_the_rail(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     key_down("space", cx);
     assert_eq!(pan(&page, cx), -40.);
 }
 
 #[gpui::test]
 fn space_let_go_in_a_dialog_leaves_no_pan(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     key_down("space", cx);
     open_dialog(&page, cx);
     space_up(cx);
@@ -137,7 +142,7 @@ fn space_let_go_in_a_dialog_leaves_no_pan(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_space_that_answers_a_dialog_leaves_no_pan(cx: &mut TestAppContext) {
     for keys in ["space", "tab space"] {
-        let (page, cx) = page(cx);
+        let (page, ref mut cx) = page(cx);
         open_dialog(&page, cx);
         for key in keys.split(' ') {
             key_down(key, cx);
@@ -151,7 +156,7 @@ fn the_space_that_answers_a_dialog_leaves_no_pan(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_space_that_answers_a_dialog_does_not_pan_while_down(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     open_dialog(&page, cx);
     key_down("space", cx);
     assert!(!dialog_is_open(&page, cx));
@@ -176,7 +181,7 @@ fn space_belongs_to_the_dialog_it_answered_until_its_release(cx: &mut TestAppCon
             track_activation_keys(cx);
             cx.bind_keys(is_bound.then(|| KeyBinding::new("space", PageSpace, None)));
         });
-        let (page, cx) = page(&mut cx);
+        let (page, ref mut cx) = page(&mut cx);
         open_dialog(&page, cx);
         crate::keys::key_down("space", false, cx);
         assert!(!dialog_is_open(&page, cx), "{case}");
@@ -192,16 +197,16 @@ fn space_belongs_to_the_dialog_it_answered_until_its_release(cx: &mut TestAppCon
 fn space_pans_again_after_it_answered_a_dialog(cx: &mut TestAppContext) {
     for leaves_window in [false, true] {
         let mut cx = cx.new_app();
-        let (page, cx) = page(&mut cx);
+        let (page, ref mut cx) = page(&mut cx);
         open_dialog(&page, cx);
         crate::keys::key_down("space", false, cx);
         assert!(!dialog_is_open(&page, cx));
         if leaves_window {
             // The release goes to another app.
             cx.deactivate_window();
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             cx.update(|window, _| window.activate_window());
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
         } else {
             space_up(cx);
         }
@@ -213,13 +218,13 @@ fn space_pans_again_after_it_answered_a_dialog(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn space_held_across_a_popover_leaves_no_pan(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     let toggle = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             page.popover
                 .update(cx, |state, cx| state.toggle(window, cx))
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     key_down("space", cx);
     toggle(cx);
@@ -231,7 +236,7 @@ fn space_held_across_a_popover_leaves_no_pan(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_rail_does_not_pan_beneath_a_dialog(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     key_down("space", cx);
     // The pointer has not moved since it entered the rail.
     open_dialog(&page, cx);
@@ -244,7 +249,7 @@ fn the_rail_does_not_pan_beneath_a_dialog(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dialog_covers_the_hint_of_a_rail_button(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     // The fixture has just moved the pointer onto the button.
     open_dialog(&page, cx);
     cx.wait(HINT_DELAY);
@@ -261,7 +266,7 @@ fn a_dialog_covers_the_hint_of_a_rail_button(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dialog_ends_a_running_pan(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     let start = cx.bounds(BUTTON);
     key_down("space", cx);
     cx.simulate_mouse_down(start.center(), MouseButton::Left, Modifiers::default());
@@ -281,14 +286,14 @@ fn a_dialog_ends_a_running_pan(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_release_after_a_dialog_opens_commits_no_reorder(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     let from = cx.bounds(BUTTON).center();
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
     pull(from, 40., cx);
     open_dialog(&page, cx);
     let end = from - at(0., 40.);
     cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let order = page
         .dock
         .read_with(cx, |dock, _| dock.state().order().eq(PANELS));
@@ -297,7 +302,7 @@ fn a_release_after_a_dialog_opens_commits_no_reorder(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dialog_ends_a_drag_that_never_moves_beneath_it(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
+    let (page, ref mut cx) = page(cx);
     let from = cx.bounds(BUTTON).center();
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
     pull(from, 40., cx);
@@ -305,7 +310,7 @@ fn a_dialog_ends_a_drag_that_never_moves_beneath_it(cx: &mut TestAppContext) {
     cx.press("escape");
     let end = from - at(0., 40.);
     cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let order = page
         .dock
         .read_with(cx, |dock, _| dock.state().order().eq(PANELS));
@@ -313,7 +318,7 @@ fn a_dialog_ends_a_drag_that_never_moves_beneath_it(cx: &mut TestAppContext) {
 }
 
 /// A dock whose panel floats above the page and holds a popover, with a dialog beside it.
-fn floating(cx: &mut TestAppContext) -> (Page, Log, &mut VisualTestContext) {
+fn floating(cx: &mut TestAppContext) -> (Page, Log, VisualTestContext) {
     struct Panel {
         popover: Entity<PopoverState>,
         log: Log,
@@ -359,7 +364,7 @@ fn floating(cx: &mut TestAppContext) -> (Page, Log, &mut VisualTestContext) {
     };
     let log = Log::default();
     let presses = log.clone();
-    let (page, _, cx) = host(
+    let (page, _, mut visual) = host(
         cx,
         |window, cx| {
             let dock = cx.new(|cx| Dock::new(options, DockLook::default(), window, cx));
@@ -386,15 +391,16 @@ fn floating(cx: &mut TestAppContext) -> (Page, Log, &mut VisualTestContext) {
                 .child(page.dialog.clone())
         },
     );
+    let cx = &mut visual;
     cx.click_on("activator-a");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.shows(FLYOUT));
-    (page, log, cx)
+    (page, log, visual)
 }
 
 #[gpui::test]
 fn a_dialog_covers_a_floating_panel(cx: &mut TestAppContext) {
-    let (page, log, cx) = floating(cx);
+    let (page, log, ref mut cx) = floating(cx);
     let body = cx.bounds("trigger").bottom_right() + at(40., 40.);
     cx.click_at(body.x.into(), body.y.into());
     assert_eq!(taken(&log), ["pressed"]);
@@ -408,12 +414,12 @@ fn a_dialog_covers_a_floating_panel(cx: &mut TestAppContext) {
 
 fn open_popover(page: &Page, cx: &mut VisualTestContext) {
     cx.update(|window, cx| page.popover.update(cx, |state, cx| state.open(window, cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn a_dialog_covers_a_popover_in_a_floating_panel(cx: &mut TestAppContext) {
-    let (page, log, cx) = floating(cx);
+    let (page, log, ref mut cx) = floating(cx);
     cx.update(|window, cx| window.blur(cx));
     open_popover(&page, cx);
     let spot = cx.bounds(PANEL).origin + at(20., 100.);
@@ -427,7 +433,7 @@ fn a_dialog_covers_a_popover_in_a_floating_panel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_tooltip_can_be_pressed_without_closing_what_holds_it(cx: &mut TestAppContext) {
-    let (page, log, cx) = floating(cx);
+    let (page, log, ref mut cx) = floating(cx);
     open_popover(&page, cx);
     let corner = cx.bounds(PANEL).bottom_right();
     cx.move_to((corner.x - px(10.)).into(), (corner.y - px(10.)).into());
@@ -441,7 +447,7 @@ fn a_tooltip_can_be_pressed_without_closing_what_holds_it(cx: &mut TestAppContex
 
 #[gpui::test]
 fn a_closed_floating_panel_leaves_escape_to_older_surfaces(cx: &mut TestAppContext) {
-    let (page, _, cx) = floating(cx);
+    let (page, _, ref mut cx) = floating(cx);
     // The dialog stands for any older surface.
     cx.press("escape");
     open_dialog(&page, cx);
@@ -449,7 +455,7 @@ fn a_closed_floating_panel_leaves_escape_to_older_surfaces(cx: &mut TestAppConte
         page.dock.update(cx, |dock, cx| {
             dock.edit(|state| state.set_open("a", open), cx)
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(cx.shows(FLYOUT), open);
     }
     cx.press("escape");
@@ -458,24 +464,24 @@ fn a_closed_floating_panel_leaves_escape_to_older_surfaces(cx: &mut TestAppConte
 
 #[gpui::test]
 fn a_popover_closes_with_the_floating_panel_around_it(cx: &mut TestAppContext) {
-    let (page, _, cx) = floating(cx);
+    let (page, _, ref mut cx) = floating(cx);
     open_popover(&page, cx);
     page.dock.update(cx, |dock, cx| {
         dock.edit(|state| state.set_open("a", false), cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(!cx.shows(FLYOUT) && !page.popover.read_with(cx, |state, _| state.is_open()));
 }
 
 #[gpui::test]
 fn a_popover_works_in_a_detached_panel(cx: &mut TestAppContext) {
-    let (page, _, cx) = floating(cx);
+    let (page, _, ref mut cx) = floating(cx);
     let main = cx.window_handle();
     cx.update(|window, cx| {
         page.dock
             .update(cx, |dock, cx| dock.detach("a", window, cx))
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let other = cx.update(|_, cx| cx.windows().into_iter().find(|window| *window != main));
     let mut torn = VisualTestContext::from_window(other.expect("the panel's window"), cx);
     let is_open =
@@ -490,7 +496,7 @@ fn a_popover_works_in_a_detached_panel(cx: &mut TestAppContext) {
     // It closes when the panel leaves that window, and works in the first one again.
     open_popover(&page, &mut torn);
     page.dock.update(&mut torn, |dock, cx| dock.redock("a", cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     if !cx.shows(FLYOUT) {
         cx.click_on("activator-a");
     }
@@ -503,7 +509,7 @@ fn a_popover_works_in_a_detached_panel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_press_in_a_popover_keeps_the_floating_panel_it_came_from(cx: &mut TestAppContext) {
-    let (page, _, cx) = floating(cx);
+    let (page, _, ref mut cx) = floating(cx);
     open_popover(&page, cx);
     let (panel, flyout) = (cx.bounds(PANEL), cx.bounds(FLYOUT));
     let inside = panel.bottom_left() + at(5., -5.);

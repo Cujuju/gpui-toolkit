@@ -7,7 +7,7 @@ Split entries when individual cases have different outcomes. Record exclusions w
 
 ## [1. Foundation and native playground](https://github.com/Cujuju/gpui-toolkit/issues/2)
 
-- [x] Direct Zed GPUI and gpui_platform, page remounting, appearance and keyboard navigation. [Shell](playground/src/main.rs) and [filter interaction tests](playground/src/filters.rs)
+- [x] Direct GPUI and gpui_platform, page remounting, appearance and keyboard navigation. [Shell](playground/src/main.rs) and [filter interaction tests](playground/src/filters.rs)
 - [x] Clipped, scrolling, narrow, bottom and right-edge parents. [Fixtures](playground/src/fixtures.rs) and [GPUI tests](playground/src/fixture_tests.rs)
 - [x] Newest-first event log with millisecond UTC stamps, compact payloads, 300-entry limit and clear. [Log and test](playground/src/log.rs)
 - [x] Hotkey aliases and modifiers, window activation, visibility, responsive width, appearance and measured intersections. [Window hooks](crates/cujuju-ui/src/hooks/events.rs), [tests](crates/cujuju-ui/src/hooks/tests.rs) and [live demo](playground/src/foundation.rs)
@@ -370,3 +370,10 @@ Both use GPUI's test platform and do not replace runs on hardware.
 
 - `capacitor-live-updates` distributes web bundles to a Capacitor runtime. Native desktop binaries use the updater in phase 7.
 - DOM listeners, portals, CSS injection, Electron IPC and DevTools capture are platform mechanisms. Their user-visible behavior belongs in the relevant rows above.
+
+## [Shared 3D views](https://github.com/Cujuju/gpui-toolkit/issues/100)
+
+- [x] Optional [three-rs canvas](crates/cujuju-three/src/view.rs) and [playground page](playground/src/three.rs). GPUI [shared textures](https://github.com/Cujuju/gpui/pull/1) and [host canvases](https://github.com/Cujuju/three-rs/pull/51) are pinned in Cargo.
+- [x] Windows DX12 resize, clipping, opacity, menu input, idle reuse and device recovery. The [device bridge](crates/cujuju-three/src/device.rs) matches the GPUI adapter and submits the fence signal before publishing.
+- [x] Component checks on macOS and Linux. Native shared textures there depend on [#47](https://github.com/Cujuju/gpui-toolkit/issues/47).
+- [ ] Meet the [prototype CPU budget](https://github.com/Cujuju/gpui-toolkit/issues/35) during sustained orbit. Tracked in [#104](https://github.com/Cujuju/gpui-toolkit/issues/104).

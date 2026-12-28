@@ -4,12 +4,12 @@ use gpui::{EntityInputHandler, Modifiers, MouseButton, TestAppContext, point, px
 #[gpui::test]
 fn keyboard_clipboard_and_history_are_scoped_to_focus(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
-    let (field, cx) = cx.add_window_view(|w, cx| {
+    let (field, ref mut cx) = cx.add_window_view(|w, cx| {
         let field = TextInput::new("a🪐", cx);
         w.focus(&field.focus, cx);
         field
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let command = if cfg!(target_os = "macos") {
         "cmd"
     } else {
@@ -18,7 +18,11 @@ fn keyboard_clipboard_and_history_are_scoped_to_focus(cx: &mut TestAppContext) {
     let read = |cx: &gpui::VisualTestContext| field.read_with(cx, |s, _| s.text().to_owned());
     cx.simulate_keystrokes(&format!("shift-left {command}-c"));
     assert_eq!(
-        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+        cx.update(|_, cx| cx
+            .read_clipboard(gpui::ClipboardKind::Standard)
+            .unwrap()
+            .text()
+            .unwrap()),
         "🪐"
     );
     cx.simulate_keystrokes(&format!("{command}-x"));
@@ -48,12 +52,12 @@ fn keyboard_clipboard_and_history_are_scoped_to_focus(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn marked_text_round_trips_utf16_selection_bounds_and_one_undo(cx: &mut TestAppContext) {
-    let (field, cx) = cx.add_window_view(|w, cx| {
+    let (field, ref mut cx) = cx.add_window_view(|w, cx| {
         let field = TextInput::new("🪐", cx);
         w.focus(&field.focus, cx);
         field
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.update(|w, cx| {
         field.update(cx, |s, cx| {
             s.replace_and_mark_text_in_range(None, "かな", Some(1..2), w, cx);
@@ -67,7 +71,7 @@ fn marked_text_round_trips_utf16_selection_bounds_and_one_undo(cx: &mut TestAppC
             assert_eq!(actual, Some(2..4));
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.update(|w, cx| {
         field.update(cx, |s, cx| {
             let b = s.bounds.unwrap();
@@ -90,12 +94,12 @@ fn opt_in_lines_keep_breaks_and_report_each_utf16_rectangle(cx: &mut TestAppCont
     cx.update(bind_input_keys);
     #[cfg(target_os = "macos")]
     cx.update(|cx| cx.bind_keys([KeyBinding::new("cmd-y", Redo, Some(INPUT_CONTEXT))]));
-    let (field, cx) = cx.add_window_view(|w, cx| {
+    let (field, ref mut cx) = cx.add_window_view(|w, cx| {
         let input = TextInput::multiline("🪐\r\nb", 2, cx);
         w.focus(&input.focus, cx);
         input
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.update(|w, cx| {
         field.update(cx, |s, cx| {
             assert_eq!(s.text(), "🪐\nb");
@@ -123,7 +127,7 @@ fn opt_in_lines_keep_breaks_and_report_each_utf16_rectangle(cx: &mut TestAppCont
 #[gpui::test]
 fn masked_input_protects_clipboard_native_queries_and_accessibility(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
-    let (field, cx) = cx.add_window_view(|w, cx| {
+    let (field, ref mut cx) = cx.add_window_view(|w, cx| {
         let field = TextInput::new("a🪐東京", cx)
             .aria_label("Hidden field")
             .masked(true);
@@ -131,14 +135,19 @@ fn masked_input_protects_clipboard_native_queries_and_accessibility(cx: &mut Tes
         field
     });
     cx.simulate_accessibility_activation();
-    cx.write_to_clipboard(ClipboardItem::new_string("unchanged".into()));
+    cx.update(|_, cx| {
+        cx.write_clipboard(
+            gpui::ClipboardKind::Standard,
+            ClipboardItem::new_string("unchanged".into()),
+        )
+    });
     let cmd = if cfg!(target_os = "macos") {
         "cmd"
     } else {
         "ctrl"
     };
     cx.simulate_keystrokes(&format!("{cmd}-a {cmd}-c {cmd}-x"));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.update(|w, cx| {
         let tree = format!("{:?}", w.debug_a11y_tree_json());
         assert!(
@@ -146,7 +155,10 @@ fn masked_input_protects_clipboard_native_queries_and_accessibility(cx: &mut Tes
             "{tree}"
         );
         assert_eq!(
-            cx.read_from_clipboard().unwrap().text().unwrap(),
+            cx.read_clipboard(gpui::ClipboardKind::Standard)
+                .unwrap()
+                .text()
+                .unwrap(),
             "unchanged"
         );
         field.update(cx, |s, cx| {
@@ -169,16 +181,22 @@ fn masked_input_protects_clipboard_native_queries_and_accessibility(cx: &mut Tes
     });
     cx.simulate_keystrokes(&format!("{cmd}-c"));
     cx.update(|w, cx| {
-        assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "a🪐東京");
+        assert_eq!(
+            cx.read_clipboard(gpui::ClipboardKind::Standard)
+                .unwrap()
+                .text()
+                .unwrap(),
+            "a🪐東京"
+        );
         field.update(cx, |s, cx| s.set_masked(true, w, cx));
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.update(|w, _| assert!(!format!("{:?}", w.debug_a11y_tree_json()).contains("東京")));
 }
 
 #[gpui::test]
 fn masked_composition_keeps_utf16_offsets_across_lines(cx: &mut TestAppContext) {
-    let (field, cx) = cx.add_window_view(|w, cx| {
+    let (field, ref mut cx) = cx.add_window_view(|w, cx| {
         let field = TextInput::multiline("🪐\na", 2, cx).masked(true);
         w.focus(&field.focus, cx);
         field
@@ -188,7 +206,7 @@ fn masked_composition_keeps_utf16_offsets_across_lines(cx: &mut TestAppContext) 
             s.replace_and_mark_text_in_range(None, "語", Some(1..1), w, cx);
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.update(|w, cx| {
         field.update(cx, |s, cx| {
             assert_eq!(s.marked_text_range(w, cx), Some(4..5));
@@ -204,8 +222,9 @@ fn masked_composition_keeps_utf16_offsets_across_lines(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn masked_double_click_selects_the_whole_value(cx: &mut TestAppContext) {
-    let (field, cx) = cx.add_window_view(|_, cx| TextInput::new("one-two", cx).masked(true));
-    cx.run_until_parked();
+    let (field, ref mut cx) =
+        cx.add_window_view(|_, cx| TextInput::new("one-two", cx).masked(true));
+    cx.run_until_parked_with_frame();
     cx.update(|w, cx| {
         field.update(cx, |s, cx| {
             let event = MouseDownEvent {
@@ -221,7 +240,8 @@ fn masked_double_click_selects_the_whole_value(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn filtered_composition_remaps_utf16_and_preserves_line_feeds(cx: &mut TestAppContext) {
-    let (field, cx) = cx.add_window_view(|_, cx| TextInput::multiline("", 3, cx).filter_controls());
+    let (field, ref mut cx) =
+        cx.add_window_view(|_, cx| TextInput::multiline("", 3, cx).filter_controls());
     cx.update(|w, cx| {
         field.update(cx, |input, cx| {
             input.replace_and_mark_text_in_range(None, "a\t😀\r\nb", Some(4..6), w, cx);
@@ -237,7 +257,7 @@ fn filtered_composition_remaps_utf16_and_preserves_line_feeds(cx: &mut TestAppCo
 #[gpui::test]
 fn visual_rows_share_caret_hit_and_navigation_offsets(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
-    let (field, cx) = cx.add_window_view(|w, cx| {
+    let (field, ref mut cx) = cx.add_window_view(|w, cx| {
         let field = TextInput::multiline(
             "alpha beta gamma delta epsilon zeta eta theta\n\n東京😀\n",
             12,
@@ -285,7 +305,8 @@ fn visual_rows_share_caret_hit_and_navigation_offsets(cx: &mut TestAppContext) {
 #[gpui::test]
 fn wrapped_rtl_text_keeps_source_ranges_in_order(cx: &mut TestAppContext) {
     let text = "שלום עולם שלום עולם שלום עולם שלום עולם";
-    let (field, cx) = cx.add_window_view(|_, cx| TextInput::multiline(text, 20, cx).soft_wrap());
+    let (field, ref mut cx) =
+        cx.add_window_view(|_, cx| TextInput::multiline(text, 20, cx).soft_wrap());
     cx.update(|w, cx| {
         w.resize(gpui::size(px(100.), px(520.)));
         w.bounds_changed(cx);
@@ -307,7 +328,7 @@ fn wrapped_rtl_text_keeps_source_ranges_in_order(cx: &mut TestAppContext) {
 fn end_before_soft_break_stays_on_grapheme_boundary(cx: &mut TestAppContext) {
     cx.update(bind_input_keys);
     let value = "e\u{301}".repeat(32);
-    let (field, cx) = cx.add_window_view(|w, cx| {
+    let (field, ref mut cx) = cx.add_window_view(|w, cx| {
         let input = TextInput::multiline(&value, 12, cx).soft_wrap();
         w.focus(&input.focus, cx);
         input

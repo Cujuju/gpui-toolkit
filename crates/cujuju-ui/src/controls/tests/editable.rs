@@ -35,7 +35,7 @@ fn answer(accept: bool, slow: bool, cx: &App) -> Task<bool> {
     })
 }
 
-fn row(cx: &mut TestAppContext, setup: Row) -> (View, &mut VisualTestContext) {
+fn row(cx: &mut TestAppContext, setup: Row) -> (View, VisualTestContext) {
     cx.update(bind_input_keys);
     let state = Rows {
         name: "Old".into(),
@@ -103,7 +103,7 @@ fn update<S: 'static>(
         change(&mut view.state);
         cx.notify();
     });
-    cx.run_until_parked();
+    settle(cx);
 }
 
 fn shows(cx: &mut VisualTestContext, selector: &'static str) -> bool {
@@ -112,22 +112,22 @@ fn shows(cx: &mut VisualTestContext, selector: &'static str) -> bool {
 
 fn type_text(cx: &mut VisualTestContext, text: &str) {
     cx.simulate_input(text);
-    cx.run_until_parked();
+    settle(cx);
 }
 
 fn wait(cx: &mut VisualTestContext) {
-    cx.executor().advance_clock(SAVE_TIME);
-    cx.run_until_parked();
+    cx.advance_clock(SAVE_TIME);
+    settle(cx);
 }
 
 fn blank(cx: &mut VisualTestContext) {
     cx.simulate_click(point(px(900.), px(700.)), Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
 }
 
 #[gpui::test]
 fn pressing_the_name_activates_then_toggles_then_renames(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, |row, state| {
+    let (view, ref mut cx) = row(cx, |row, state| {
         let (activated, toggled) = (state.log.clone(), state.log.clone());
         let row = renames(row, state);
         let row = row.checkbox(state.checked, false, move |next, _, _| {
@@ -162,7 +162,7 @@ fn pressing_the_name_activates_then_toggles_then_renames(cx: &mut TestAppContext
 
 #[gpui::test]
 fn renaming_saves_trimmed_text_and_returns_focus(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, renames);
+    let (view, ref mut cx) = row(cx, renames);
     let label = cx.debug_bounds("row-label").unwrap();
     click(cx, "row-rename");
     let field = cx.debug_bounds("row-field").unwrap();
@@ -192,7 +192,7 @@ fn renaming_saves_trimmed_text_and_returns_focus(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn leaving_the_field_saves_and_leaves_focus_alone(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, renames);
+    let (view, ref mut cx) = row(cx, renames);
     click(cx, "row-rename");
     type_text(cx, "New");
     click(cx, "other");
@@ -214,7 +214,7 @@ fn leaving_the_field_saves_and_leaves_focus_alone(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_failed_save_keeps_the_text_for_another_try(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, renames);
+    let (view, ref mut cx) = row(cx, renames);
     update(&view, cx, |state| {
         (state.accept, state.slow) = (false, true)
     });
@@ -240,7 +240,7 @@ fn a_failed_save_keeps_the_text_for_another_try(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_failed_keyboard_save_leaves_the_field_focused(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, renames);
+    let (view, ref mut cx) = row(cx, renames);
     update(&view, cx, |state| {
         (state.accept, state.slow) = (false, true)
     });
@@ -259,7 +259,7 @@ fn a_failed_keyboard_save_leaves_the_field_focused(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_busy_row_defers_a_blur_and_refuses_the_rest(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, |row, state| deletes(renames(row, state), state));
+    let (view, ref mut cx) = row(cx, |row, state| deletes(renames(row, state), state));
     click(cx, "row-rename");
     type_text(cx, "New");
     update(&view, cx, |state| state.busy = true);
@@ -278,7 +278,7 @@ fn a_busy_row_defers_a_blur_and_refuses_the_rest(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_owner_can_request_a_rename_once(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, renames);
+    let (view, ref mut cx) = row(cx, renames);
     update(&view, cx, |state| {
         (state.busy, state.requested) = (true, true)
     });
@@ -298,7 +298,7 @@ fn the_owner_can_request_a_rename_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn deleting_asks_first_and_runs_once(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, deletes);
+    let (view, ref mut cx) = row(cx, deletes);
     update(&view, cx, |state| state.slow = true);
     click(cx, "row-delete");
     click(cx, "row-delete");
@@ -344,7 +344,7 @@ fn removes(row: EditableListRow, state: &Rows) -> EditableListRow {
 
 #[gpui::test]
 fn the_dialog_deletes_only_on_confirmation(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, removes);
+    let (view, ref mut cx) = row(cx, removes);
     click(cx, "row-delete");
     let trash = center(cx, "row-delete");
     assert!(shows(cx, "alert-dialog"));
@@ -353,17 +353,14 @@ fn the_dialog_deletes_only_on_confirmation(cx: &mut TestAppContext) {
     // The backdrop neither closes the dialog nor passes the press on.
     for position in [trash, center(cx, "other"), point(px(900.), px(700.))] {
         cx.simulate_click(position, Modifiers::none());
-        cx.run_until_parked();
+        settle(cx);
         assert!(shows(cx, "alert-dialog") && log(&view, cx).is_empty());
     }
     press(cx, "escape");
     assert!(!shows(cx, "alert-dialog") && log(&view, cx).is_empty());
     // Focus is back on the button, and the safe choice comes first.
     cx.simulate_keystrokes("enter");
-    cx.simulate_event(KeyUpEvent {
-        keystroke: Keystroke::parse("enter").unwrap(),
-    });
-    cx.run_until_parked();
+    settle(cx);
     assert!(shows(cx, "alert-dialog"));
     press(cx, "enter");
     assert!(!shows(cx, "alert-dialog") && log(&view, cx).is_empty());
@@ -381,13 +378,13 @@ const HINT_TIME: Duration = Duration::from_millis(600);
 
 fn hover(cx: &mut VisualTestContext, position: Point<gpui::Pixels>, time: Duration) {
     cx.simulate_mouse_move(position, None, Modifiers::none());
-    cx.executor().advance_clock(time);
-    cx.run_until_parked();
+    cx.advance_clock(time);
+    settle(cx);
 }
 
 #[gpui::test]
 fn the_dialog_covers_the_hint_of_its_row(cx: &mut TestAppContext) {
-    let (_, cx) = row(cx, |row, state| removes(row, state).info("Details"));
+    let (_, ref mut cx) = row(cx, |row, state| removes(row, state).info("Details"));
     let trash = center(cx, "row-delete");
     let aside = point(px(1.), px(0.));
     for (step, time) in [HINT_TIME / 6, HINT_TIME].into_iter().enumerate() {
@@ -397,8 +394,8 @@ fn the_dialog_covers_the_hint_of_its_row(cx: &mut TestAppContext) {
         assert_eq!(shows(cx, "hint"), !pending);
         // The pointer stays still from here on.
         cx.simulate_click(trash, Modifiers::none());
-        cx.executor().advance_clock(HINT_TIME);
-        cx.run_until_parked();
+        cx.advance_clock(HINT_TIME);
+        settle(cx);
         assert!(shows(cx, "alert-dialog"));
         assert!(!shows(cx, "hint"), "pending: {pending}");
         press(cx, "escape");
@@ -410,7 +407,7 @@ fn the_dialog_covers_the_hint_of_its_row(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_pending_deletion_runs_once(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, removes);
+    let (view, ref mut cx) = row(cx, removes);
     update(&view, cx, |state| state.slow = true);
     click(cx, "row-delete");
     click(cx, "alert-dialog-confirm");
@@ -435,7 +432,7 @@ fn a_pending_deletion_runs_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_save_compares_with_the_current_name(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, renames);
+    let (view, ref mut cx) = row(cx, renames);
     click(cx, "row-rename");
     type_text(cx, "New");
     update(&view, cx, |state| state.name = "New".into());
@@ -450,7 +447,7 @@ fn a_save_compares_with_the_current_name(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_refused_save_takes_the_keyboard_back(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, renames);
+    let (view, ref mut cx) = row(cx, renames);
     update(&view, cx, |state| {
         (state.slow, state.accept) = (true, false)
     });
@@ -466,7 +463,7 @@ fn a_refused_save_takes_the_keyboard_back(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn returning_to_a_busy_field_cancels_its_deferred_save(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, renames);
+    let (view, ref mut cx) = row(cx, renames);
     click(cx, "row-rename");
     type_text(cx, "New");
     update(&view, cx, |state| state.busy = true);
@@ -478,7 +475,7 @@ fn returning_to_a_busy_field_cancels_its_deferred_save(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn a_rename_requested_while_busy_waits(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, renames);
+    let (view, ref mut cx) = row(cx, renames);
     update(&view, cx, |state| {
         (state.busy, state.requested) = (true, true)
     });
@@ -492,7 +489,7 @@ fn a_rename_requested_while_busy_waits(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_row_that_turns_busy_drops_a_pressed_key(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, |row, state| {
+    let (view, ref mut cx) = row(cx, |row, state| {
         let log = state.log.clone();
         row.leading_control(
             div()
@@ -506,7 +503,11 @@ fn a_row_that_turns_busy_drops_a_pressed_key(cx: &mut TestAppContext) {
     });
     click(cx, "control");
     assert_eq!(log(&view, cx), ["control"]);
-    cx.simulate_keystrokes("space");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("space").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
     update(&view, cx, |state| state.busy = true);
     let keystroke = Keystroke::parse("space").unwrap();
     cx.simulate_event(KeyUpEvent { keystroke });
@@ -515,7 +516,7 @@ fn a_row_that_turns_busy_drops_a_pressed_key(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn slots_keep_their_order_and_presses(cx: &mut TestAppContext) {
-    let (view, cx) = row(cx, |row, state| {
+    let (view, ref mut cx) = row(cx, |row, state| {
         let (control, menu) = (state.log.clone(), state.log.clone());
         row.checkbox(false, false, |_, _, _| {})
             .leading_icon(div().debug_selector(|| "icon".into()).size(px(10.)))
@@ -558,7 +559,7 @@ struct Items {
 fn list(
     cx: &mut TestAppContext,
     setup: fn(EditableListFlyout, &Items, &Entity<Harness<Items>>) -> EditableListFlyout,
-) -> (Entity<Harness<Items>>, &mut VisualTestContext) {
+) -> (Entity<Harness<Items>>, VisualTestContext) {
     cx.update(bind_input_keys);
     let state = Items {
         items: ["a", "b", "c"].map(|id| EditableItem::new(id, id)).into(),
@@ -568,7 +569,7 @@ fn list(
         slow: false,
         log: Log::default(),
     };
-    let (view, cx) = open(cx, state, |state, _, cx| {
+    let (view, mut visual) = open(cx, state, |state, _, cx| {
         let (view, dismissed) = (cx.entity(), cx.entity());
         let trigger = div()
             .id("trigger")
@@ -596,8 +597,9 @@ fn list(
         );
         (state.setup)(flyout, state, &view).into_any_element()
     });
+    let cx = &mut visual;
     click(cx, "trigger");
-    (view, cx)
+    (view, visual)
 }
 
 fn entries(view: &Entity<Harness<Items>>, cx: &mut VisualTestContext) -> Vec<String> {
@@ -618,7 +620,7 @@ fn creates(
 
 #[gpui::test]
 fn adding_an_item_keeps_failed_text_and_returns_focus(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, creates);
+    let (view, ref mut cx) = list(cx, creates);
     let button = cx.debug_bounds("list-create").unwrap();
     click(cx, "list-create");
     assert_eq!(
@@ -649,7 +651,7 @@ fn adding_an_item_keeps_failed_text_and_returns_focus(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn leaving_the_new_item_saves_it_or_drops_an_empty_one(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, creates);
+    let (view, ref mut cx) = list(cx, creates);
     click(cx, "list-create");
     click(cx, "list-rows");
     assert!(shows(cx, "list-create"), "an empty field closes");
@@ -664,7 +666,7 @@ fn leaving_the_new_item_saves_it_or_drops_an_empty_one(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn escape_closes_the_field_before_the_panel(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, |flyout, state, view| {
+    let (view, ref mut cx) = list(cx, |flyout, state, view| {
         creates(flyout, state, view).on_rename(|_, _, _, _| Task::ready(true))
     });
     click(cx, "row-rename");
@@ -676,7 +678,7 @@ fn escape_closes_the_field_before_the_panel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn rows_take_their_own_settings(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, |flyout, state, _| {
+    let (view, ref mut cx) = list(cx, |flyout, state, _| {
         let (activated, own) = (state.log.clone(), state.log.clone());
         flyout
             .on_activate(move |item, _, _| activated.push(format!("activate {}", item.id)))
@@ -713,7 +715,7 @@ fn rows_take_their_own_settings(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_confirmation_does_not_dismiss_the_panel(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, |flyout, state, view| {
+    let (view, ref mut cx) = list(cx, |flyout, state, view| {
         let (view, accept) = (view.clone(), state.accept);
         flyout
             .confirm_delete(move |_, _, cx| answer(accept, true, cx))
@@ -739,7 +741,7 @@ fn a_confirmation_does_not_dismiss_the_panel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn rows_move_by_drag_and_by_key(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, |flyout, state, view| {
+    let (view, ref mut cx) = list(cx, |flyout, state, view| {
         let (log, view) = (state.log.clone(), view.clone());
         flyout
             .on_activate(|_, _, _| panic!("a drag is not a press"))
@@ -771,7 +773,7 @@ fn rows_move_by_drag_and_by_key(cx: &mut TestAppContext) {
             click_count: 1,
             ..Default::default()
         });
-        cx.run_until_parked();
+        settle(cx);
     };
     drag(cx, first, last);
     let order = |view: &Entity<Harness<Items>>, cx: &mut VisualTestContext| {
@@ -803,7 +805,7 @@ fn rows_move_by_drag_and_by_key(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dragged_row_keeps_its_place_when_the_list_changes(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, |flyout, state, _| {
+    let (view, ref mut cx) = list(cx, |flyout, state, _| {
         let log = state.log.clone();
         flyout.on_move(move |from, to, _, _| log.push(format!("{from} to {to}")))
     });
@@ -815,7 +817,7 @@ fn a_dragged_row_keeps_its_place_when_the_list_changes(cx: &mut TestAppContext) 
         ..Default::default()
     });
     cx.simulate_mouse_move(from + point(px(6.), px(6.)), LEFT, Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
     // The dragged row was third. Now it is second.
     update(&view, cx, |state| {
         state.items.remove(0);
@@ -830,13 +832,13 @@ fn a_dragged_row_keeps_its_place_when_the_list_changes(cx: &mut TestAppContext) 
         click_count: 1,
         ..Default::default()
     });
-    cx.run_until_parked();
+    settle(cx);
     assert_eq!(entries(&view, cx), ["1 to 0"]);
 }
 
 #[gpui::test]
 fn the_dialog_keeps_its_keys_from_the_panel(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, |flyout, state, _| {
+    let (view, ref mut cx) = list(cx, |flyout, state, _| {
         let (moved, deleted) = (state.log.clone(), state.log.clone());
         flyout
             .on_move(move |from, to, _, _| moved.push(format!("{from} to {to}")))
@@ -881,7 +883,7 @@ fn refuse_slowly(view: &Entity<Harness<Items>>, cx: &mut VisualTestContext) {
 
 #[gpui::test]
 fn a_refused_rename_survives_the_panel(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, renames_items);
+    let (view, ref mut cx) = list(cx, renames_items);
     refuse_slowly(&view, cx);
     click(cx, "row-rename");
     type_text(cx, "Amended");
@@ -904,7 +906,7 @@ fn a_refused_rename_survives_the_panel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_owner_that_closes_the_panel_leaves_the_field(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, renames_items);
+    let (view, ref mut cx) = list(cx, renames_items);
     refuse_slowly(&view, cx);
     for (part, event) in [("row-rename", "c to New"), ("list-create", "create New")] {
         click(cx, part);
@@ -927,7 +929,7 @@ fn an_owner_that_closes_the_panel_leaves_the_field(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_save_that_ends_while_the_panel_is_closed_leaves_focus_alone(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, renames_items);
+    let (view, ref mut cx) = list(cx, renames_items);
     update(&view, cx, |state| state.slow = true);
     click(cx, "row-rename");
     type_text(cx, "New");
@@ -942,7 +944,7 @@ fn a_save_that_ends_while_the_panel_is_closed_leaves_focus_alone(cx: &mut TestAp
 
 #[gpui::test]
 fn a_refused_name_in_the_panel_takes_the_keyboard_back(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, renames_items);
+    let (view, ref mut cx) = list(cx, renames_items);
     refuse_slowly(&view, cx);
     for (part, events) in [
         ("row-rename", ["c to New", "c to New!"]),
@@ -953,7 +955,7 @@ fn a_refused_name_in_the_panel_takes_the_keyboard_back(cx: &mut TestAppContext) 
         press(cx, "enter");
         // Focus is dropped before the answer, so the panel takes it.
         cx.update(|window, cx| window.blur(cx));
-        cx.run_until_parked();
+        settle(cx);
         wait(cx);
         type_text(cx, "!");
         press(cx, "enter");
@@ -969,7 +971,7 @@ fn a_refused_name_in_the_panel_takes_the_keyboard_back(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn a_row_that_turns_busy_cannot_be_dropped(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, |flyout, state, _| {
+    let (view, ref mut cx) = list(cx, |flyout, state, _| {
         let (log, busy) = (state.log.clone(), state.slow);
         flyout
             .on_move(move |from, to, _, _| log.push(format!("{from} to {to}")))
@@ -994,7 +996,7 @@ fn a_row_that_turns_busy_cannot_be_dropped(cx: &mut TestAppContext) {
             click_count: 1,
             ..Default::default()
         });
-        cx.run_until_parked();
+        settle(cx);
         assert_eq!(entries(&view, cx), moves);
         update(&view, cx, |state| state.slow = false);
     }
@@ -1002,7 +1004,7 @@ fn a_row_that_turns_busy_cannot_be_dropped(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn tabbing_scrolls_rows_into_view(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, |flyout, _, _| {
+    let (view, ref mut cx) = list(cx, |flyout, _, _| {
         flyout.on_rename(|_, _, _, _| Task::ready(true))
     });
     update(&view, cx, |state| {
@@ -1033,7 +1035,7 @@ fn tabbing_scrolls_rows_into_view(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_row_moved_by_key_stays_in_view(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, |flyout, state, view| {
+    let (view, ref mut cx) = list(cx, |flyout, state, view| {
         let (log, view) = (state.log.clone(), view.clone());
         flyout
             .on_rename(|_, _, _, _| Task::ready(true))
@@ -1067,7 +1069,7 @@ fn a_row_moved_by_key_stays_in_view(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_requested_rename_scrolls_into_view(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, |flyout, state, view| {
+    let (view, ref mut cx) = list(cx, |flyout, state, view| {
         renames_items(flyout, state, view)
             .configure(|item, row| row.rename_requested(item.id == "i49"))
     });
@@ -1076,6 +1078,7 @@ fn a_requested_rename_scrolls_into_view(cx: &mut TestAppContext) {
             .map(|item| EditableItem::new(format!("i{item}"), format!("Item {item}")))
             .collect();
     });
+    cx.run_frame(); // Reveal the newly focused field.
     let position = center(cx, "row-field");
     type_text(cx, "New");
     press(cx, "enter");
@@ -1089,7 +1092,7 @@ fn a_requested_rename_scrolls_into_view(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_running_delete_survives_the_panel(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, |flyout, state, _| {
+    let (view, ref mut cx) = list(cx, |flyout, state, _| {
         let log = state.log.clone();
         flyout
             .confirm_delete(|_, _, _| Task::ready(true))
@@ -1114,7 +1117,7 @@ fn a_running_delete_survives_the_panel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_removed_list_does_not_wait_for_its_confirmation(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, (true, Log::<String>::default()), |state, _, _| {
+    let (view, ref mut cx) = open(cx, (true, Log::<String>::default()), |state, _, _| {
         let log = state.1.clone();
         let chip = chip_flyout("t", "Tags", Default::default(), [], |_, _, _| {})
             .open(true)
@@ -1149,7 +1152,7 @@ fn a_removed_list_does_not_wait_for_its_confirmation(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_delete_outlasts_its_dialog_and_the_panel(cx: &mut TestAppContext) {
-    let (view, cx) = list(cx, |flyout, state, _| {
+    let (view, ref mut cx) = list(cx, |flyout, state, _| {
         let log = state.log.clone();
         flyout.on_delete(move |item, _, cx| {
             log.push(format!("delete {}", item.id));
@@ -1173,7 +1176,7 @@ fn a_delete_outlasts_its_dialog_and_the_panel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_confirmation_that_goes_out_of_sight_is_canceled(cx: &mut TestAppContext) {
-    let (view, cx) = open(cx, (None, Log::<String>::default()), |state, _, _| {
+    let (view, ref mut cx) = open(cx, (None, Log::<String>::default()), |state, _, _| {
         let log = state.1.clone();
         let section = collapsible("s", "Filters", move |_, _| {
             editable_list_row("row", "Old").on_delete(move |_, _| {
@@ -1208,7 +1211,7 @@ fn a_confirmation_that_goes_out_of_sight_is_canceled(cx: &mut TestAppContext) {
 fn a_confirmation_ends_with_the_section_around_its_panel(cx: &mut TestAppContext) {
     for way in [None, Some(Away::Closing), Some(Away::Clipped)] {
         let state = (way, false, Log::<String>::default());
-        let (view, cx) = open(cx, state, |(way, away, log), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(way, away, log), window, cx| {
             let log = log.clone();
             let items = [EditableItem::new("a", "a")];
             let trigger = div().size(px(30.));
@@ -1252,7 +1255,7 @@ fn a_returning_row_is_still_being_deleted(cx: &mut TestAppContext) {
     for leaves in [Leaves::Row, Leaves::Item, Leaves::Panel] {
         for asks in [false, true] {
             let state = (leaves, asks, true, Log::<String>::default());
-            let (view, cx) = open(cx, state, |(leaves, asks, shown, log), _, _| {
+            let (view, ref mut cx) = open(cx, state, |(leaves, asks, shown, log), _, _| {
                 let (asks, log) = (*asks, log.clone());
                 let delete = move |cx: &mut App| {
                     log.push("delete".into());
@@ -1313,7 +1316,7 @@ fn a_returning_row_is_still_being_deleted(cx: &mut TestAppContext) {
 fn a_panel_asks_nothing_while_the_section_around_it_closes(cx: &mut TestAppContext) {
     for asks in [false, true] {
         let state = (asks, false, Log::<String>::default());
-        let (view, cx) = open(cx, state, |(asks, away, log), window, cx| {
+        let (view, ref mut cx) = open(cx, state, |(asks, away, log), window, cx| {
             let (deletes, questions) = (log.clone(), log.clone());
             let items = [EditableItem::new("a", "a")];
             let trigger = div().size(px(30.));
@@ -1351,7 +1354,7 @@ fn a_panel_asks_nothing_while_the_section_around_it_closes(cx: &mut TestAppConte
 fn a_panel_at_an_empty_trigger_deletes(cx: &mut TestAppContext) {
     for on_clip_edge in [false, true] {
         let state = (on_clip_edge, Log::<String>::default());
-        let (view, cx) = open(cx, state, |(on_clip_edge, log), _, _| {
+        let (view, ref mut cx) = open(cx, state, |(on_clip_edge, log), _, _| {
             let log = log.clone();
             let items = [EditableItem::new("a", "a")];
             let flyout = editable_list_flyout("l", "Lists", div(), true, items, |_, _| {})
@@ -1376,20 +1379,21 @@ fn a_panel_at_an_empty_trigger_deletes(cx: &mut TestAppContext) {
 async fn a_deletion_ends_though_its_window_has_closed(cx: &mut TestAppContext) {
     for asks in [false, true] {
         let app = cx.clone();
-        let (view, first) = open(cx, (asks, Log::<String>::default()), |(asks, log), _, _| {
-            let log = log.clone();
-            let row = editable_list_row("row", "a").on_delete(move |_, cx| {
-                log.push("delete".into());
-                let timer = cx.background_executor().timer(SAVE_TIME);
-                cx.spawn(async move |_| timer.await)
+        let (view, ref mut first) =
+            open(cx, (asks, Log::<String>::default()), |(asks, log), _, _| {
+                let log = log.clone();
+                let row = editable_list_row("row", "a").on_delete(move |_, cx| {
+                    log.push("delete".into());
+                    let timer = cx.background_executor().timer(SAVE_TIME);
+                    cx.spawn(async move |_| timer.await)
+                });
+                let row = if *asks {
+                    row.confirm_delete(|_, _, _| Task::ready(true))
+                } else {
+                    row
+                };
+                div().w(px(300.)).child(row).into_any_element()
             });
-            let row = if *asks {
-                row.confirm_delete(|_, _, _| Task::ready(true))
-            } else {
-                row
-            };
-            div().w(px(300.)).child(row).into_any_element()
-        });
         let log = view.read_with(first, |view, _| view.state.1.clone());
         let delete = |cx: &mut VisualTestContext| {
             click(cx, "row-delete");
@@ -1400,12 +1404,12 @@ async fn a_deletion_ends_though_its_window_has_closed(cx: &mut TestAppContext) {
         delete(first);
         assert_eq!(log.take(), ["delete"], "asks {asks}");
         first.update(|window, _| window.remove_window());
-        first.run_until_parked();
+        first.run_until_parked_with_frame();
         let root = view.clone();
         let window = app.update(|cx| cx.open_window(Default::default(), |_, _| root));
         let window = window.await.unwrap();
-        let second = VisualTestContext::from_window(window.into(), &app).into_mut();
-        second.run_until_parked();
+        let second = &mut VisualTestContext::from_window(window.into(), &app);
+        second.run_until_parked_with_frame();
         delete(second);
         assert!(log.take().is_empty(), "asks {asks}: it is still running");
         wait(second);
@@ -1418,7 +1422,7 @@ async fn a_deletion_ends_though_its_window_has_closed(cx: &mut TestAppContext) {
 /// A section that stays mounted hides the row and its question, then shows the row again.
 #[gpui::test]
 fn a_hidden_question_does_not_return_with_its_row(cx: &mut TestAppContext) {
-    let (view, cx) = open(
+    let (view, ref mut cx) = open(
         cx,
         (true, Log::<String>::default()),
         |(shown, log), _, _| {
@@ -1461,7 +1465,7 @@ fn a_hidden_question_does_not_return_with_its_row(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_panel_hides_when_its_trigger_only_touches_the_clip_edge(cx: &mut TestAppContext) {
     let state = (px(0.), Log::<String>::default());
-    let (view, cx) = open(cx, state, |(left, log), _, _| {
+    let (view, ref mut cx) = open(cx, state, |(left, log), _, _| {
         let log = log.clone();
         let items = [EditableItem::new("a", "a")];
         let trigger = div().size(px(30.));
@@ -1492,7 +1496,7 @@ type KeptOpen = (bool, bool, Log<String>);
 fn kept_open(
     cx: &mut TestAppContext,
     with_picker: bool,
-) -> (Entity<Harness<KeptOpen>>, &mut VisualTestContext) {
+) -> (Entity<Harness<KeptOpen>>, VisualTestContext) {
     cx.update(bind_input_keys);
     let state = (false, with_picker, Log::<String>::default());
     open(cx, state, |(away, with_picker, log), window, cx| {
@@ -1520,7 +1524,7 @@ fn kept_open(
 
 #[gpui::test]
 fn a_hidden_list_leaves_the_keys_to_a_visible_picker(cx: &mut TestAppContext) {
-    let (view, cx) = kept_open(cx, true);
+    let (view, ref mut cx) = kept_open(cx, true);
     let log = view.read_with(cx, |view, _| view.state.2.clone());
     assert!(shows(cx, "list-panel"));
     update(&view, cx, |state| state.0 = true);
@@ -1532,7 +1536,7 @@ fn a_hidden_list_leaves_the_keys_to_a_visible_picker(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_refused_name_has_the_keyboard_when_its_list_returns(cx: &mut TestAppContext) {
-    let (view, cx) = kept_open(cx, false);
+    let (view, ref mut cx) = kept_open(cx, false);
     let log = view.read_with(cx, |view, _| view.state.2.clone());
     click(cx, "row-rename");
     type_text(cx, "Draft");
@@ -1555,7 +1559,7 @@ fn a_rename_requested_while_hidden_waits(cx: &mut TestAppContext) {
         let other = cx.update(|cx| cx.focus_handle());
         // Shown, busy, requested.
         let state = (true, was_busy, was_busy, other.clone(), way);
-        let (view, cx) = open(
+        let (view, ref mut cx) = open(
             cx,
             state,
             |(shown, busy, requested, other, way), window, cx| {
@@ -1583,6 +1587,7 @@ fn a_rename_requested_while_hidden_waits(cx: &mut TestAppContext) {
         update(&view, cx, |state| state.0 = true);
         // The section has no height yet in its first frame.
         frame(cx, Duration::from_secs(1));
+        settle(cx);
         assert!(shows(cx, "row-field"), "{way:?}, busy before: {was_busy}");
         assert!(!cx.update(|window, _| other.is_focused(window)));
     }
@@ -1608,7 +1613,7 @@ fn a_save_that_ends_out_of_view_leaves_the_keys_alone(cx: &mut TestAppContext) {
                 accept,
                 log: Log::default(),
             };
-            let (view, cx) = open(cx, state, |state, window, cx| {
+            let (view, ref mut cx) = open(cx, state, |state, window, cx| {
                 let (accept, picks) = (state.accept, state.log.clone());
                 let trigger = div().size(px(30.));
                 let items = [EditableItem::new("a", "a")];

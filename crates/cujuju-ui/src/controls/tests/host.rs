@@ -8,7 +8,7 @@ use gpui::{FocusHandle, ScrollHandle, StyleRefinement, point};
 #[gpui::test]
 fn scrollbar_measures_overflow_pages_and_drags_outside(cx: &mut TestAppContext) {
     let scroll = ScrollHandle::new();
-    let (view, cx) = open(cx, (scroll.clone(), true), |(scroll, long), _, _| {
+    let (view, ref mut cx) = open(cx, (scroll.clone(), true), |(scroll, long), _, _| {
         let style = ScrollbarStyle {
             width: px(20.),
             step: px(30.),
@@ -33,16 +33,16 @@ fn scrollbar_measures_overflow_pages_and_drags_outside(cx: &mut TestAppContext) 
     assert_eq!(cx.debug_bounds("body").unwrap().size.width, px(180.));
     let x = bar.center().x;
     cx.simulate_click(point(x, bar.bottom() - px(5.)), Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(scroll.offset().y, -px(30.));
     cx.simulate_click(bar.center(), Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(scroll.offset().y, -px(230.));
     let thumb = center(cx, "vertical-thumb");
     cx.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::none());
     let outside = bar.bottom_right() + point(px(70.), px(70.));
     cx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(scroll.offset().y, -scroll.max_offset().y);
     cx.simulate_mouse_move(thumb, None, Modifiers::none());
     cx.simulate_mouse_move(thumb, MouseButton::Left, Modifiers::none());
@@ -52,7 +52,7 @@ fn scrollbar_measures_overflow_pages_and_drags_outside(cx: &mut TestAppContext) 
         v.state.1 = false;
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     frame(cx, Duration::ZERO);
     assert!(cx.debug_bounds("vertical-bar").is_none());
     assert_eq!(cx.debug_bounds("body").unwrap().size.width, px(200.));
@@ -75,7 +75,7 @@ fn modal_cycles_dismisses_and_restores_the_host_trigger(cx: &mut TestAppContext)
         first: cx.focus_handle().tab_stop(true),
         last: cx.focus_handle().tab_stop(true),
     });
-    let (view, cx) = open(cx, page, |page, _, cx| {
+    let (view, ref mut cx) = open(cx, page, |page, _, cx| {
         let owner = cx.weak_entity();
         let trigger = button_from(div().id("trigger").child("Show"), "Show")
             .on_click(cx.listener(|v, _, _, cx| {
@@ -136,7 +136,7 @@ fn modal_cycles_dismisses_and_restores_the_host_trigger(cx: &mut TestAppContext)
     assert!(a11y_tree(cx).contains("Devices"));
     assert!(focused(cx, |p| &p.first));
     cx.update(|window, cx| window.focus(&view.read(cx).state.trigger.clone(), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         focused(cx, |p| &p.first),
         "the page cannot take focus through a modal"
@@ -163,7 +163,7 @@ fn modal_cycles_dismisses_and_restores_the_host_trigger(cx: &mut TestAppContext)
             cx.notify();
         });
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         focused(cx, |p| &p.trigger),
         "owner unmount restores focus from a child"
@@ -172,14 +172,14 @@ fn modal_cycles_dismisses_and_restores_the_host_trigger(cx: &mut TestAppContext)
     frame(cx, Duration::ZERO);
     let outside = center(cx, "Show");
     cx.simulate_click(outside, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.debug_bounds("panel").is_none());
     assert!(focused(cx, |p| &p.trigger));
 }
 
 #[gpui::test]
 fn width_dependent_scrollbar_layout_settles(cx: &mut TestAppContext) {
-    let (view, cx) = open(
+    let (view, ref mut cx) = open(
         cx,
         (ScrollHandle::new(), std::cell::Cell::new(0), 190.),
         |(scroll, renders, height), _, _| {
@@ -211,7 +211,7 @@ fn width_dependent_scrollbar_layout_settles(cx: &mut TestAppContext) {
         v.state.2 = 220.;
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     frame(cx, Duration::ZERO);
     assert_eq!(cx.debug_bounds("viewport").unwrap().size.width, px(200.));
 }
@@ -225,7 +225,7 @@ fn modal_restores_focus_on_removal_with_a_retained_middle_control(cx: &mut TestA
             cx.focus_handle().tab_stop(true),
         ]
     });
-    let (view, cx) = open(
+    let (view, ref mut cx) = open(
         cx,
         (handles, false),
         |([opener, scope, last], open), _, _| {
@@ -259,7 +259,7 @@ fn modal_restores_focus_on_removal_with_a_retained_middle_control(cx: &mut TestA
         view.state.1 = true;
         cx.notify();
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     frame(cx, Duration::ZERO);
     let held = cx.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -276,7 +276,7 @@ fn modal_restores_focus_on_removal_with_a_retained_middle_control(cx: &mut TestA
             held
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(cx.update(|window, cx| view.read(cx).state.0[0].is_focused(window)));
     drop(held);
 }

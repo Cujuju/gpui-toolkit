@@ -5,7 +5,7 @@ use gpui::{Axis, ScrollHandle, point};
 #[gpui::test]
 fn horizontal_scroll_area_pages_and_drags_beyond_the_track(cx: &mut TestAppContext) {
     let scroll = ScrollHandle::new();
-    let (_view, cx) = open(cx, scroll.clone(), |handle, _, _| {
+    let (_view, ref mut cx) = open(cx, scroll.clone(), |handle, _, _| {
         ScrollArea::new(
             div()
                 .id("wide")
@@ -22,12 +22,12 @@ fn horizontal_scroll_area_pages_and_drags_beyond_the_track(cx: &mut TestAppConte
     let bounds = scroll.bounds();
     let at = |x| point(bounds.left() + px(x), bounds.bottom() - px(5.));
     cx.simulate_click(at(140.), Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(scroll.offset(), point(-px(200.), px(0.)));
     cx.simulate_mouse_down(at(75.), MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(at(240.), MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_up(at(240.), MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(scroll.offset().x, -scroll.max_offset().x);
 }
 
@@ -35,7 +35,7 @@ fn horizontal_scroll_area_pages_and_drags_beyond_the_track(cx: &mut TestAppConte
 fn list_pages_in_the_reserved_gutter_only(cx: &mut TestAppContext) {
     let list = gpui::UniformListScrollHandle::new();
     let scroll = list.0.borrow().base_handle.clone();
-    let (_view, cx) = open(cx, list, |handle, _, _| {
+    let (_view, ref mut cx) = open(cx, list, |handle, _, _| {
         let rows = gpui::uniform_list("rows", 40, |range, _, _| {
             range.map(|_| div().h(px(20.))).collect::<Vec<_>>()
         })
@@ -53,17 +53,17 @@ fn list_pages_in_the_reserved_gutter_only(cx: &mut TestAppContext) {
     assert_eq!(bounds.size.width, px(190.));
     let at = |x| point(bounds.left() + px(x), bounds.center().y);
     cx.simulate_click(at(185.), Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(scroll.offset().y, px(0.));
     cx.simulate_click(at(195.), Modifiers::none());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(scroll.offset().y, -bounds.size.height);
 }
 
 #[gpui::test]
 fn shrinking_content_cancels_a_thumb_drag(cx: &mut TestAppContext) {
     let scroll = ScrollHandle::new();
-    let (view, cx) = open(cx, (scroll.clone(), true), |(handle, long), _, _| {
+    let (view, ref mut cx) = open(cx, (scroll.clone(), true), |(handle, long), _, _| {
         ScrollArea::new(
             div()
                 .id("scroll")
@@ -117,7 +117,7 @@ fn retina_gutter_settles_with_half_pixel_overflow(cx: &mut TestAppContext) {
 }
 
 fn check_gutter(cx: &mut TestAppContext, aspect: f32, height: f32, flex: bool) {
-    let (view, cx) = open(
+    let (view, ref mut cx) = open(
         cx,
         (std::cell::Cell::new(0), aspect, height, flex),
         |(renders, aspect, height, flex), _, _| {
