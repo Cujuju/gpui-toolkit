@@ -123,6 +123,15 @@ Call `into_div(window, cx)` to append a caption or tooltip. Place a
 so the segment owns focus and keyboard navigation. Put [`title_bar::drag_area`](crates/cujuju-ui/src/title_bar.rs)
 beside custom caption buttons. See the Controls page and the Surfaces blur window.
 
+Use [`form_field` and `input_group`](crates/cujuju-ui/src/controls/form.rs) for a
+label above a field and actions joined to its edge. For a switch with a custom track
+and thumb, pass both to `switch_from` and attach the action before `into_div`.
+
+For an [embedded drawer](crates/cujuju-ui/src/modal.rs), place `dialog_backdrop` in a
+positioned parent. Supply a named `dialog_frame`, header, scrollable body and footer
+to `drawer`. The host handles Escape and restores focus. Call `cycle_panel_focus`
+on Tab with non-tab-stop handles on the frame and after its last child.
+
 Mount [`modal`](crates/cujuju-ui/src/modal.rs) while the dialog is open. Keep the frame scope
 stable and track the last enabled tab stop on its final control. Remove the modal to restore
 focus. The [Shortcuts example](playground/src/surfaces.rs) combines a custom dialog with

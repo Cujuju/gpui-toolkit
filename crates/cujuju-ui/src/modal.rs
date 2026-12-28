@@ -176,16 +176,10 @@ impl RenderOnce for Modal {
             state.layer.clone()
         });
         layer.place_in_tree(None, window, cx);
-        let frame = self
-            .frame
-            .role(Role::Dialog)
-            .aria_label(self.title)
-            .tab_group()
+        let frame = dialog_frame(self.frame, self.title)
             .track_focus(&self.scope)
-            .occlude()
             .host_style(self.style.as_ref().map(|s| &s.frame))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(|_, _, cx| cx.stop_propagation());
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let size = window.viewport_size();
         let weak = state.downgrade();
         let backdrop = div()
@@ -209,5 +203,79 @@ impl RenderOnce for Modal {
             })
             .child(frame);
         floating(&layer, backdrop, |_, _, _| Some(Point::default()))
+    }
+}
+
+/// A modal confined to its positioned parent. The host owns mounting, focus and Escape.
+pub fn dialog_backdrop(
+    id: impl Into<ElementId>,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .absolute()
+        .inset_0()
+        .occlude()
+        .flex()
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_dismiss(window, cx);
+        })
+}
+
+/// Keep clicks in a named panel from dismissing its backdrop.
+pub fn dialog_frame(frame: Stateful<Div>, title: impl Into<SharedString>) -> Stateful<Div> {
+    frame
+        .occlude()
+        .role(Role::Dialog)
+        .aria_label(title)
+        .tab_group()
+        .on_click(|_, _, cx| cx.stop_propagation())
+}
+
+/// Dock a panel at the right edge with fixed header and footer around a scrolling body.
+/// Supply a styled backdrop and a named frame from [dialog_frame].
+pub fn drawer(
+    backdrop: Stateful<Div>,
+    frame: Stateful<Div>,
+    header: Div,
+    body: impl IntoElement,
+    footer: Div,
+) -> Stateful<Div> {
+    backdrop.items_stretch().justify_end().child(
+        frame
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .max_w(gpui::relative(1.))
+            .child(header.flex_none())
+            .child(body)
+            .child(footer.flex_none()),
+    )
+}
+
+/// Cycle through an embedded panel bounded by two non-tab-stop handles.
+/// Track scope on the panel and end on an empty element after its last child.
+pub fn cycle_panel_focus(
+    scope: &FocusHandle,
+    end: &FocusHandle,
+    reverse: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let step = |w: &mut Window, cx: &mut App| {
+        if reverse {
+            w.focus_prev(cx)
+        } else {
+            w.focus_next(cx)
+        }
+    };
+    step(window, cx);
+    if !scope.contains_focused(window, cx) {
+        window.focus(if reverse { end } else { scope }, cx);
+        step(window, cx);
+        if !scope.contains_focused(window, cx) {
+            window.focus(scope, cx);
+        }
     }
 }

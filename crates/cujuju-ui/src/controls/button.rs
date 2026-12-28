@@ -23,6 +23,7 @@ pub struct Button {
     label: SharedString,
     style: Option<Box<ButtonStyle>>,
     pub(super) disabled: bool,
+    switch: Option<bool>,
     click: Option<OnRef<ClickEvent>>,
 }
 
@@ -40,11 +41,17 @@ pub fn button_from(target: Stateful<Div>, label: impl Into<SharedString>) -> But
         label: label.into(),
         style: None,
         disabled: false,
+        switch: None,
         click: None,
     }
 }
 
 impl Button {
+    pub(super) fn with_switch_state(mut self, checked: bool) -> Self {
+        self.switch = Some(checked);
+        self
+    }
+
     #[must_use]
     pub fn with_style(mut self, style: ButtonStyle) -> Self {
         self.style = Some(Box::new(style));
@@ -71,7 +78,10 @@ impl Button {
         let target = self
             .target
             .debug_selector(|| self.label.to_string())
-            .role(Role::Button)
+            .map(|d| match self.switch {
+                Some(checked) => d.role(Role::Switch).aria_toggled(checked.into()),
+                None => d.role(Role::Button),
+            })
             .aria_label(self.label)
             .report_disabled(self.disabled)
             .host_style(self.style.as_ref().map(|s| &s.base));
