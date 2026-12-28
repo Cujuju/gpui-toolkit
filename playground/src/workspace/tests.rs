@@ -76,3 +76,41 @@ fn open_panels_are_named_for_assistive_technology(cx: &mut TestAppContext) {
     click("section-files", cx);
     crate::check_accessible("path columns", cx);
 }
+
+#[gpui::test]
+fn dock_counter_exposes_button_role_name_and_focus_without_duplicates(cx: &mut TestAppContext) {
+    let (_, ref mut cx) = open("section-dock", cx);
+    cx.update(|window, _| window.activate_window());
+    click("activator-properties", cx);
+    click("pin-properties", cx);
+    click("activator-explorer", cx);
+    click("pin-explorer", cx);
+
+    let nodes = crate::check_accessible("dock counters", cx);
+    let initial_counters: Vec<_> = nodes
+        .iter()
+        .filter(|aria| aria["role"] == "Button" && aria["label"] == "Clicked 0 times")
+        .collect();
+    assert_eq!(initial_counters.len(), 2, "{nodes:?}");
+
+    // Clicking increments the panel's counter and updates its accessible name.
+    click("count-Properties", cx);
+    let nodes = crate::check_accessible("dock counter clicked", cx);
+    let updated: Vec<_> = nodes
+        .iter()
+        .filter(|aria| aria["role"] == "Button" && aria["label"] == "Clicked 1 times")
+        .collect();
+    assert_eq!(updated.len(), 1, "{nodes:?}");
+
+    // Focus stays on the counter button node rather than falling back to the window root.
+    cx.update(|window, _| {
+        let update = window.last_a11y_tree_update().expect("a11y tree captured");
+        let (_, focused) = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == update.focus)
+            .expect("focused node present in tree");
+        assert_eq!(focused.role(), gpui::Role::Button);
+        assert_eq!(focused.label(), Some("Clicked 1 times"));
+    });
+}

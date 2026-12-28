@@ -11,7 +11,8 @@ use cujuju_workspace::dock::{
     PanelSpec, RailOverflow, RailSide,
 };
 use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, ScrollHandle, Window, div, prelude::*, px, rgb,
+    AnyElement, App, Context, Entity, IntoElement, Role, ScrollHandle, Window, div, prelude::*, px,
+    rgb,
 };
 
 const DOCK_PX: f32 = 420.;
@@ -73,6 +74,8 @@ impl Render for Body {
                 div()
                     .id("count")
                     .debug_selector(|| format!("count-{}", self.title))
+                    .role(Role::Button)
+                    .aria_label(clicks.clone())
                     .focusable()
                     .tab_stop(true)
                     .px_2()

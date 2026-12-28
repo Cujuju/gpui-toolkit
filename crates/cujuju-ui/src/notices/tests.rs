@@ -1471,3 +1471,83 @@ fn an_inline_center_takes_no_place_in_the_layout(cx: &mut TestAppContext) {
         assert_eq!(last.bottom(), column.bottom(), "shown: {shown}");
     }
 }
+
+/// Hosts the center inside a sidebar-shifted, padded container like the playground.
+struct ShiftedHost(Entity<NoticeCenter>);
+
+const SIDEBAR_SHIFT_PX: f32 = 208.;
+const CONTENT_PAD_PX: f32 = 24.;
+
+impl Render for ShiftedHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .child(div().flex_none().w(px(SIDEBAR_SHIFT_PX)).h_full())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .p(px(CONTENT_PAD_PX))
+                    .child(self.0.clone()),
+            )
+    }
+}
+
+#[gpui::test]
+fn inline_notice_a11y_bounds_stay_inside_viewport_from_shifted_host(cx: &mut TestAppContext) {
+    const SETTLED_AFTER_ENTER: Duration = Duration::from_millis(300);
+    let center = cx.new(NoticeCenter::new);
+    let held = center.clone();
+    let (_, ref mut cx) = cx.add_window_view(|_, _| ShiftedHost(held));
+    cx.simulate_resize(gpui::size(px(1008.), px(738.)));
+    center.update(cx, |s, cx| {
+        _ = s.show(input(), cx);
+    });
+    cx.run_until_parked_with_frame();
+    cx.advance_clock(SETTLED_AFTER_ENTER);
+    cx.simulate_accessibility_activation();
+
+    for scale in [1.0_f32, 1.5_f32] {
+        cx.simulate_scale_factor_change(scale);
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked_with_frame();
+
+        cx.update(|window, _| {
+            let update = window.last_a11y_tree_update().expect("a11y tree captured");
+            let viewport = window.viewport_size();
+            let max_x = f64::from(f32::from(viewport.width) * scale);
+            let max_y = f64::from(f32::from(viewport.height) * scale);
+
+            let mut cards = 0;
+            let mut pins = 0;
+            for (_, node) in &update.nodes {
+                if node.role() != gpui::Role::Button {
+                    continue;
+                }
+                match node.label() {
+                    Some("Saved") => {
+                        cards += 1;
+                        let rect = node.bounds().expect("card has bounds");
+                        assert!(
+                            rect.x0 >= 0. && rect.y0 >= 0. && rect.x1 <= max_x && rect.y1 <= max_y,
+                            "scale {scale}: card rect {rect:?} outside (0,0,{max_x},{max_y})"
+                        );
+                    }
+                    Some("Pin") => {
+                        pins += 1;
+                        let rect = node.bounds().expect("pin has bounds");
+                        assert!(
+                            rect.x0 >= 0. && rect.y0 >= 0. && rect.x1 <= max_x && rect.y1 <= max_y,
+                            "scale {scale}: pin rect {rect:?} outside (0,0,{max_x},{max_y})"
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(cards, 1, "scale {scale}: expected one notice card node");
+            assert_eq!(pins, 1, "scale {scale}: expected one Pin button node");
+        });
+    }
+}
