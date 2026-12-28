@@ -5,6 +5,7 @@ mod chips;
 mod control_options;
 mod editable;
 mod focus;
+mod form;
 mod hidden;
 mod hold_action;
 mod hold_keys;
