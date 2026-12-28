@@ -323,10 +323,12 @@ Known limits: a process running as the user can change files between the last ch
 launch. On filesystems or platforms without atomic exchange, a crash between the two renames leaves
 the old app in its recorded `.old.*` folder until `recover_interrupted_swap` runs. On Windows a
 competing installer that only writes after the guard's final check and installer launch can still
-race the launched installer. Per-user NSIS 3.11 no-elevation fixtures (`e474829` +
-`verify/windows-nsis`) verified `update-seed.bin` and delta updates, relaunch and no-relaunch
-flows, stale downgrade guards, and tamper refusal; per-machine NSIS installs and interactive UAC
-prompts remain open in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24). On macOS the
+race the launched installer. Three per-user NSIS 3.11 no-elevation scenarios (plus one fixture
+entry, 4/4 in [#119](https://github.com/Cujuju/gpui-toolkit/pull/119) at `c5ef50d`,
+[report](https://github.com/Cujuju/gpui-toolkit/issues/24#issuecomment-8139375585)) verified
+`update-seed.bin` and 76.6% delta reuse, relaunch and no-relaunch flows, stale downgrade guards,
+and tamper refusal; per-machine NSIS installs, interactive UAC prompts, and Authenticode signing
+remain open in [#24](https://github.com/Cujuju/gpui-toolkit/issues/24). On macOS the
 helper always starts a new copy, because LaunchServices can still pick the one that just quit. An app
 that allows only one copy must check for another when it starts.
 
