@@ -13,6 +13,9 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
+        if self.masked {
+            return None;
+        }
         let bytes = self.editor.bytes(range);
         *actual = Some(self.editor.utf16(bytes.clone()));
         Some(self.text()[bytes].to_owned())

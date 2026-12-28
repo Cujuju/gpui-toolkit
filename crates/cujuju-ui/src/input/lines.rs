@@ -115,7 +115,8 @@ impl TextInput {
         range: Range<usize>,
         bounds: Bounds<Pixels>,
     ) -> Vec<Bounds<Pixels>> {
-        let bytes = self.editor.bytes(range);
+        let bytes = self.display_range(self.editor.bytes(range));
+        let display = self.display_text();
         let row_height = self.row_height(bounds);
         self.lines
             .iter()
@@ -123,7 +124,7 @@ impl TextInput {
             .filter_map(|(row, line)| {
                 let start = bytes.start.max(line.start);
                 let end = bytes.end.min(line.start + line.shaped.text.len());
-                if start > end || !line.current(self.text()) {
+                if start > end || !line.current(&display) {
                     return None;
                 }
                 let y = bounds.top() + row_height * row as f32;

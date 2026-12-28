@@ -51,6 +51,11 @@ for additional bindings. Set `TextInputStyle::row_height` on plain multiline fie
 match the height available in the host. Use `.tab_stop(false)` for a directly focused
 editor that should stay out of the toolbar Tab order.
 
+Use `.masked(true)` for password fields. Masking hides the accessibility value,
+blocks copy and cut, and withholds text from native range queries. The host still
+has access through `text()`. Use `set_masked` to reveal the value or hide it again
+without changing the selection.
+
 Use `.with_style(...)` for per-control overrides. For example, give `SegStyle::active`
 a GPUI `StyleRefinement` with your fill, border and text colors. Unset fields retain the
 control defaults. See the [pickers and segments](playground/src/controls.rs) and

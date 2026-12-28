@@ -1,4 +1,5 @@
 //! Focusable text input with native clipboard, selection and composition.
+mod display;
 #[cfg(test)]
 mod embed_tests;
 mod ime;
@@ -107,6 +108,7 @@ pub struct TextInput {
     bounds: Option<Bounds<Pixels>>,
     scroll: Pixels,
     selecting: bool,
+    masked: bool,
     plain: bool,
     disabled: bool,
     tab_stop: bool,
@@ -124,6 +126,7 @@ impl TextInput {
             bounds: None,
             scroll: Pixels::default(),
             selecting: false,
+            masked: false,
             plain: false,
             style: TextInputStyle::default(),
             disabled: false,
@@ -224,7 +227,7 @@ impl TextInput {
     }
     fn copy(&self, cx: &mut App) {
         let range = self.editor.selection();
-        if !range.is_empty() {
+        if !self.masked && !range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(self.text()[range].to_owned()));
         }
     }
@@ -232,10 +235,12 @@ impl TextInput {
         let bounds = self.bounds?;
         let row = ((position.y - bounds.top()) / self.row_height(bounds)).floor() as usize;
         let line = self.lines.get(row).or_else(|| self.lines.last())?;
-        if !line.current(self.text()) {
+        let display = self.display_text();
+        if !line.current(&display) {
             return None;
         }
-        Some(
+        self.source_offset(
+            &display,
             line.start
                 + line
                     .shaped
@@ -255,8 +260,8 @@ impl TextInput {
         if let Some(i) = self.hit(event.position) {
             self.editor.move_to(i, event.modifiers.shift);
             match event.click_count {
-                2 => self.editor.select_word(i),
-                3.. => self.editor.select(0..self.text().len()),
+                2 if !self.masked => self.editor.select_word(i),
+                2.. => self.editor.select(0..self.text().len()),
                 _ => {}
             }
             self.selection_changed(window, cx);
@@ -277,7 +282,9 @@ impl Render for TextInput {
             .id(("input", cx.entity_id()))
             .track_focus(&self.focus.clone().tab_stop(self.tab_stop && !self.disabled))
             .key_context(INPUT_CONTEXT)
-            .role(if self.rows > 1 {
+            .role(if self.masked {
+                Role::PasswordInput
+            } else if self.rows > 1 {
                 Role::MultilineTextInput
             } else {
                 Role::TextInput
@@ -287,7 +294,7 @@ impl Render for TextInput {
             .when(self.rows > 1, |field| {
                 field.on_key_down(cx.listener(Self::line_key))
             })
-            .aria_value(self.text().to_owned())
+            .when(!self.masked, |d| d.aria_value(self.text().to_owned()))
             .when(!self.placeholder.is_empty(), |s| {
                 s.aria_placeholder(self.placeholder.clone())
             })
@@ -322,7 +329,7 @@ impl Render for TextInput {
             .on_action(cx.listener(|s, _: &SelectAll, w, c| s.select_all(w, c)))
             .on_action(cx.listener(|s, _: &Copy, _, c| s.copy(c)))
             .on_action(cx.listener(|s, _: &Cut, w, c| {
-                if !s.disabled && !s.editor.selection().is_empty() {
+                if !s.masked && !s.disabled && !s.editor.selection().is_empty() {
                     s.copy(c);
                     s.edit(w, c, |editor| editor.delete(false));
                 }

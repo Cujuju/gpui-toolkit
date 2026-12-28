@@ -44,7 +44,9 @@ impl TextInput {
                 let s = input.read(cx);
                 let style = window.text_style();
                 let palette = theme(window, cx);
-                let cursor = s.editor.cursor();
+                let display = s.display_text();
+                let cursor = s.display_offset(s.editor.cursor());
+                let marked = s.editor.marked().map(|range| s.display_range(range));
                 // A host can be shorter than the rows asked for.
                 let rows = if rows > 1 {
                     let fitting = (bounds.size.height / s.row_height(bounds)) as usize;
@@ -52,11 +54,10 @@ impl TextInput {
                 } else {
                     rows
                 };
-                let row = s.text()[..cursor].bytes().filter(|b| *b == b'\n').count();
+                let row = display[..cursor].bytes().filter(|b| *b == b'\n').count();
                 let first = (row + 1).saturating_sub(rows);
                 let mut start = 0;
-                let lines = s
-                    .text()
+                let lines = display
                     .split('\n')
                     .map(|text| {
                         let offset = start;
@@ -74,9 +75,8 @@ impl TextInput {
                             underline: None,
                             strikethrough: None,
                         };
-                        let runs = if let Some(mark) = s
-                            .editor
-                            .marked()
+                        let runs = if let Some(mark) = marked
+                            .as_ref()
                             .filter(|m| m.end > start && m.start < start + text.len())
                         {
                             let a = mark.start.saturating_sub(start);
@@ -134,7 +134,7 @@ impl TextInput {
                         .max(px(0.))
                 };
                 let row_height = s.row_height(bounds);
-                let selection = s.editor.selection();
+                let selection = s.display_range(s.editor.selection());
                 let focus = s.focus.clone();
                 let disabled = s.disabled;
                 let hint = s.text().is_empty().then(|| {

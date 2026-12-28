@@ -119,3 +119,102 @@ fn opt_in_lines_keep_breaks_and_report_each_utf16_rectangle(cx: &mut TestAppCont
     });
     field.read_with(cx, |s, _| assert_eq!(s.text(), "🪐\nnew"));
 }
+
+#[gpui::test]
+fn masked_input_protects_clipboard_native_queries_and_accessibility(cx: &mut TestAppContext) {
+    cx.update(bind_input_keys);
+    let (field, cx) = cx.add_window_view(|w, cx| {
+        let field = TextInput::new("a🪐東京", cx)
+            .aria_label("Hidden field")
+            .masked(true);
+        w.focus(&field.focus, cx);
+        field
+    });
+    cx.simulate_accessibility_activation();
+    cx.write_to_clipboard(ClipboardItem::new_string("unchanged".into()));
+    let cmd = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    cx.simulate_keystrokes(&format!("{cmd}-a {cmd}-c {cmd}-x"));
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        let tree = format!("{:?}", w.debug_a11y_tree_json());
+        assert!(
+            tree.contains("Hidden field") && !tree.contains("東京"),
+            "{tree}"
+        );
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            "unchanged"
+        );
+        field.update(cx, |s, cx| {
+            assert_eq!(s.lines[0].shaped.text.as_ref(), "••••");
+            assert_eq!(s.text(), "a🪐東京");
+            assert_eq!(s.selection_utf16(), 0..5);
+            assert!(s.text_for_range(0..5, &mut None, w, cx).is_none());
+            let bounds = s.bounds.unwrap();
+            for index in [0, 1, 3, 4, 5] {
+                let rect = s.bounds_for_range(index..index, bounds, w, cx).unwrap();
+                assert_eq!(s.character_index_for_point(rect.origin, w, cx), Some(index));
+            }
+            s.set_masked(false, w, cx);
+            assert_eq!(s.selection_utf16(), 0..5);
+            assert_eq!(
+                s.text_for_range(0..5, &mut None, w, cx).as_deref(),
+                Some("a🪐東京")
+            );
+        });
+    });
+    cx.simulate_keystrokes(&format!("{cmd}-c"));
+    cx.update(|w, cx| {
+        assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "a🪐東京");
+        field.update(cx, |s, cx| s.set_masked(true, w, cx));
+    });
+    cx.run_until_parked();
+    cx.update(|w, _| assert!(!format!("{:?}", w.debug_a11y_tree_json()).contains("東京")));
+}
+
+#[gpui::test]
+fn masked_composition_keeps_utf16_offsets_across_lines(cx: &mut TestAppContext) {
+    let (field, cx) = cx.add_window_view(|w, cx| {
+        let field = TextInput::multiline("🪐\na", 2, cx).masked(true);
+        w.focus(&field.focus, cx);
+        field
+    });
+    cx.update(|w, cx| {
+        field.update(cx, |s, cx| {
+            s.replace_and_mark_text_in_range(None, "語", Some(1..1), w, cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        field.update(cx, |s, cx| {
+            assert_eq!(s.marked_text_range(w, cx), Some(4..5));
+            assert_eq!(s.lines[1].shaped.text.as_ref(), "••");
+            let rects = s.selection_bounds_for_range(0..5, s.bounds.unwrap(), w, cx);
+            assert_eq!(rects.len(), 2);
+            assert_eq!(s.character_index_for_point(rects[1].origin, w, cx), Some(3));
+            s.replace_text_in_range(None, "字", w, cx);
+            assert_eq!(s.text(), "🪐\na字");
+        })
+    });
+}
+
+#[gpui::test]
+fn masked_double_click_selects_the_whole_value(cx: &mut TestAppContext) {
+    let (field, cx) = cx.add_window_view(|_, cx| TextInput::new("one-two", cx).masked(true));
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        field.update(cx, |s, cx| {
+            let event = MouseDownEvent {
+                position: s.bounds.unwrap().origin,
+                click_count: 2,
+                ..Default::default()
+            };
+            s.press(&event, w, cx);
+            assert_eq!(s.editor.selection(), 0..s.text().len());
+        });
+    });
+}
