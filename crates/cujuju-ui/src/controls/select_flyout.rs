@@ -106,6 +106,8 @@ pub struct SelectFlyout {
     occlude_backdrop: bool,
     round_offset: bool,
     scroll_panel: bool,
+    scrollbar: Option<gpui::Hsla>,
+    selected_highlight: Option<gpui::StyleRefinement>,
     truncate_labels: bool,
     trigger: Option<TriggerBuilder>,
     placement: Placement,
@@ -143,6 +145,8 @@ pub fn select_flyout(
         occlude_backdrop: false,
         round_offset: false,
         scroll_panel: false,
+        scrollbar: None,
+        selected_highlight: None,
         truncate_labels: false,
         placement: Placement::BelowStart,
         style: None,
@@ -191,6 +195,21 @@ impl SelectFlyout {
     #[must_use]
     pub fn scroll_panel(mut self) -> Self {
         self.scroll_panel = true;
+        self
+    }
+
+    /// Scroll the whole panel with a draggable scrollbar when it overflows.
+    #[must_use]
+    pub fn panel_scrollbar(mut self, color: gpui::Hsla) -> Self {
+        self.scroll_panel = true;
+        self.scrollbar = Some(color);
+        self
+    }
+
+    /// Refine a selected row when active or independently hovered.
+    #[must_use]
+    pub fn selected_highlight(mut self, style: gpui::StyleRefinement) -> Self {
+        self.selected_highlight = Some(style);
         self
     }
 
@@ -337,6 +356,7 @@ impl RenderOnce for SelectFlyout {
             occlude_backdrop: self.occlude_backdrop,
             round_offset: self.round_offset,
             scroll_panel: self.scroll_panel,
+            scrollbar: self.scrollbar,
             anchor_insets: self.anchor_insets,
             independent_hover: self.style.as_ref().is_some_and(|s| s.row_hover.is_some()),
             on_commit: Rc::new(move |index, window, cx| on_change(&values[index], window, cx)),
@@ -415,6 +435,10 @@ impl RenderOnce for SelectFlyout {
                     .enumerate()
                     .map(|(index, (option, state))| {
                         let active = view.active == Some(index);
+                        let highlight = self
+                            .selected_highlight
+                            .as_ref()
+                            .filter(|_| state.selected && !active_only);
                         row(rtl)
                             .items_center()
                             .gap(px(ROW_GAP))
@@ -436,6 +460,7 @@ impl RenderOnce for SelectFlyout {
                                 row.bg(palette.accent.opacity(tint))
                                     .text_color(palette.accent)
                                     .host_style(self.style.as_ref().map(|s| &s.selected))
+                                    .when(active, |row| row.host_style(highlight))
                             })
                             .when_some(
                                 self.style
@@ -443,7 +468,7 @@ impl RenderOnce for SelectFlyout {
                                     .and_then(|s| s.row_hover.as_ref())
                                     .filter(|_| state.enabled),
                                 |row, hover| {
-                                    let hover = hover.clone();
+                                    let hover = highlight.unwrap_or(hover).clone();
                                     row.hover(move |s| s.host_style(Some(&hover)))
                                 },
                             )

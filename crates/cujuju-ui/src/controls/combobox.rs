@@ -165,6 +165,7 @@ pub(crate) struct ComboSpec {
     pub occlude_backdrop: bool,
     pub round_offset: bool,
     pub scroll_panel: bool,
+    pub scrollbar: Option<gpui::Hsla>,
     pub anchor_insets: gpui::Edges<gpui::Pixels>,
     pub independent_hover: bool,
     /// Set for a pop-out, which opens this far away on the side that has room.
@@ -587,12 +588,19 @@ pub(crate) fn combobox(
                 .flex()
                 .flex_col()
                 .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&scroll)
                 .children(rows)
+                .map(|list| match spec.scrollbar {
+                    Some(color) => super::ScrollArea::new(list, gpui::Axis::Vertical, color)
+                        .handle(&scroll)
+                        .into_any_element(),
+                    None => list
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll)
+                        .into_any_element(),
+                })
         };
         let surface = if spec.scroll_panel {
-            scroll_rows(surface).into_any_element()
+            scroll_rows(surface)
         } else {
             let content = surface
                 .flex()
