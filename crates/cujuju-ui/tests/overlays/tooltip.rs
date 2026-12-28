@@ -335,20 +335,150 @@ fn plain_trigger_exposes_accessible_name_and_description(cx: &mut TestAppContext
     assert!(
         has_aria(
             &nodes,
-            "Group",
+            "Section",
             Some("Quote summary"),
             Some("Bid: 101.2. Ask: 101.4"),
         ),
         "{nodes:?}"
     );
     assert!(
-        has_aria(&nodes, "Group", None, Some("Bid: 101.2. Ask: 101.4")),
+        has_aria(&nodes, "Section", None, Some("Bid: 101.2. Ask: 101.4")),
         "{nodes:?}"
     );
     assert!(
-        has_aria(&nodes, "Group", Some("Empty quote"), None),
+        has_aria(&nodes, "Section", Some("Empty quote"), None),
         "{nodes:?}"
     );
+}
+
+#[gpui::test]
+fn tooltip_exposes_single_description_across_hover_and_focus_without_hiding_interactive_descendants(
+    cx: &mut TestAppContext,
+) {
+    const DESC: &str = "Bid: 101.2. Ask: 101.4";
+    let count_text = |nodes: &[serde_json::Value], text: &str| {
+        nodes
+            .iter()
+            .filter(|node| {
+                let aria = &node["aria"];
+                aria["label"].as_str() == Some(text) || aria["description"].as_str() == Some(text)
+            })
+            .count()
+    };
+    let count_tooltips = |nodes: &[serde_json::Value]| {
+        nodes
+            .iter()
+            .filter(|node| node["aria"]["role"].as_str() == Some("Tooltip"))
+            .count()
+    };
+
+    let ((before, copy_focus, after), _, ref mut cx) = host(
+        cx,
+        |_, cx| {
+            (
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            )
+        },
+        |(before, copy_focus, after), _, _| {
+            let copy_focus = copy_focus.clone();
+            let tip = quote("quote")
+                .aria_label("Quote summary")
+                .focusable()
+                .interactive()
+                .extra(move |_, _| {
+                    div()
+                        .id("copy-quote")
+                        .role(gpui::Role::Button)
+                        .aria_label("Copy quote")
+                        .track_focus(&copy_focus)
+                        .w(px(60.))
+                        .h(px(20.))
+                        .child("Copy")
+                        .into_any_element()
+                });
+            div()
+                .child(place(100., 40., 100., 30.).track_focus(before))
+                .child(place(100., 100., 100., 30.).child(tip))
+                .child(place(100., 300., 100., 30.).track_focus(after))
+        },
+    );
+
+    // Before hover/focus: single description on Section trigger, no Tooltip node.
+    let nodes = a11y_nodes(cx);
+    assert_eq!(count_text(&nodes, DESC), 1, "{nodes:?}");
+    assert_eq!(count_tooltips(&nodes), 0, "{nodes:?}");
+    assert!(has_aria(
+        &nodes,
+        "Section",
+        Some("Quote summary"),
+        Some(DESC)
+    ));
+
+    // During hover: panel is visible, still a single description, interactive child is exposed.
+    cx.move_to(120., 110.);
+    assert!(cx.shows(PANEL));
+    let nodes = a11y_nodes(cx);
+    assert_eq!(count_text(&nodes, DESC), 1, "{nodes:?}");
+    assert_eq!(count_tooltips(&nodes), 0, "{nodes:?}");
+    assert!(
+        has_aria(&nodes, "Button", Some("Copy quote"), None),
+        "{nodes:?}"
+    );
+
+    // After hover leaves: panel hides, single description remains.
+    cx.move_to(500., 500.);
+    cx.wait(200);
+    assert!(!cx.shows(PANEL));
+    let nodes = a11y_nodes(cx);
+    assert_eq!(count_text(&nodes, DESC), 1, "{nodes:?}");
+    assert_eq!(count_tooltips(&nodes), 0, "{nodes:?}");
+
+    // During keyboard focus: panel opens, single description, interactive child is exposed.
+    cx.move_focus(&before);
+    cx.update(|window, cx| window.focus_next(cx));
+    cx.settle();
+    assert!(cx.shows(PANEL));
+    let nodes = a11y_nodes(cx);
+    assert_eq!(count_text(&nodes, DESC), 1, "{nodes:?}");
+    assert_eq!(count_tooltips(&nodes), 0, "{nodes:?}");
+    assert!(has_aria(
+        &nodes,
+        "Section",
+        Some("Quote summary"),
+        Some(DESC)
+    ));
+    assert!(
+        has_aria(&nodes, "Button", Some("Copy quote"), None),
+        "{nodes:?}"
+    );
+
+    // Interactive descendant inside `extra` remains focusable and keeps the panel open.
+    cx.move_focus(&copy_focus);
+    assert!(cx.has_focus(&copy_focus));
+    assert!(cx.shows(PANEL));
+    let nodes = a11y_nodes(cx);
+    assert_eq!(count_text(&nodes, DESC), 1, "{nodes:?}");
+    assert_eq!(count_tooltips(&nodes), 0, "{nodes:?}");
+    assert!(
+        has_aria(&nodes, "Button", Some("Copy quote"), None),
+        "{nodes:?}"
+    );
+
+    // Escape closes panel; single description remains on trigger.
+    cx.press("escape");
+    assert!(!cx.shows(PANEL));
+    let nodes = a11y_nodes(cx);
+    assert_eq!(count_text(&nodes, DESC), 1, "{nodes:?}");
+    assert_eq!(count_tooltips(&nodes), 0, "{nodes:?}");
+
+    // Moving focus past the trigger keeps single description.
+    cx.move_focus(&after);
+    cx.settle();
+    let nodes = a11y_nodes(cx);
+    assert_eq!(count_text(&nodes, DESC), 1, "{nodes:?}");
+    assert_eq!(count_tooltips(&nodes), 0, "{nodes:?}");
 }
 
 #[gpui::test]
@@ -396,7 +526,7 @@ fn nested_interactive_trigger_keeps_one_tab_stop_and_caller_description(cx: &mut
         "{nodes:?}"
     );
     assert!(
-        has_aria(&nodes, "Group", None, Some("Bid: 101.2. Ask: 101.4")),
+        has_aria(&nodes, "Section", None, Some("Bid: 101.2. Ask: 101.4")),
         "{nodes:?}"
     );
 
@@ -458,7 +588,7 @@ fn trigger_swap_preserves_single_tab_stop_and_descriptions_in_both_directions(
         assert!(
             has_aria(
                 &nodes,
-                "Group",
+                "Section",
                 Some("Plain quote"),
                 Some("Bid: 101.2. Ask: 101.4"),
             ),
@@ -487,13 +617,13 @@ fn trigger_swap_preserves_single_tab_stop_and_descriptions_in_both_directions(
             "{nodes:?}"
         );
         assert!(
-            has_aria(&nodes, "Group", None, Some("Bid: 101.2. Ask: 101.4")),
+            has_aria(&nodes, "Section", None, Some("Bid: 101.2. Ask: 101.4")),
             "{nodes:?}"
         );
         assert!(
             !has_aria(
                 &nodes,
-                "Group",
+                "Section",
                 Some("Plain quote"),
                 Some("Bid: 101.2. Ask: 101.4"),
             ),
