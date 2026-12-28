@@ -17,7 +17,8 @@ use crate::{
     theme::theme,
 };
 use cujuju_core::number::{
-    CommitMode, NumberSession, NumberSpec, PAGE_STEPS, SessionEnd, StepDirection, repeat_interval,
+    CommitMode, NumberSession, NumberSpec, PAGE_STEPS, SCRUB_STEP_PX, ScrubState, SessionEnd,
+    StepDirection, repeat_interval,
 };
 use gpui::{
     AccessibleAction, AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
@@ -237,6 +238,8 @@ struct NumberState {
     held: Option<StepDirection>,
     /// Whether a touch holds it. The mouse then leaves it alone, and the other way round.
     touched: bool,
+    scrub: Option<ScrubState>,
+    suppress_click: bool,
     taps: TapWatch,
     presence: Presence,
     /// The buttons that step down and up. Each can be out of view alone.
@@ -278,6 +281,8 @@ impl NumberState {
             repeat: None,
             held: None,
             touched: false,
+            scrub: None,
+            suppress_click: false,
             taps: TapWatch::default(),
             presence: Presence::default(),
             step_presence: Default::default(),
@@ -606,6 +611,7 @@ impl NumberState {
         state.update(cx, |this, _| {
             this.repeat = None;
             (this.held, this.touched) = (None, false);
+            this.scrub = None;
         });
     }
 
@@ -718,6 +724,8 @@ pub struct NumberPicker {
     segments: Vec<NumberSegment>,
     reset: Option<(f64, SharedString, SharedString)>,
     wheel: WheelMode,
+    touch_scrub: bool,
+    scrub_step_px: f32,
 }
 
 pub fn number_picker(
@@ -766,6 +774,8 @@ pub fn number_picker(
             inverted: false,
             needs_focus: false,
         },
+        touch_scrub: true,
+        scrub_step_px: SCRUB_STEP_PX,
     }
 }
 
@@ -890,6 +900,20 @@ impl NumberPicker {
     #[must_use]
     pub fn wheel(mut self, wheel: WheelMode) -> Self {
         self.wheel = wheel;
+        self
+    }
+
+    /// Enables or disables vertical touch-drag scrubbing on the value cell. Enabled by default.
+    #[must_use]
+    pub fn touch_scrub(mut self, enabled: bool) -> Self {
+        self.touch_scrub = enabled;
+        self
+    }
+
+    /// Vertical touch drag distance in pixels per step while scrubbing.
+    #[must_use]
+    pub fn scrub_step_px(mut self, step_px: f32) -> Self {
+        self.scrub_step_px = step_px;
         self
     }
 
@@ -1177,20 +1201,33 @@ impl NumberPicker {
                 }
             }
         };
-        let (keys, click) = (state.clone(), activate.clone());
+        let (keys, click, click_state) = (state.clone(), activate.clone(), state.clone());
         let (up, down) = (state.clone(), state.clone());
         let opens = collapsed || editable;
-        cell.track_focus(&this.value_focus.clone().tab_stop(true))
+        let can_scrub = !collapsed && self.touch_scrub;
+        let scrub_step_px = self.scrub_step_px;
+        cell.relative()
+            .track_focus(&this.value_focus.clone().tab_stop(true))
             .focus_visible(move |style| style.shadow(focus_ring(palette.border)))
             .when(collapsed, |cell| cell.cursor_pointer())
             .when(!collapsed && editable, |cell| cell.cursor_text())
+            .when(can_scrub, |cell| {
+                cell.child(scrub_listener(state.clone(), scrub_step_px))
+            })
             .on_a11y_action(AccessibleAction::Increment, move |_, window, cx| {
                 NumberState::step(&up, StepDirection::Up, 1, window, cx);
             })
             .on_a11y_action(AccessibleAction::Decrement, move |_, window, cx| {
                 NumberState::step(&down, StepDirection::Down, 1, window, cx);
             })
-            .on_click(move |_, window, cx| click(window, cx))
+            .on_click(move |_, window, cx| {
+                let suppressed = click_state.update(cx, |this, _| {
+                    std::mem::take(&mut this.suppress_click)
+                });
+                if !suppressed {
+                    click(window, cx);
+                }
+            })
             .capture_key_down(move |event, window, cx| {
                 let key = event.keystroke.key.as_str();
                 let enters = matches!(key, "enter" | "space") || (key == "f2" && !collapsed);
@@ -1388,6 +1425,65 @@ impl RenderOnce for HoldSensor {
             .child(presence)
             .child(hold_listener(state, direction))
     }
+}
+
+fn scrub_listener(state: Entity<NumberState>, step_px: f32) -> impl IntoElement {
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            let scrub = state.clone();
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                if !phase.bubble() {
+                    return;
+                }
+                let y = f32::from(event.position.y);
+                match event.phase {
+                    TouchPhase::Started if hitbox.is_hovered(window) => {
+                        scrub.update(cx, |this, _| {
+                            this.scrub = Some(ScrubState::start(y, step_px));
+                            this.suppress_click = false;
+                        });
+                        // Claiming the touch keeps it from becoming a scroll or a click.
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    TouchPhase::Moved if scrub.read(cx).scrub.is_some() => {
+                        let step = scrub.update(cx, |this, _| {
+                            let state = this.scrub.as_mut()?;
+                            let step = state.update(y);
+                            if state.is_active() {
+                                this.suppress_click = true;
+                            }
+                            step
+                        });
+                        if let Some((direction, steps)) = step {
+                            NumberState::step(&scrub, direction, steps, window, cx);
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    TouchPhase::Ended if scrub.read(cx).scrub.is_some() => {
+                        let was_active = scrub.update(cx, |this, _| {
+                            this.scrub.take().is_some_and(|s| s.is_active())
+                        });
+                        if !was_active {
+                            NumberState::start_editing(&scrub, window, cx);
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                    TouchPhase::Cancelled if scrub.read(cx).scrub.is_some() => {
+                        scrub.update(cx, |this, _| {
+                            this.scrub = None;
+                        });
+                    }
+                    _ => {}
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn hold_listener(state: Entity<NumberState>, direction: StepDirection) -> impl IntoElement {
