@@ -344,3 +344,6 @@ impl RenderOnce for Slider {
 
 mod paint;
 use paint::paint_slider;
+
+mod scrubber;
+pub use scrubber::{ScrubHandle, Scrubber, scrubber};

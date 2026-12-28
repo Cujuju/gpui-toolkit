@@ -74,6 +74,12 @@ For a mixed selection, pair `.mixed(true)` with `.value_text("Mixed")`. With
 `.on_drag(...)`, display previews temporarily, persist only `SliderDrag::Commit`,
 and discard the preview on `Cancel`. Keys still use the regular change listener.
 
+For precision seeking, keep a `slider::ScrubHandle` per `slider::scrubber`.
+Pointer and keyboard steps default to one unit. Use `.pointer_step(...)` for
+rounding and `.key_step(...)` for the keyboard and accessibility grid.
+Grabs and key actions notify even at unchanged values. Use `.without_keys()`
+with `handle.key(...)` for host shortcuts and `handle.cancel()` to stop a drag.
+
 The [hooks](crates/cujuju-ui/src/hooks/mod.rs) use GPUI entity and frame lifetimes.
 Keep each Escape owner in its view and route keys from a shared focus ancestor.
 Supply the panel first in `set_bounds`, followed by any anchors. For draggable views,
