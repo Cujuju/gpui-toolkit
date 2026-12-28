@@ -51,6 +51,12 @@ for additional bindings. Set `TextInputStyle::row_height` on plain multiline fie
 match the height available in the host. Use `.tab_stop(false)` for a directly focused
 editor that should stay out of the toolbar Tab order.
 
+Forward left presses on a custom frame’s padding to `TextInput::press_padding`. Update
+theme colors, accessible names and hints with `set_style`, `set_aria_label` and
+`set_placeholder` to preserve editing state. For multiline forms, use
+`.submit_on_enter()` and call `cx.stop_propagation()` in the host’s Enter handler.
+Skip submission while `is_composing()`. Shift-Enter inserts a newline.
+
 Use `.masked(true)` for password fields. Masking hides the accessibility value,
 blocks copy and cut, and withholds text from native range queries. The host still
 has access through `text()`. Use `set_masked` to reveal the value or hide it again

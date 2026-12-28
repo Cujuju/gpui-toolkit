@@ -14,9 +14,10 @@ struct Host {
 impl Render for Host {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .on_key_down(cx.listener(|host, event: &gpui::KeyDownEvent, _, _| {
-                if event.keystroke.key == "enter" {
+            .on_key_down(cx.listener(|host, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "enter" && !window.default_prevented() {
                     host.enter_keys += 1;
+                    cx.stop_propagation();
                 }
             }))
             .p(px(10.))
@@ -235,4 +236,57 @@ fn plain_rows_fit_and_hit_the_same_two_lines(cx: &mut TestAppContext) {
     input.read_with(cx, |input, _| assert_eq!(input.selection_utf16(), 3..3));
     cx.simulate_keystrokes("up");
     input.read_with(cx, |input, _| assert_eq!(input.selection_utf16(), 0..0));
+}
+
+#[gpui::test]
+fn padded_multiline_host_can_submit_and_restyle_without_losing_selection(cx: &mut TestAppContext) {
+    cx.update(bind_input_keys);
+    let (host, cx) = cx.add_window_view(|_, cx| Host {
+        enter_keys: 0,
+        height: px(66.),
+        input: cx.new(|cx| {
+            TextInput::multiline("one\ntwo", 3, cx)
+                .plain()
+                .submit_on_enter()
+        }),
+        other: cx.focus_handle(),
+    });
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    let input = host.read_with(cx, |host, _| host.input.clone());
+    cx.update(|window, cx| {
+        input.update(cx, |s, cx| {
+            let event = MouseDownEvent {
+                position: s.bounds.unwrap().origin + point(px(-4.), px(26.)),
+                click_count: 1,
+                ..Default::default()
+            };
+            s.press_padding(&event, window, cx);
+            let inside = MouseDownEvent {
+                position: s.bounds.unwrap().origin,
+                ..event
+            };
+            s.press_padding(&inside, window, cx);
+            s.set_style(
+                TextInputStyle {
+                    caret_width: px(2.),
+                    ..Default::default()
+                },
+                cx,
+            );
+            s.set_aria_label("Path".into(), cx);
+            s.set_placeholder("Destination".into(), cx);
+            assert_eq!(s.selection_utf16(), 4..4);
+        });
+    });
+    cx.run_until_parked();
+    input.read_with(cx, |s, _| assert_eq!(s.style.caret_width, px(2.)));
+    let tree = cx.update(|window, _| format!("{:?}", window.debug_a11y_tree_json()));
+    assert!(
+        tree.contains("Path") && tree.contains("Destination"),
+        "{tree}"
+    );
+    cx.simulate_keystrokes("enter shift-enter");
+    assert_eq!(text(&input, cx), "one\n\ntwo");
+    host.read_with(cx, |host, _| assert_eq!(host.enter_keys, 1));
 }
