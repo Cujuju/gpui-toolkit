@@ -2,6 +2,45 @@ use super::TextInput;
 use gpui::{Bounds, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window};
 use std::ops::Range;
 
+impl TextInput {
+    /// Discard control characters from paste and native input, preserving multiline LF.
+    #[must_use]
+    pub fn filter_controls(mut self) -> Self {
+        self.filter_controls = true;
+        self
+    }
+    pub(super) fn replace_input(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        mark: bool,
+        selection: Option<Range<usize>>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let multiline = self.rows > 1;
+        let filter = self.filter_controls;
+        self.edit(window, cx, |editor| {
+            if !filter {
+                return editor.replace(range, text, mark, selection);
+            }
+            let keep = |c: &char| !c.is_control() || (multiline && *c == '\n');
+            let remap = |end: usize| {
+                text.encode_utf16()
+                    .take(end)
+                    .filter(|unit| char::from_u32(*unit as u32).as_ref().is_none_or(keep))
+                    .count()
+            };
+            let selection = selection.map(|r| remap(r.start)..remap(r.end));
+            editor.replace(
+                range,
+                &text.chars().filter(keep).collect::<String>(),
+                mark,
+                selection,
+            );
+        });
+    }
+}
 impl EntityInputHandler for TextInput {
     fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
         !self.editor.is_read_only()
@@ -57,9 +96,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.edit(window, cx, |editor| {
-            editor.replace(range, text, false, None);
-        });
+        self.replace_input(range, text, false, None, window, cx);
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -69,9 +106,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.edit(window, cx, |editor| {
-            editor.replace(range, text, true, selection);
-        });
+        self.replace_input(range, text, true, selection, window, cx);
     }
     fn bounds_for_range(
         &mut self,

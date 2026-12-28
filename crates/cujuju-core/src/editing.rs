@@ -122,6 +122,14 @@ impl Editor {
             self.current.anchor = offset;
         }
     }
+    /// Byte offset of the grapheme immediately before a caret or visual row boundary.
+    pub fn previous_grapheme(&self, offset: usize) -> usize {
+        self.text()
+            .grapheme_indices(true)
+            .rev()
+            .find(|(i, _)| *i < offset)
+            .map_or(0, |(i, _)| i)
+    }
     pub fn step(&mut self, right: bool, extend: bool) {
         let range = self.selection();
         let cursor = self.cursor();
@@ -133,11 +141,7 @@ impl Editor {
                 .find(|(i, _)| *i > cursor)
                 .map_or(self.text().len(), |(i, _)| i)
         } else {
-            self.text()
-                .grapheme_indices(true)
-                .rev()
-                .find(|(i, _)| *i < cursor)
-                .map_or(0, |(i, _)| i)
+            self.previous_grapheme(cursor)
         };
         self.move_to(offset, extend);
     }

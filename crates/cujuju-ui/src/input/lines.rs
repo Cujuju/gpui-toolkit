@@ -75,6 +75,10 @@ impl TextInput {
             {
                 self.insert("\n", w, cx)
             }
+            "down" | "up" if let Some(target) = self.visual_target(key, w) => {
+                self.editor.move_to(target, modifiers.shift);
+                self.selection_changed(w, cx);
+            }
             "down" | "up" => {
                 let pos = self.editor.cursor();
                 let start = self.text()[..pos].rfind('\n').map_or(0, |i| i + 1);
@@ -129,7 +133,16 @@ impl TextInput {
             .filter_map(|(row, line)| {
                 let start = bytes.start.max(line.start);
                 let end = bytes.end.min(line.start + line.shaped.text.len());
-                if start > end || !line.current(&display) {
+                if start > end
+                    || !line.current(&display)
+                    || (self.soft_wrap
+                        && start == end
+                        && (!bytes.is_empty()
+                            || self
+                                .lines
+                                .get(row + 1)
+                                .is_some_and(|next| next.start == start)))
+                {
                     return None;
                 }
                 let y = bounds.top() + row_height * row as f32;

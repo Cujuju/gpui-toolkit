@@ -57,6 +57,10 @@ theme colors, accessible names and hints with `set_style`, `set_aria_label` and
 `.submit_on_enter()` and call `cx.stop_propagation()` in the host’s Enter handler.
 Skip submission while `is_composing()`. Shift-Enter inserts a newline.
 
+Use `.soft_wrap()` on multiline inputs to navigate and select by visual row.
+Use `.filter_controls()` to drop control characters from pasted and native input.
+Multiline fields keep line feeds. Neither option changes the default behavior.
+
 Use `.masked(true)` for password fields. Masking hides the accessibility value,
 blocks copy and cut, and withholds text from native range queries. The host still
 has access through `text()`. Use `set_masked` to reveal the value or hide it again
