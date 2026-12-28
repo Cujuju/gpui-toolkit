@@ -324,7 +324,7 @@ launch. On filesystems or platforms without atomic exchange, a crash between the
 the old app in its recorded `.old.*` folder until `recover_interrupted_swap` runs. On Windows a
 competing installer that only writes after the guard's final check and installer launch can still
 race the launched installer. Three per-user NSIS 3.11 no-elevation scenarios (plus one fixture
-entry, 4/4 in [#119](https://github.com/Cujuju/gpui-toolkit/pull/119) at `c5ef50d`,
+entry, 4/4 in [#119](https://github.com/Cujuju/gpui-toolkit/pull/119) at `abcc501`,
 [report](https://github.com/Cujuju/gpui-toolkit/issues/24#issuecomment-8139375585)) verified
 `update-seed.bin` and 76.6% delta reuse, relaunch and no-relaunch flows, stale downgrade guards,
 and tamper refusal; per-machine NSIS installs, interactive UAC prompts, and Authenticode signing
