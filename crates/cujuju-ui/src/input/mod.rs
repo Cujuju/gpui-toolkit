@@ -407,7 +407,7 @@ impl Render for TextInput {
                 div()
                     .overflow_hidden()
                     .when(self.plain, |s| s.h(relative(1.)))
-                    .child(self.field(cx)),
+                    .child(self.field(window, cx)),
             )
             .reveal_on_focus()
     }

@@ -344,3 +344,92 @@ fn end_before_soft_break_stays_on_grapheme_boundary(cx: &mut TestAppContext) {
         assert_eq!(s.editor.cursor(), s.lines[1].start - "e\u{301}".len())
     });
 }
+
+#[gpui::test]
+fn ime_coordinates_invalidate_only_when_focused_caret_changes(cx: &mut TestAppContext) {
+    struct ToggleHost {
+        mounted: bool,
+        input: gpui::Entity<TextInput>,
+    }
+    impl Render for ToggleHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().when(self.mounted, |d| d.child(self.input.clone()))
+        }
+    }
+
+    cx.update(bind_input_keys);
+    let (host, ref mut cx) = cx.add_window_view(|_, cx| ToggleHost {
+        mounted: true,
+        input: cx.new(|cx| TextInput::multiline("ab", 3, cx)),
+    });
+    let field = host.read_with(cx, |h, _| h.input.clone());
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            w.run_next_frame_callbacks(cx)
+        })
+    };
+
+    // Unfocused input schedules no IME coordinate invalidation.
+    assert_eq!(draw(cx), 0);
+
+    // Focusing schedules one invalidation; steady-state repaint schedules zero.
+    cx.update(|w, cx| {
+        let focus = field.read(cx).focus.clone();
+        w.focus(&focus, cx);
+    });
+    assert_eq!(draw(cx), 1);
+    cx.update(|_, cx| field.update(cx, |_, cx| cx.notify()));
+    assert_eq!(draw(cx), 0);
+
+    // Caret moves, edits, newlines, and multiline marked text each invalidate once.
+    cx.update(|w, cx| field.update(cx, |s, cx| s.insert("cd", w, cx)));
+    assert_eq!(draw(cx), 1);
+
+    cx.update(|w, cx| field.update(cx, |s, cx| s.step(false, false, w, cx)));
+    assert_eq!(draw(cx), 1);
+
+    cx.update(|w, cx| field.update(cx, |s, cx| s.insert("\n", w, cx)));
+    assert_eq!(draw(cx), 1);
+
+    // Single-line marked text shares the caret's anchor; crossing to a new line moves it.
+    cx.update(|w, cx| {
+        field.update(cx, |s, cx| {
+            s.replace_and_mark_text_in_range(None, "あ", None, w, cx);
+        });
+    });
+    assert_eq!(draw(cx), 0);
+    cx.update(|w, cx| {
+        field.update(cx, |s, cx| {
+            s.replace_and_mark_text_in_range(None, "あ\nい", None, w, cx);
+        });
+    });
+    assert_eq!(draw(cx), 1);
+
+    // Blur clears cached bounds without invalidating; refocus invalidates again.
+    cx.update(|w, cx| w.blur(cx));
+    assert_eq!(draw(cx), 0);
+    cx.update(|w, cx| {
+        let focus = field.read(cx).focus.clone();
+        w.focus(&focus, cx);
+    });
+    assert_eq!(draw(cx), 1);
+
+    // Removing a focused input without painting unfocused still invalidates when remounted.
+    cx.update(|_, cx| {
+        host.update(cx, |h, cx| {
+            h.mounted = false;
+            cx.notify();
+        });
+    });
+    assert_eq!(draw(cx), 0);
+    cx.update(|w, cx| {
+        host.update(cx, |h, cx| {
+            h.mounted = true;
+            cx.notify();
+        });
+        let focus = field.read(cx).focus.clone();
+        w.focus(&focus, cx);
+    });
+    assert_eq!(draw(cx), 1);
+}
