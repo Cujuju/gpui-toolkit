@@ -1,18 +1,42 @@
 use super::TextInput;
 use crate::theme::theme;
 use gpui::{
-    Bounds, Context, ElementInputHandler, MouseButton, MouseMoveEvent, MouseUpEvent, TextAlign,
-    TextRun, UnderlineStyle, canvas, fill, point, prelude::*, px,
+    Bounds, Context, ElementInputHandler, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInputHandler, Subscription, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
+    canvas, fill, point, prelude::*, px,
 };
 
 const SELECTION_OPACITY: f32 = 0.32;
 pub(super) const FIELD_HEIGHT: f32 = 22.;
 
+struct ImeBoundsCache {
+    bounds: Option<Bounds<Pixels>>,
+    _blur: Subscription,
+}
+
 impl TextInput {
-    pub(super) fn field(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn field(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let input = cx.entity();
         let rows = self.rows;
         let appearance = self.style;
+        let focus_for_blur = self.focus.clone();
+        let ime_cache = window.use_state(cx, |window, cx| {
+            let _blur = cx.on_blur(
+                &focus_for_blur,
+                window,
+                |cache: &mut ImeBoundsCache, _, _| {
+                    cache.bounds = None;
+                },
+            );
+            ImeBoundsCache {
+                bounds: None,
+                _blur,
+            }
+        });
         canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
@@ -224,14 +248,37 @@ impl TextInput {
                 if let Some(caret) = foreground_caret {
                     window.paint_quad(caret);
                 }
-                input.update(cx, |s, _| {
+                let focused = focus.is_focused(window) && !disabled;
+                let ime_bounds = input.update(cx, |s, _| {
                     s.bounds = Some(bounds);
                     s.lines = lines;
                     s.wrap = wrap;
                     s.scroll = scroll;
+                    focused
+                        .then(|| {
+                            let marked = s.editor.marked().map(|range| s.editor.utf16(range));
+                            let selection = UTF16Selection {
+                                range: s.editor.utf16(s.editor.selection()),
+                                reversed: s.editor.reversed(),
+                            };
+                            PlatformInputHandler::compute_ime_candidate_bounds(
+                                marked,
+                                &selection,
+                                |range| s.rectangles(range, bounds).into_iter().next(),
+                            )
+                        })
+                        .flatten()
+                });
+                let ime_changed = ime_cache.update(cx, |cache, _| {
+                    let changed = ime_bounds != cache.bounds && ime_bounds.is_some();
+                    cache.bounds = ime_bounds;
+                    changed
                 });
                 if !disabled {
                     window.handle_input(&focus, ElementInputHandler::new(bounds, input), cx);
+                }
+                if ime_changed {
+                    window.invalidate_character_coordinates();
                 }
             },
         )
