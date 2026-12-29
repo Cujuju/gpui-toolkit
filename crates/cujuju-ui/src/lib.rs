@@ -15,6 +15,7 @@ pub mod notices;
 pub mod patterns;
 pub mod popover;
 mod popup_menu;
+pub mod reorder;
 pub mod slider;
 pub mod theme;
 pub mod tiling;

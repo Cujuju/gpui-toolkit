@@ -7,6 +7,7 @@ mod foundation;
 mod log;
 mod notices;
 mod patterns;
+mod reorder;
 mod surfaces;
 #[cfg(feature = "three")]
 mod three;
@@ -59,6 +60,7 @@ const PAGES: &[Page] = &[
     Page::new("virtual-log", "Virtual log", virtual_log::demo),
     Page::new("electron-notices", "Notices", notices::demo),
     Page::new("workspace", "Workspace", workspace::demo),
+    Page::new("reorder", "Reorder", reorder::demo),
     Page::new("pattern-workshop", "Pattern workshop", patterns::demo),
     Page::new("surfaces", "Surfaces", surfaces::demo),
     Page::new("electron-updates", "App updates", updates::demo),

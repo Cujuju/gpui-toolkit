@@ -10,6 +10,10 @@ pub(crate) trait GestureOwner: Sized + 'static {
     fn pointer(&mut self) -> &mut PointerDrag;
     /// Owns Escape while a gesture runs.
     fn gesture_escape(&self) -> &EscapeOwner;
+    fn tracking_touch(&self) -> bool {
+        false
+    }
+
     /// The button that must stay down.
     fn held_button(&self) -> MouseButton {
         MouseButton::Left
@@ -40,7 +44,7 @@ pub(crate) trait GestureOwner: Sized + 'static {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.pointer().active() {
+        if self.tracking_touch() || !self.pointer().active() {
             return;
         }
         // The release happened where this window could not see it.
@@ -60,7 +64,7 @@ pub(crate) trait GestureOwner: Sized + 'static {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.button != self.held_button() {
+        if self.tracking_touch() || event.button != self.held_button() {
             return;
         }
         if let Some(end) = self.pointer().release(event) {
@@ -81,6 +85,9 @@ pub(crate) trait GestureOwner: Sized + 'static {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.tracking_touch() {
+            return;
+        }
         self.pointer().disarm();
         if event.button == MouseButton::Right {
             if self.pointer().engaged() {
