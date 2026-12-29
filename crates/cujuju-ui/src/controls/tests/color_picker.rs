@@ -170,7 +170,7 @@ fn reference_geometry_and_color(cx: &mut TestAppContext) {
         gpui::size(px(280.), px(352.))
     );
     assert_eq!(bounds(cx, "Hex").size.height, px(28.));
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     assert_eq!(
         bounds(cx, "Pick color from screen").size,
         gpui::size(px(26.), px(26.))

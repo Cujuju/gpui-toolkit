@@ -68,11 +68,14 @@ impl CompactColorPicker {
                 .child(short)
         };
         let tools = div().flex().flex_1().gap(px(t.gap));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
         let tools = tools.child(self.eyedropper(t, cx));
         let hsv = self.state.hsv();
         div()
             .w(px(WIDTH))
+            .when_some(self.sampler.error, |d, error| {
+                d.child(div().text_color(t.text).child(error))
+            })
             .child(
                 div()
                     .flex()

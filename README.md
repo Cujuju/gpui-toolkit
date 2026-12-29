@@ -102,8 +102,10 @@ Cancel in the full editor returns to the palette. Cancel in the palette restores
 opening value. Saved colors persist independently for the lifetime of the editor.
 Use `with_palette`, `with_tokens` or `with_tooltip` to customize the panel.
 `with_colors(false)` leaves the host sections and actions. The trigger reports
-`OpenChanged` for host checkpoints. On macOS, the droplet opens the system color
-sampler. Other platforms omit it when no native sampler is available.
+`OpenChanged` for host checkpoints. The droplet opens the macOS system sampler,
+a Windows crosshair spanning the virtual desktop, or an X11 crosshair.
+On Wayland, the desktop must provide the XDG Screenshot portal’s `PickColor` method.
+Click to choose a color or press Escape to cancel. Sampling preserves opacity.
 
 Use `.with_style(...)` for per-control overrides. For example, give `SegStyle::active`
 a GPUI `StyleRefinement` with your fill, border and text colors. Unset fields retain the

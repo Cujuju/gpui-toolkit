@@ -20,7 +20,6 @@ pub use trigger::ColorPicker;
 mod compact;
 mod fields;
 mod full;
-#[cfg(target_os = "macos")]
 mod sampler;
 mod surfaces;
 use fields::Field;
@@ -59,7 +58,7 @@ pub struct CompactColorPicker {
     sections: Vec<Section>,
     tokens: Option<PickerTokens>,
     tooltip: Option<Tooltip>,
-    session: std::rc::Rc<()>,
+    sampler: sampler::Sampler,
     gray: Vec<Rgb>,
     main: Vec<Rgb>,
     colors: bool,
@@ -85,7 +84,7 @@ impl CompactColorPicker {
             sections: vec![],
             tokens: None,
             tooltip: None,
-            session: Default::default(),
+            sampler: Default::default(),
             gray: TV_PALETTE_ROW1.to_vec(),
             main: TV_PALETTE_MAIN.to_vec(),
             colors: true,
@@ -139,7 +138,7 @@ impl CompactColorPicker {
         cx.notify();
     }
     fn cancel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.session = Default::default();
+        self.sampler = Default::default();
         self.end_drag(w);
         let mut close = false;
         self.edit(w, cx, |s| close = s.cancel());
@@ -154,7 +153,7 @@ impl CompactColorPicker {
         }
     }
     fn commit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.session = Default::default();
+        self.sampler = Default::default();
         self.end_drag(w);
         self.flush(w, cx);
         self.state.commit();
@@ -173,7 +172,7 @@ impl CompactColorPicker {
                             this.cancel(w, cx)
                         } else if full {
                             this.flush(w, cx);
-                            this.session = Default::default();
+                            this.sampler = Default::default();
                             w.focus(&this.focus, cx);
                             this.edit(w, cx, PickerState::add);
                             cx.emit(ColorPickerEvent::Saved(this.state.saved().to_vec()));
