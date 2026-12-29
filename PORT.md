@@ -383,3 +383,15 @@ Both use GPUI's test platform and do not replace runs on hardware.
 - [x] Windows DX12 resize, clipping, opacity, menu input, idle reuse and device recovery. The [device bridge](crates/cujuju-three/src/device.rs) matches the GPUI adapter and submits the fence signal before publishing.
 - [x] Component checks on macOS and Linux. Native shared textures there depend on [#47](https://github.com/Cujuju/gpui-toolkit/issues/47).
 - [ ] Meet the [prototype CPU budget](https://github.com/Cujuju/gpui-toolkit/issues/35) during sustained orbit. Tracked in [#104](https://github.com/Cujuju/gpui-toolkit/issues/104).
+
+## [Standalone reorder list and grid](https://github.com/Cujuju/gpui-toolkit/issues/127)
+
+Source [Cujuju/solid-reorder-list](https://github.com/Cujuju/solid-reorder-list/tree/a294e2c4c83a53e409fa7d358f938b007897f010).
+
+- [x] Variable heights and widths, edge overlap, directional hysteresis, gutters, partial rows and wrapped displacement. [Model](crates/cujuju-core/src/reorder.rs) and [tests](crates/cujuju-core/tests/reorder.rs)
+- [x] Mouse threshold, touch hold, preview, cancellation, release and Alt+Arrow moves. [View](crates/cujuju-ui/src/reorder.rs), [interaction tests](crates/cujuju-ui/tests/reorder.rs) and [demo](playground/src/reorder.rs)
+
+GPUI uses explicit grid columns and a shadow on the lifted item. Arbitrary GPUI
+children lack CSS scale transforms. Nested controls must stop press propagation
+to opt out. GPUI claims touch drags at press, so an early flick abandons the
+reorder without transferring the gesture to the parent scroll view.

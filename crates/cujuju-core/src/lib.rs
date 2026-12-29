@@ -13,6 +13,7 @@ pub mod number;
 pub mod overlay;
 pub mod process;
 mod range;
+pub mod reorder;
 pub mod scrub;
 mod selection;
 pub mod settings;
