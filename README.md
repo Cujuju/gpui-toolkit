@@ -28,7 +28,9 @@ cargo run --locked -p playground
 - **Surfaces** shows popovers, a context menu, confirmations, tooltips and the menu tint.
   Open the blurred window to compare desktop blur with the solid fallback.
 - **Controls** shows chips and chip panels, pickers, segments, toggles, hold
-  actions, sections and editable lists. Save the name "fail" to see a refused edit.
+  actions, sections and editable lists. Under **Color swatches**, click the color picker
+  and choose **+** to mix a color. Right-click a saved color to delete it.
+  Save the name "fail" to see a refused edit.
 
 The last page, appearance, note, dock layout and menu tint are saved as separate JSON files under
 `cujuju-playground` in the user configuration directory (APPDATA, XDG_CONFIG_HOME
@@ -91,6 +93,13 @@ Use `.masked(true)` for password fields. Masking hides the accessibility value,
 blocks copy and cut, and withholds text from native range queries. The host still
 has access through `text()`. Use `set_masked` to reveal the value or hide it again
 without changing the selection.
+
+Create a swatch with `cx.new(|cx| ColorPicker::new("#fa7815", window, cx))`.
+Subscribe to `ColorPickerEvent` for live changes, commits, cancellations and saved colors.
+For a custom palette section or initial saved colors, pass a `CompactColorPicker` entity
+to `ColorPicker::with_panel`. Hosts can also embed either editor directly.
+Cancel in the full editor returns to the palette. Cancel in the palette restores the
+opening value. Saved colors persist independently for the lifetime of the editor.
 
 Use `.with_style(...)` for per-control overrides. For example, give `SegStyle::active`
 a GPUI `StyleRefinement` with your fill, border and text colors. Unset fields retain the
