@@ -1,4 +1,7 @@
 use super::*;
+const COLOR_FIELD_HEIGHT: f32 = 28.;
+const COLOR_FIELD_PAD: f32 = 8.;
+const OPACITY_PAD: f32 = 4.;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Field {
@@ -32,6 +35,11 @@ impl Field {
         let input = cx.new(|cx| {
             TextInput::new(self.formatted(state), cx)
                 .plain()
+                .placeholder(match self {
+                    Self::Hex => "Hex",
+                    Self::Rgb => "R, G, B",
+                    Self::Opacity => "",
+                })
                 .aria_label(self.label())
         });
         let focus = input.focus_handle(cx);
@@ -60,17 +68,23 @@ fn opacity(text: &str) -> Option<u8> {
 }
 
 impl CompactColorPicker {
-    pub(super) fn field(&self, field: Field, t: Theme, cx: &mut Context<Self>) -> Div {
+    pub(super) fn field(&self, field: Field, t: PickerTokens, cx: &mut Context<Self>) -> Div {
         let input = self.fields[field as usize].clone();
         div()
             .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                 input.update(cx, |input, cx| input.press_padding(e, w, cx))
             })
             .debug_selector(move || field.label().into())
-            .font_family("monospace")
-            .h(px(ACTION_HEIGHT))
-            .px_1()
-            .rounded_sm()
+            .font_family(MONO)
+            .text_color(t.text)
+            .map(|d| {
+                if field == Field::Opacity {
+                    d.h(px(ACTION_HEIGHT)).px(px(OPACITY_PAD)).text_right()
+                } else {
+                    d.h(px(COLOR_FIELD_HEIGHT)).px(px(COLOR_FIELD_PAD))
+                }
+            })
+            .rounded(px(t.small_radius))
             .border_1()
             .border_color(t.border)
             .bg(t.surface_2)

@@ -150,3 +150,107 @@ fn outside_press_commits_pending_draft_before_next_checkpoint(cx: &mut TestAppCo
     click(cx, "Cancel");
     picker.read_with(cx, |p, cx| assert_eq!(p.value(cx), "#aabbcc80"));
 }
+
+#[gpui::test]
+fn reference_geometry_and_color(cx: &mut TestAppContext) {
+    let (picker, ref mut cx) = picker(cx);
+    let bounds = |cx: &mut VisualTestContext, name: &'static str| cx.debug_bounds(name).unwrap();
+    let trigger = bounds(cx, "Choose color");
+    let compact = bounds(cx, "color-panel");
+    assert_eq!(trigger.size, gpui::size(px(26.), px(26.)));
+    assert_eq!(compact.top() - trigger.bottom(), px(6.));
+    assert_eq!(compact.size, gpui::size(px(227.), px(311.)));
+    assert_eq!(
+        bounds(cx, "#ea3323").top() - bounds(cx, "#ffffff").bottom(),
+        px(6.)
+    );
+    click(cx, "Add custom color");
+    assert_eq!(
+        bounds(cx, "color-panel").size,
+        gpui::size(px(280.), px(352.))
+    );
+    assert_eq!(bounds(cx, "Hex").size.height, px(28.));
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        bounds(cx, "Pick color from screen").size,
+        gpui::size(px(26.), px(26.))
+    );
+    let target = cujuju_core::color::hex_to_hsv("#2F417F").unwrap();
+    for (name, x, y) in [
+        ("Hue", target.h / 360., 0.5),
+        (
+            "Saturation and brightness",
+            target.s / 100.,
+            1. - target.v / 100.,
+        ),
+    ] {
+        let b = bounds(cx, name);
+        cx.simulate_click(
+            b.origin + gpui::point(b.size.width * x, b.size.height * y),
+            Modifiers::none(),
+        );
+        settle(cx);
+    }
+    picker.read_with(cx, |p, cx| assert_eq!(p.value(cx), "#2f417f80"));
+    let tree = a11y_tree(cx);
+    assert!(tree.contains("#2F417F") && tree.contains("47, 65, 127"));
+}
+
+#[gpui::test]
+fn custom_trigger_and_section_only_dialog_report_lifecycle(cx: &mut TestAppContext) {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let (picker, ref mut cx) = cx.add_window_view(|w, cx| {
+        let panel = cx.new(|cx| {
+            crate::controls::CompactColorPicker::new("", w, cx)
+                .with_colors(false)
+                .section(|_, _| div().debug_selector(|| "extra".into()).child("Extra"))
+        });
+        ColorPicker::with_panel(panel, w, cx)
+            .label("Options")
+            .tip(None)
+            .trigger(|_, _| div().child("Options"))
+    });
+    cx.update(|w, cx| {
+        w.activate_window();
+        let log = events.clone();
+        cx.subscribe(&picker, move |_, e: &ColorPickerEvent, _| {
+            log.borrow_mut().push(e.clone())
+        })
+        .detach();
+    });
+    settle(cx);
+    click(cx, "Choose color");
+    assert!(cx.debug_bounds("extra").is_some());
+    assert!(cx.debug_bounds("Opacity").is_none());
+    assert!(cx.debug_bounds("Add custom color").is_none());
+    click(cx, "Cancel");
+    assert_eq!(
+        *events.borrow(),
+        [
+            ColorPickerEvent::OpenChanged(true),
+            ColorPickerEvent::Cancel,
+            ColorPickerEvent::OpenChanged(false)
+        ]
+    );
+}
+
+#[gpui::test]
+fn touch_drags_update_opacity_and_color(cx: &mut TestAppContext) {
+    let (picker, ref mut cx) = picker(cx);
+    for name in ["Opacity", "Shade"] {
+        if name == "Shade" {
+            click(cx, "Add custom color");
+        }
+        let b = cx.debug_bounds(name).unwrap();
+        let end = b.bottom_right();
+        touch(cx, TouchPhase::Started, b.center());
+        touch(cx, TouchPhase::Moved, end);
+        touch(cx, TouchPhase::Ended, end);
+        let expected = if name == "Shade" {
+            "#000000"
+        } else {
+            "#010203"
+        };
+        picker.read_with(cx, |p, cx| assert_eq!(p.value(cx), expected));
+    }
+}

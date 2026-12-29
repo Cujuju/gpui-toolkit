@@ -100,6 +100,10 @@ For a custom palette section or initial saved colors, pass a `CompactColorPicker
 to `ColorPicker::with_panel`. Hosts can also embed either editor directly.
 Cancel in the full editor returns to the palette. Cancel in the palette restores the
 opening value. Saved colors persist independently for the lifetime of the editor.
+Use `with_palette`, `with_tokens` or `with_tooltip` to customize the panel.
+`with_colors(false)` leaves the host sections and actions. The trigger reports
+`OpenChanged` for host checkpoints. On macOS, the droplet opens the system color
+sampler. Other platforms omit it when no native sampler is available.
 
 Use `.with_style(...)` for per-control overrides. For example, give `SegStyle::active`
 a GPUI `StyleRefinement` with your fill, border and text colors. Unset fields retain the

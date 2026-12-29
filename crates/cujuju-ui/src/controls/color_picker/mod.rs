@@ -1,5 +1,5 @@
 //! A live color editor. Subscribe to ColorPickerEvent to persist values and saved swatches.
-use super::{button, color_swatch};
+use super::button;
 use crate::{
     context_menu::{ContextMenu, ContextMenuOptions, MenuEntry, MenuItem},
     input::TextInput,
@@ -13,122 +13,59 @@ use gpui::{
     Window, div, prelude::*, px, rgb,
 };
 
+mod tokens;
+pub use tokens::PickerTokens;
+mod trigger;
+pub use trigger::ColorPicker;
 mod compact;
 mod fields;
 mod full;
+#[cfg(target_os = "macos")]
+mod sampler;
 mod surfaces;
 use fields::Field;
 pub use full::FullColorPicker;
 
-const BORDER: f32 = 1.;
-const PAD: f32 = 10.;
-const GAP: f32 = 8.;
-const FONT: f32 = 12.;
+const MONO: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(windows) {
+    "Consolas"
+} else {
+    "monospace"
+};
+const SHADOW_OFFSET: f32 = 8.;
+const SHADOW_BLUR: f32 = 32.;
+const SHADOW_ALPHA: f32 = 0.7;
 const ACTION_HEIGHT: f32 = 26.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ColorPickerEvent {
+    OpenChanged(bool),
     Change(String),
     Saved(Vec<Rgb>),
     Commit(String),
     Cancel,
 }
 
-/// Swatch trigger and anchored editor. Subscribe on this entity or on the inline editor.
-pub struct ColorPicker {
-    panel: Entity<CompactColorPicker>,
-    popover: Entity<PopoverState>,
-}
-impl EventEmitter<ColorPickerEvent> for ColorPicker {}
-impl ColorPicker {
-    pub fn new(value: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let panel = cx.new(|cx| CompactColorPicker::new(value, window, cx));
-        Self::with_panel(panel, window, cx)
-    }
-    pub fn with_panel(
-        panel: Entity<CompactColorPicker>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        cx.subscribe_in(
-            &panel,
-            window,
-            |this, _, event: &ColorPickerEvent, w, cx| {
-                if matches!(
-                    event,
-                    ColorPickerEvent::Cancel | ColorPickerEvent::Commit(_)
-                ) {
-                    this.popover.update(cx, |p, cx| p.close(w, cx));
-                }
-                cx.emit(event.clone());
-                cx.notify();
-            },
-        )
-        .detach();
-        Self {
-            panel,
-            popover: cx.new(|cx| PopoverState::new(window, cx)),
-        }
-    }
-    pub fn value<'a>(&self, cx: &'a App) -> &'a str {
-        self.panel.read(cx).state.value()
-    }
-}
-
-impl Render for ColorPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let panel = self.panel.clone();
-        let state = &panel.read(cx).state;
-        let mut fill = rgb(state.rgb().packed());
-        fill.a = state.opacity() as f32 / PERCENT;
-        let trigger = button("open-color", "Choose color")
-            .on_click(cx.listener(|this, _, w, cx| {
-                if this.popover.read(cx).is_open() {
-                    this.panel.update(cx, |panel, cx| panel.commit(w, cx));
-                } else {
-                    this.popover.update(cx, |p, cx| p.open(w, cx));
-                }
-            }))
-            .into_div()
-            .child(color_swatch(Some(fill.into()), false));
-        let close = panel.clone();
-        div()
-            .flex()
-            .child(popover_anchor(&self.popover, trigger))
-            .child(
-                anchored_popover(&self.popover, panel.clone())
-                    .flips()
-                    .aria_label("Color picker")
-                    .veto_dismiss(move |reason, w, cx| {
-                        if reason == DismissReason::Escape
-                            && panel.read(cx).state.previous().is_some()
-                        {
-                            panel.update(cx, |panel, cx| panel.cancel(w, cx));
-                            true
-                        } else {
-                            false
-                        }
-                    })
-                    .on_dismiss(move |reason, w, cx| {
-                        close.update(cx, |p, cx| match reason {
-                            DismissReason::Escape => p.cancel(w, cx),
-                            DismissReason::OutsidePress(_) => p.commit(w, cx),
-                        })
-                    }),
-            )
-    }
-}
-
+type Tooltip = std::rc::Rc<dyn Fn(&str, &mut Window, &mut App) -> gpui::AnyView>;
 type Section = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// Inline palette, with a nested full editor. Extra sections are rebuilt on each render.
 pub struct CompactColorPicker {
+    focus: gpui::FocusHandle,
     state: PickerState,
     menu: Entity<ContextMenu>,
     fields: [Entity<TextInput>; 3],
     sections: Vec<Section>,
+    tokens: Option<PickerTokens>,
+    tooltip: Option<Tooltip>,
+    session: std::rc::Rc<()>,
+    gray: Vec<Rgb>,
+    main: Vec<Rgb>,
+    colors: bool,
     alpha: bool,
     standalone: bool,
+    touch: Option<surfaces::Touch>,
     drag: Option<surfaces::Surface>,
     pointer: crate::hooks::PointerDrag,
     _lost: [gpui::Subscription; 2],
@@ -141,12 +78,20 @@ impl CompactColorPicker {
         let state = PickerState::new(value);
         let fields = Field::ALL.map(|field| field.input(&state, window, cx));
         Self {
+            focus: cx.focus_handle(),
             state,
             fields,
             menu: cx.new(|cx| ContextMenu::new(window, cx)),
             sections: vec![],
+            tokens: None,
+            tooltip: None,
+            session: Default::default(),
+            gray: TV_PALETTE_ROW1.to_vec(),
+            main: TV_PALETTE_MAIN.to_vec(),
+            colors: true,
             alpha: true,
             standalone: false,
+            touch: None,
             drag: None,
             pointer: Default::default(),
             _lost: super::presence::on_gesture_lost(window, cx, |owner, w, cx| {
@@ -176,6 +121,7 @@ impl CompactColorPicker {
     pub fn open_full(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.flush(w, cx);
         self.state.open_full();
+        w.focus(&self.focus, cx);
         cx.notify();
     }
     fn edit(
@@ -193,26 +139,31 @@ impl CompactColorPicker {
         cx.notify();
     }
     fn cancel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.session = Default::default();
         self.end_drag(w);
         let mut close = false;
         self.edit(w, cx, |s| close = s.cancel());
         if self.standalone {
             self.state.open_full()
         }
+        if !close {
+            w.focus(&self.focus, cx);
+        }
         if close || self.standalone {
             cx.emit(ColorPickerEvent::Cancel)
         }
     }
     fn commit(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.session = Default::default();
         self.end_drag(w);
         self.flush(w, cx);
         self.state.commit();
         cx.emit(ColorPickerEvent::Commit(self.state.value().into()));
         cx.notify();
     }
-    fn actions(&self, t: Theme, cx: &mut Context<Self>) -> Div {
+    fn actions(&self, t: PickerTokens, cx: &mut Context<Self>) -> Div {
         let full = self.state.previous().is_some();
-        let mut actions = div().flex().gap(px(GAP));
+        let mut actions = div().flex().gap(px(t.gap));
         for label in ["Cancel", if full { "Add" } else { "Ok" }] {
             let primary = label != "Cancel";
             actions = actions.child(
@@ -222,6 +173,8 @@ impl CompactColorPicker {
                             this.cancel(w, cx)
                         } else if full {
                             this.flush(w, cx);
+                            this.session = Default::default();
+                            w.focus(&this.focus, cx);
                             this.edit(w, cx, PickerState::add);
                             cx.emit(ColorPickerEvent::Saved(this.state.saved().to_vec()));
                             if this.standalone {
@@ -237,14 +190,12 @@ impl CompactColorPicker {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_sm()
+                    .rounded(px(t.small_radius))
                     .bg(if primary { t.accent } else { t.surface_2 })
-                    .when(primary, |d| {
-                        d.text_color(crate::glass::readable(t.text, t.accent.into()))
-                    })
+                    .text_color(if primary { t.on_accent } else { t.muted })
+                    .when(primary, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .when(!primary, |d| d.border_1().border_color(t.border))
                     .h(px(ACTION_HEIGHT))
-                    .border_1()
-                    .border_color(t.border)
                     .hover(move |s| s.border_color(t.text))
                     .focus_visible(move |s| s.border_color(t.text))
                     .child(label),
@@ -256,23 +207,40 @@ impl CompactColorPicker {
 
 impl Render for CompactColorPicker {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(w, cx);
+        let t = self.tokens(w, cx);
         let body = if let Some(previous) = self.state.previous() {
             self.full(previous, t, cx)
         } else {
             self.compact(t, w, cx)
         };
-        body.flex()
+        body.track_focus(&self.focus)
+            .debug_selector(|| "color-panel".into())
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.key == "escape"
+                    && !w.default_prevented()
+                    && !this.menu.read(cx).is_open()
+                {
+                    cx.stop_propagation();
+                    this.cancel(w, cx);
+                }
+            }))
+            .flex()
             .flex_col()
-            .gap(px(GAP))
-            .p(px(PAD))
+            .gap(px(t.gap))
+            .p(px(t.pad))
             .bg(t.surface)
             .text_color(t.text)
-            .text_size(px(FONT))
-            .rounded_lg()
+            .text_size(px(t.font_size))
+            .rounded(px(t.radius))
             .border_1()
             .border_color(t.border)
-            .shadow_md()
+            .shadow(vec![gpui::BoxShadow {
+                inset: false,
+                color: gpui::black().opacity(SHADOW_ALPHA),
+                offset: gpui::point(px(0.), px(SHADOW_OFFSET)),
+                blur_radius: px(SHADOW_BLUR),
+                spread_radius: px(0.),
+            }])
             .child(self.menu.clone())
     }
 }
