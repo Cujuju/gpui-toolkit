@@ -7,7 +7,7 @@ use x11rb::{
     image::Image,
     protocol::{
         Event,
-        xproto::{ConnectionExt, EventMask, GrabMode, GrabStatus, ModMask},
+        xproto::{ConnectionExt, EventMask, GrabMode, GrabStatus},
     },
 };
 
@@ -23,11 +23,11 @@ pub(super) async fn pick(session: Weak<()>, executor: gpui::BackgroundExecutor) 
     if session.strong_count() == 0 {
         return Ok(None);
     }
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var_os("WAYLAND_SOCKET").is_some()
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("WAYLAND_SOCKET").is_some_and(|v| !v.is_empty())
         || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"));
     // XWayland cannot see native Wayland windows.
-    if !wayland && std::env::var_os("DISPLAY").is_some() {
+    if !wayland && std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty()) {
         return executor
             .spawn_blocking(move || x11(session).map_err(|_| X11_ERROR))
             .await;
@@ -38,8 +38,9 @@ pub(super) async fn pick(session: Weak<()>, executor: gpui::BackgroundExecutor) 
         .and_then(|request| request.response())
     {
         Ok(c) => Ok(Some(normalized([c.red(), c.green(), c.blue()]))),
+        // xdg-desktop-portal-wlr reports Escape as Other when slurp exits.
         Err(
-            ashpd::Error::Response(ResponseError::Cancelled)
+            ashpd::Error::Response(ResponseError::Cancelled | ResponseError::Other)
             | ashpd::Error::Portal(ashpd::PortalError::Cancelled(_)),
         ) => Ok(None),
         Err(_) => Err(PORTAL_ERROR),
@@ -84,8 +85,14 @@ fn x11(session: Weak<()>) -> Result<Option<Rgb>, Box<dyn std::error::Error>> {
         .ok_or("Escape key not mapped")? as u8
         + first;
     let mode = GrabMode::ASYNC;
-    conn.grab_key(false, root, ModMask::ANY, escape, mode, mode)?
-        .check()?;
+    if conn
+        .grab_keyboard(false, root, CURRENT_TIME, mode, mode)?
+        .reply()?
+        .status
+        != GrabStatus::SUCCESS
+    {
+        return Err("Keyboard already grabbed".into());
+    }
     let grab = conn
         .grab_pointer(
             false,
@@ -105,8 +112,11 @@ fn x11(session: Weak<()>) -> Result<Option<Rgb>, Box<dyn std::error::Error>> {
         match conn.poll_for_event()? {
             Some(Event::KeyPress(key)) if key.detail == escape => break,
             Some(Event::ButtonRelease(e)) => {
-                if e.detail != 1 {
+                if matches!(e.detail, 2 | 3) {
                     break;
+                }
+                if e.detail != 1 {
+                    continue;
                 }
                 let (image, _) = Image::get(&conn, root, e.root_x, e.root_y, 1, 1)?;
                 let colors = conn

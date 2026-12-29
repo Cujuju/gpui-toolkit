@@ -11,8 +11,9 @@ const DOWN: f32 = 180.;
 const PILL_ALPHA: f32 = 0.9;
 const MARK: f32 = 6.;
 const INSET: f32 = 2.;
-const STROKE: f32 = 2.;
-const CROSS: f32 = 24.;
+const RING_SHADOW_OFFSET: f32 = 1.;
+const RING_SHADOW_BLUR: f32 = 4.;
+const RING_SHADOW_ALPHA: f32 = 0.5;
 const RING: f32 = 12.;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -167,25 +168,18 @@ impl Surface {
                         rgb(0),
                     )))
                     .child(
-                        marker()
-                            .left(px(x - CROSS / 2.))
-                            .top(px(y - STROKE / 2.))
-                            .w(px(CROSS))
-                            .h(px(STROKE)),
-                    )
-                    .child(
-                        marker()
-                            .top(px(y - CROSS / 2.))
-                            .left(px(x - STROKE / 2.))
-                            .h(px(CROSS))
-                            .w(px(STROKE)),
-                    )
-                    .child(
                         div()
                             .absolute()
                             .left(px(x - RING / 2.))
                             .top(px(y - RING / 2.))
                             .size(px(RING))
+                            .shadow(vec![gpui::BoxShadow {
+                                inset: false,
+                                color: gpui::black().opacity(RING_SHADOW_ALPHA),
+                                offset: gpui::point(px(0.), px(RING_SHADOW_OFFSET)),
+                                blur_radius: px(RING_SHADOW_BLUR),
+                                spread_radius: px(0.),
+                            }])
                             .rounded_full()
                             .border_2()
                             .border_color(gpui::white()),

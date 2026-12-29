@@ -6,6 +6,7 @@ const VIEWPORT_MARGIN: f32 = 8.;
 
 /// Swatch trigger and anchored editor. Subscribe on this entity or on the inline editor.
 pub struct ColorPicker {
+    editing: bool,
     size: f32,
     fill: bool,
     border: bool,
@@ -35,6 +36,7 @@ impl ColorPicker {
                     event,
                     ColorPickerEvent::Cancel | ColorPickerEvent::Commit(_)
                 ) {
+                    this.editing = false;
                     this.popover.update(cx, |p, cx| p.close(w, cx));
                     cx.emit(ColorPickerEvent::OpenChanged(false));
                 }
@@ -43,7 +45,17 @@ impl ColorPicker {
         )
         .detach();
         cx.observe(&panel, |_, _, cx| cx.notify()).detach();
+        let popover = cx.new(|cx| PopoverState::new(window, cx));
+        // Parent layers can close the popover without a dismissal callback.
+        cx.observe_in(&popover, window, |this, p, w, cx| {
+            if this.editing && !p.read(cx).is_open() {
+                this.editing = false;
+                this.panel.update(cx, |panel, cx| panel.commit(w, cx));
+            }
+        })
+        .detach();
         Self {
+            editing: false,
             size: SWATCH_SIZE,
             fill: false,
             border: true,
@@ -51,7 +63,7 @@ impl ColorPicker {
             tip: None,
             trigger: None,
             panel,
-            popover: cx.new(|cx| PopoverState::new(window, cx)),
+            popover,
         }
     }
     /// Update the host value between sessions. A live preview keeps its opening checkpoint.
@@ -125,6 +137,7 @@ impl Render for ColorPicker {
                 if this.popover.read(cx).is_open() {
                     this.panel.update(cx, |panel, cx| panel.commit(w, cx));
                 } else {
+                    this.editing = true;
                     this.popover.update(cx, |p, cx| p.open(w, cx));
                     cx.emit(ColorPickerEvent::OpenChanged(true));
                 }
@@ -151,7 +164,7 @@ impl Render for ColorPicker {
                         .when(self.border, |d| d.border_1().border_color(t.border))
                 }
             });
-        let close = panel.clone();
+        let focus = editor.focus.clone();
         div()
             .when(!self.fill, |d| d.flex().items_start())
             .when(self.fill, |d| d.w_full())
@@ -167,22 +180,70 @@ impl Render for ColorPicker {
                     } else {
                         "Colour picker"
                     })
+                    .on_shown(move |w, cx| w.focus(&focus, cx))
                     .veto_dismiss(move |reason, w, cx| {
-                        if reason == DismissReason::Escape
-                            && panel.read(cx).state.previous().is_some()
-                        {
-                            panel.update(cx, |panel, cx| panel.cancel(w, cx));
-                            true
-                        } else {
-                            false
+                        if reason != DismissReason::Escape {
+                            return false;
                         }
-                    })
-                    .on_dismiss(move |reason, w, cx| {
-                        close.update(cx, |p, cx| match reason {
-                            DismissReason::Escape => p.cancel(w, cx),
-                            DismissReason::OutsidePress(_) => p.commit(w, cx),
-                        })
+                        panel.update(cx, |panel, cx| panel.cancel(w, cx));
+                        true
                     }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+
+    fn opened(cx: &mut TestAppContext) -> (Entity<ColorPicker>, VisualTestContext) {
+        let (picker, mut visual) = cx.add_window_view(|w, cx| ColorPicker::new("#123", w, cx));
+        visual.update(|w, _| w.activate_window());
+        visual.run_until_parked_with_frame();
+        click(&mut visual, "Choose color");
+        (picker, visual)
+    }
+
+    fn click(cx: &mut VisualTestContext, name: &'static str) {
+        let center = cx.debug_bounds(name).unwrap().center();
+        cx.simulate_click(center, Modifiers::none());
+        cx.run_until_parked_with_frame();
+        cx.run_until_parked_with_frame();
+    }
+
+    #[gpui::test]
+    fn opening_focuses_the_dialog(cx: &mut TestAppContext) {
+        let (picker, mut visual) = opened(cx);
+        visual.update(|w, cx| assert!(picker.read(cx).panel.read(cx).focus.is_focused(w)));
+    }
+
+    #[gpui::test]
+    fn closing_the_layer_finishes_the_full_session(cx: &mut TestAppContext) {
+        let (picker, mut visual) = opened(cx);
+        click(&mut visual, "Add custom color");
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        visual.update(|w, cx| {
+            let log = events.clone();
+            cx.subscribe(&picker, move |_, event: &ColorPickerEvent, _| {
+                log.borrow_mut().push(event.clone())
+            })
+            .detach();
+            picker
+                .read(cx)
+                .popover
+                .clone()
+                .update(cx, |p, cx| p.close(w, cx));
+        });
+        visual.run_until_parked_with_frame();
+        assert!(matches!(
+            events.borrow().as_slice(),
+            [
+                ColorPickerEvent::Commit(_),
+                ColorPickerEvent::OpenChanged(false)
+            ]
+        ));
+        click(&mut visual, "Choose color");
+        assert!(visual.debug_bounds("Ok").is_some());
     }
 }
