@@ -1425,11 +1425,16 @@ dependencies = [
 name = "cujuju-ui"
 version = "0.1.0"
 dependencies = [
+ "ashpd",
+ "block2 0.6.2",
  "cujuju-core",
  "cujuju-patterns",
  "cujuju-workspace",
  "gpui",
+ "objc2-app-kit 0.3.2",
  "serde_json",
+ "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]

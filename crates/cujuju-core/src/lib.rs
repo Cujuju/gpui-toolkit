@@ -2,6 +2,7 @@
 
 pub mod chips;
 pub mod collapsible;
+pub mod color;
 pub mod date;
 pub mod edit;
 pub mod editing;

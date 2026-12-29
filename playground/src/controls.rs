@@ -10,13 +10,13 @@ use cujuju_core::{
 use cujuju_ui::{
     TriState, TriStateSelection,
     controls::{
-        CheckboxStyle, ChipIndicator, ChipTab, CollapsibleVariant, EditableItem, Expiration,
-        ExpirationState, HoldAction, HoldShape, NumberLayout, NumberSegment, PickerSize,
-        PressEffect, SegRole, SegStyle, SelectOption, SelectStyle, ShortcutEvent, SwatchStyle,
-        TextDirection, ToggleAppearance, button_from, checkbox, chip_flyout, collapsible,
-        color_swatch, date_picker, editable_list_flyout, editable_list_row, hold_indicator, keycap,
-        number_picker, pill_toggle, seg_button, seg_group, select_flyout, shortcut_recorder,
-        tri_state_chip,
+        CheckboxStyle, ChipIndicator, ChipTab, CollapsibleVariant, ColorPicker, CompactColorPicker,
+        EditableItem, Expiration, ExpirationState, HoldAction, HoldShape, NumberLayout,
+        NumberSegment, PickerSize, PressEffect, SegRole, SegStyle, SelectOption, SelectStyle,
+        ShortcutEvent, SwatchStyle, TextDirection, ToggleAppearance, button_from, checkbox,
+        chip_flyout, collapsible, color_swatch, date_picker, editable_list_flyout,
+        editable_list_row, hold_indicator, keycap, number_picker, pill_toggle, seg_button,
+        seg_group, select_flyout, shortcut_recorder, tri_state_chip,
     },
     hooks::FocusScrollExt,
     theme::theme,
@@ -81,6 +81,7 @@ struct Controls {
     recording: bool,
     shortcut: Vec<String>,
     highlight: bool,
+    picker: Entity<ColorPicker>,
     color: &'static str,
     lists: Vec<EditableItem>,
     active_list: SharedString,
@@ -128,7 +129,14 @@ impl Controls {
         let mut tags = TriStateSelection::default();
         tags.set("Breakout", TriState::Included);
         tags.set("Halted", TriState::Excluded);
+        let panel = cx.new(|cx| {
+            CompactColorPicker::new("#fa7815", window, cx)
+                .with_saved(vec![cujuju_core::color::Rgb::from_hex(0x6366f1)])
+        });
+        let picker = cx.new(|cx| ColorPicker::with_panel(panel, window, cx));
+        cx.observe(&picker, |_, _, cx| cx.notify()).detach();
         Self {
+            picker,
             focus,
             scroll: crate::page_scroll(cx),
             chips: BTreeMap::from([("Strike", TriState::Excluded), ("Cut", TriState::Excluded)]),
@@ -576,7 +584,14 @@ impl Controls {
         })
         .into_div(window, cx)
         .child("Highlight");
-        card("Color swatches", window, cx).child(line().child(choices).child(check))
+        card("Color swatches", window, cx)
+            .child(line().child(choices).child(check))
+            .child(
+                line()
+                    .child("Color picker")
+                    .child(self.picker.clone())
+                    .child(self.picker.read(cx).value(cx).to_owned()),
+            )
     }
 
     fn switch_card(&self, window: &Window, cx: &mut Context<Self>) -> Div {

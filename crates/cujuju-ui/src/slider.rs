@@ -63,6 +63,11 @@ impl Default for SliderStyle {
 }
 
 impl SliderStyle {
+    pub(crate) fn pointer_fraction(&self, x: Pixels, bounds: Bounds<Pixels>) -> f32 {
+        let thumb = self.thumb_width(bounds);
+        let travel = f32::from(bounds.size.width) - thumb;
+        ((f32::from(x - bounds.left()) - thumb / 2.) / travel.max(1.)).clamp(0., 1.)
+    }
     fn thumb_width(&self, bounds: Bounds<Pixels>) -> f32 {
         f32::from(self.thumb_size.clamp(px(0.), bounds.size.width.max(px(0.))))
     }
@@ -212,9 +217,7 @@ impl Change {
     }
 
     fn pointer_value(&self, x: Pixels, bounds: Bounds<Pixels>) -> f32 {
-        let thumb = self.style.thumb_width(bounds);
-        let travel = f32::from(bounds.size.width) - thumb;
-        let fraction = (f32::from(x - bounds.left()) - thumb / 2.) / travel.max(1.);
+        let fraction = self.style.pointer_fraction(x, bounds);
         let (min, max) = (*self.range.start(), *self.range.end());
         self.snap(if fraction >= 1. {
             max
